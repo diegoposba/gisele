@@ -5,8 +5,9 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
 > **Où reprendre (21 décembre 2026)** : M0.1 est écrit sur `feat/m0-1-socle`, rien n'est poussé.
-> Déjà vérifié : build de l'interface, lint, types, traductions, clippy, licences npm et Rust.
-> Reste à faire : confirmer `cargo test --workspace` et `pnpm tauri build --no-bundle`, lancer la fenêtre et essayer le bouton FR/EN, puis faire valider M0.1 par Diego. La CI n'a jamais tourné. Avant le premier push, choisir l'adresse e-mail visible dans les commits (dépôt public). Retirer cette note ensuite.
+> Vérifié : build de l'interface, lint, types, traductions, clippy, licences npm et Rust.
+> Vérifié aussi : tests Rust, version finale, ouverture de la fenêtre « Gisèle ».
+> Reste à faire : Diego essaie le bouton FR/EN et valide M0.1. La CI n'a jamais tourné. Avant le premier push, choisir l'adresse e-mail visible dans les commits (dépôt public). Retirer cette note ensuite.
 
 ## M0. Preuve de concept technique
 
