@@ -41,3 +41,9 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Options** : accepter la MPL-2.0, ou renoncer à Tauri.
 - **Décision** : accepter la MPL-2.0 sans modifier ces bibliothèques. GPL, LGPL et AGPL restent refusées automatiquement en CI.
 - **Conséquences** : leurs mentions de licence et l'adresse de leur code source devront accompagner les installateurs.
+
+## D008. Superposition wgpu sous la webview : validée sous Windows (2026-12-21)
+- **Contexte** : principal risque du projet (D002). Les sources se contredisaient pour Windows.
+- **Essai** : fenêtre Tauri transparente, surface wgpu (DirectX 12) sur la fenêtre, webview transparente au-dessus. Rendu dans un fil dédié, uniquement à la demande.
+- **Résultat** : le triangle est visible sous la page, le panneau reste net, pas de scintillement au redimensionnement selon l'essai de Diego. Moteur défini en pixels : aucune déformation une fois la fenêtre relâchée.
+- **Conséquences** : on garde l'option A sans repli pour Windows. Reste à confirmer sous macOS (#6). Pendant le glissement du bord, Windows peut étirer brièvement la dernière image : à surveiller quand la carte bougera.
