@@ -1,0 +1,74 @@
+# Gisèle
+
+SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
+
+**État : cadrage validé le 2026-12-21, sauf l'absence de GDAL (D003), encore en discussion. M0 non commencé, aucun code.**
+
+## Avec qui
+
+Diego, étudiant en M2 géomatique : à l'aise avec les SIG, Python, R, Git et les notions de rendu OpenGL. Diego n'écrit pas de code ici : son rôle est de valider, tester et proposer. Répondre en français, expliquer simplement, sans supposer une lecture courante du Rust ou du TypeScript.
+
+Machine de développement : Windows 11, Rust 1.93 (MSVC), Node 24, pnpm 10, relevés le 2026-12-21. Dossier du projet : `C:\dev\gisele`. Pas de Mac sur place : un ami de Diego teste ponctuellement, donc regrouper les essais macOS.
+
+## Documents
+
+Ne les lire que si la tâche le demande.
+
+- `docs/RECHERCHE.md` : comparaison des briques, versions, licences, limites par OS
+- `docs/ARCHITECTURE.md` : modules, circulation des données, 2D et 3D
+- `docs/ROADMAP.md` : jalons et avancement, **à tenir à jour**
+- `docs/DECISIONS.md` : journal des choix techniques, **à tenir à jour**
+- `Gisele_prompt_initial.md` : brief d'origine, et prompt de la session DA
+
+## Stack retenue
+
+- Tauri 2.13, wgpu 31, moteur maison ; Galileo sert de référence, pas de dépendance
+- Svelte 5, TypeScript 6.0, Vite 8, Paraglide (i18n), aucune bibliothèque de composants
+- Formats : rusqlite, geojson, shapefile, flatgeobuf, geoparquet, geozero. Pas de GDAL
+- Analyse : geo, rstar. Projections : proj4rs, crs-definitions
+- Texte : cosmic-text et atlas SDF maison
+- Plus tard : tokio-postgres, DuckDB spatial
+
+## Architecture en bref
+
+- Rust détient les données et l'état. Le JavaScript ne reçoit que des métadonnées et les lignes visibles.
+- `gisele-render` ne dépend jamais de Tauri.
+- Coordonnées en `f64` dans le CRS source ; `f32` relatif à la tuile pour la carte graphique.
+- Une seule scène et une seule caméra pour la 2D et la 3D.
+- Linux n'est pas pris en charge : wgpu et la webview y scintillent sur une même surface (voir D002). Ne pas y consacrer de travail sans demande.
+- Rust renvoie des codes d'erreur, l'interface les traduit.
+
+## Règles de travail
+
+- Une fonctionnalité = une branche, commits au format Conventional Commits. **Jamais de merge sur main sans validation explicite, jamais de push sans demande.**
+- **Avant** : plan court (quoi, fichiers touchés, comment tester), puis attendre l'accord.
+- **Après** : résumé en quelques lignes, commandes exactes pour lancer et tester, reste à faire.
+- Tests automatisés pour la logique Rust. rustfmt et clippy ; Prettier, ESLint et svelte-check côté interface.
+- Vérifier API et versions dans la documentation à jour (Context7, sinon web) avant d'écrire du code.
+- Choix structurant ou blocage : demander, ne pas deviner.
+- Quota limité : un seul agent, pas de sous-agents, pas de relecture inutile, sorties courtes, réponses directes.
+
+## Contraintes
+
+- Briques open source et gratuites, sans clé payante ni service propriétaire.
+- Licence de chaque dépendance vérifiée ; signaler toute GPL ou incompatibilité. **Ne jamais reprendre de code de Magrit, de QGIS ni d'un autre projet GPL.**
+- Fonctionne hors ligne avec des fichiers locaux ; les données restent sur la machine.
+- Fluide avec plusieurs centaines de milliers d'entités.
+- Tuiles OSM : User-Agent propre à Gisèle, cache, attribution visible, aucun préchargement.
+- Tous les textes d'interface passent par l'i18n, en français et en anglais.
+
+## Direction artistique
+
+Traitée en M1. Avant cela, interface minimale sans style.
+
+- Thèmes clair et sombre, aussi soignés l'un que l'autre
+- Aéré et éditorial, plus proche de Felt que d'une interface dense
+- Ocre, tons terre, sauge, séquoia, aspect nature
+- Icônes dessinées par Diego : emplacements neutres en attendant, aucune bibliothèque d'icônes
+- **À proscrire** : dégradés violets ou bleu-violet, verre dépoli, composants au style par défaut, emojis en guise d'icônes, coins très arrondis et ombres diffuses partout, Inter par réflexe
+
+Inspirations : QGIS (fonctions SIG), Magrit (thématique), Felt et ArcGIS (design), MapLibre et Mapbox (simplicité, rapidité, peu de clics).
+
+## Commandes
+
+À compléter en M0.1, une fois le projet créé et les commandes testées.

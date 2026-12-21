@@ -1,0 +1,100 @@
+# Architecture
+
+Validée le 2026-12-21. Les choix de briques sont justifiés dans [RECHERCHE.md](RECHERCHE.md).
+
+## Vue d'ensemble
+
+```
+┌──────────────────────── Fenêtre Tauri ────────────────────────┐
+│  Interface web (Svelte) : panneaux, table, menus, légende     │
+│      │ commandes (actions)            ▲ événements (états)    │
+├──────▼────────────────────────────────┴───────────────────────┤
+│  gisele-app : état du projet, commandes, annulation           │
+│      │               │                │              │        │
+│  gisele-core    gisele-io      gisele-analysis  gisele-render │
+│  couches, CRS   fichiers, flux tampons, etc.    moteur wgpu   │
+└───────────────────────────────────────────────────────┬───────┘
+                                                  Présentateur
+                                       surface wgpu sous la webview     
+```
+
+Principe central : **Rust détient les données et l'état, l'interface les affiche**. Le JavaScript ne reçoit que des métadonnées, la page visible de la table et l'entité inspectée.
+
+## Modules Rust
+
+| Crate | Rôle | Dépend de |
+|---|---|---|
+| `gisele-core` | Couches, schéma, géométries, CRS, styles, projet, filtres | rien d'interne |
+| `gisele-io` | Lecture et écriture des formats, flux, bases, cache de tuiles | core |
+| `gisele-analysis` | Opérations spatiales, discrétisations | core |
+| `gisele-render` | Caméra, tuiles, tessellation, shaders, étiquettes, sélection, export image | core |
+| `gisele-app` (`src-tauri`) | Assemblage, commandes Tauri, tâches de fond, présentateurs | toutes |
+
+`gisele-render` ignore Tauri : il se teste sans fenêtre, en comparant des images de référence. Seuls `core`, `render` et `app` existent en M0 ; les autres arrivent avec leur première fonctionnalité.
+
+## Données en mémoire
+
+- Stockage en colonnes, selon la disposition GeoArrow : compact, rapide à parcourir, proche de GeoParquet et DuckDB.
+- Coordonnées en `f64` **dans le CRS d'origine**. La reprojection sert à l'affichage et ne modifie jamais la source.
+- Chaque entité a un identifiant stable, commun à la carte, à la table et à l'édition.
+- Un index spatial par couche, pour l'affichage, la sélection et l'analyse.
+- Une source est un contrat (`schéma`, `emprise`, `lire une zone`) : un fichier, un flux ou une table PostGIS se branchent de la même façon. Une source raster y trouvera sa place.
+- Édition : les changements forment une liste d'opérations réversibles au-dessus de la source, ce qui donne l'annulation et un enregistrement explicite.
+
+## Circulation
+
+**Action** (exemple : masquer une couche) : clic, commande Tauri, modification de l'état Rust, image redessinée, événement `layers-changed`, interface mise à jour.
+
+**Navigation** : la webview couvre la carte et reçoit donc la souris. Une zone transparente de la page capte glisser, molette et clavier, puis envoie à Rust au plus un message regroupé par image. Rust calcule la caméra et l'inertie. Les panneaux gardent naturellement leurs propres événements. Latence à mesurer en M0.
+
+**Chargement** : une tâche de fond lit, reprojette et tessele par morceaux, puis transmet au moteur. L'interface ne se fige pas, la progression passe par événement et toute tâche est annulable.
+
+**Types partagés** : les types TypeScript sont générés depuis Rust, afin que les deux côtés ne divergent pas.
+
+**Fils d'exécution** : interface système, rendu (seul propriétaire de wgpu), et un groupe de fils pour les calculs. Ils communiquent par files de messages. Une image n'est dessinée que si quelque chose change, pour épargner la batterie.
+
+## Présentateur : le point sensible
+
+Le moteur dessine dans une texture. Le présentateur l'amène à l'écran :
+
+- `Surface` (Windows, macOS) : surface wgpu sous la webview transparente. C'est le seul présentateur prévu.
+- Une variante par recopie d'image reste possible pour Linux, ou en secours. Elle n'est pas développée.
+
+Le présentateur gère aussi redimensionnement, DPI et perte du périphérique graphique. Le moteur ne travaille qu'en pixels physiques ; l'interface en pixels logiques ; la conversion se fait à un seul endroit.
+
+## Cohabitation 2D et 3D
+
+**Un seul moteur, une seule scène, une seule caméra.** La 2D est la même scène vue strictement du dessus.
+
+- La caméra a un centre, une échelle, une rotation et une inclinaison. La bascule anime l'inclinaison de 0 à environ 60°.
+- En 2D, projection orthographique ; en 3D, perspective. Le champ de vision s'ouvre progressivement pour éviter un saut.
+- Ordre de dessin : fond, relief, surfaces, lignes, volumes, étiquettes. En 2D, l'ordre des couches décide ; en 3D, le tampon de profondeur décide pour les volumes et le relief.
+- Les données planes sont drapées sur le relief quand il existe.
+- Les étiquettes restent face à l'écran et passent en dernier, avec leurs collisions.
+
+**Précision** : les cartes graphiques calculent en `f32`, insuffisant pour des coordonnées Lambert 93 en mètres à fort zoom. Les sommets sont donc stockés par rapport à l'origine de leur tuile, et le décalage avec la caméra est calculé en `f64` côté processeur.
+
+**Performance** : les couches sont découpées en tuiles internes, simplifiées par niveau de zoom et tesselées une fois. Changer une couleur ne retouche pas la géométrie : le style est lu dans une table par entité, dans le shader. C'est aussi ce qui rend la discrétisation interactive.
+
+**CRS de la carte** : Web Mercator en M0, pour coller aux tuiles. Le CRS d'affichage est un paramètre du moteur, ce qui permettra le Lambert 93 ; les tuiles raster seront alors déformées sur un maillage.
+
+**Export** : PNG par rendu hors écran à la résolution voulue. SVG et PDF par un second traducteur qui lit la même scène stylée, pour garder du vrai vectoriel.
+
+## Sécurité et confidentialité
+
+- Aucun appel réseau sans couche en ligne ajoutée par l'utilisateur, aucune télémétrie.
+- La page web n'accède ni au disque ni au réseau : tout passe par des commandes Rust déclarées.
+- Mots de passe dans le trousseau du système, jamais dans le fichier projet.
+
+## Arborescence visée
+
+```
+Cargo.toml          espace de travail Rust
+crates/             core, render, puis io et analysis
+src-tauri/          application Tauri
+ui/                 interface Svelte
+  messages/         fr.json, en.json
+docs/               documents du projet
+design/             planches de style (jalon M1)
+.github/workflows/  CI
+```
