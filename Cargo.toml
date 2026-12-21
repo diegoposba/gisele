@@ -11,6 +11,10 @@ publish = false
 
 [workspace.dependencies]
 gisele-core = { path = "crates/gisele-core" }
+gisele-render = { path = "crates/gisele-render" }
+pollster = "1.0.3"
+# Seuls les moteurs graphiques des systèmes visés : DirectX 12 (Windows) et Metal (macOS).
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12", "metal", "wgsl"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2.13.1", features = [] }

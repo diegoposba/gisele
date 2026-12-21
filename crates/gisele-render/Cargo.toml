@@ -1,0 +1,17 @@
+[package]
+name = "gisele-render"
+description = "Moteur de rendu cartographique de Gisèle, indépendant de Tauri."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
+
+[lints]
+workspace = true

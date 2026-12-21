@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, prochaine étape : M0.2 (superposition wgpu et webview).**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) écrit, en attente de l'essai de Diego.**
 
 ## Avec qui
 
@@ -82,4 +82,4 @@ Inspirations : QGIS (fonctions SIG), Magrit (thématique), Felt et ArcGIS (desig
 - `pnpm format` : tout reformater
 - `cargo deny check` et `pnpm check:licenses` : licences des dépendances (`cargo-deny` 0.21, dernière version compatible avec Rust 1.93)
 
-Repères : textes dans `ui/messages/`, code généré dans `ui/src/paraglide/` (ne pas modifier). TypeScript reste en 6.0 tant que `typescript-eslint` n'accepte pas la 7.
+Repères : le rendu tourne dans un fil dédié (`src-tauri/src/map_view.rs`) qui ne redessine que sur message ; `crates/gisele-render` dessine aussi dans une image en mémoire, pour les tests. Textes dans `ui/messages/`, code généré dans `ui/src/paraglide/` (ne pas modifier). TypeScript reste en 6.0 tant que `typescript-eslint` n'accepte pas la 7.
