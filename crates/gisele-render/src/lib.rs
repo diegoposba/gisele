@@ -78,7 +78,7 @@ impl Renderer {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniforms"),
-            size: 16,
+            size: 32,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -102,16 +102,18 @@ impl Renderer {
         self.target_format
     }
 
-    /// Dessine la scène dans `view`, puis soumet le travail à la carte graphique.
+    /// Dessine la scène dans `view`, de taille `width` × `height` pixels, puis soumet le travail.
     pub fn render(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &wgpu::TextureView,
+        (width, height): (u32, u32),
         scene: &Scene,
     ) {
         let [r, g, b] = scene.triangle;
-        let bytes: Vec<u8> = [r, g, b, 1.0]
+        let (w, h) = (width as f32, height as f32);
+        let bytes: Vec<u8> = [r, g, b, 1.0, w, h, 0.0, 0.0]
             .iter()
             .flat_map(|v| v.to_le_bytes())
             .collect();
@@ -179,6 +181,7 @@ pub fn render_to_image(
         device,
         queue,
         &texture.create_view(&Default::default()),
+        (width, height),
         scene,
     );
 

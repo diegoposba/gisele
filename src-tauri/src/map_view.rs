@@ -134,7 +134,13 @@ fn run(
             format: Some(view_format),
             ..Default::default()
         });
-        renderer.render(&device, &queue, &view, &scene);
+        renderer.render(
+            &device,
+            &queue,
+            &view,
+            (config.width, config.height),
+            &scene,
+        );
         queue.present(frame);
         dirty = false;
 
