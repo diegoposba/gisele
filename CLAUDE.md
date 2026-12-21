@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) écrit, en attente de validation.**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, prochaine étape : M0.2 (superposition wgpu et webview).**
 
 ## Avec qui
 
