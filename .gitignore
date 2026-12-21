@@ -2,7 +2,7 @@ node_modules/
 target/
 dist/
 ui/src/paraglide/
-project.inlang/cache/
+ui/project.inlang/cache/
 src-tauri/gen/
 .claude/settings.local.json
 .DS_Store
