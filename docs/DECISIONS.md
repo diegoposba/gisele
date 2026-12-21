@@ -36,7 +36,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Décision** : dépôt GitHub public dès le début, installateurs non signés au départ.
 - **Conséquences** : CI gratuite ; Windows et macOS affichent un avertissement, à expliquer dans une notice.
 
-## D007. Licences acceptées pour les dépendances (proposée, 2026-12-21)
+## D007. Licences acceptées pour les dépendances (validée, 2026-12-21)
 - **Contexte** : Tauri amène cinq petites bibliothèques sous MPL-2.0 (`cssparser`, `selectors`, `option-ext`, etc.).
 - **Options** : accepter la MPL-2.0, ou renoncer à Tauri.
 - **Décision** : accepter la MPL-2.0 sans modifier ces bibliothèques. GPL, LGPL et AGPL restent refusées automatiquement en CI.
