@@ -4,11 +4,15 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
+> **Où reprendre (21 décembre 2026)** : M0.1 est écrit sur `feat/m0-1-socle`, rien n'est poussé.
+> Déjà vérifié : build de l'interface, lint, types, traductions, clippy, licences npm et Rust.
+> Reste à faire : confirmer `cargo test --workspace` et `pnpm tauri build --no-bundle`, lancer la fenêtre et essayer le bouton FR/EN, puis faire valider M0.1 par Diego. La CI n'a jamais tourné. Avant le premier push, choisir l'adresse e-mail visible dans les commits (dépôt public). Retirer cette note ensuite.
+
 ## M0. Preuve de concept technique
 
 Objectif : savoir si l'approche wgpu et webview tient. Interface brute, sans style.
 
-- [ ] **M0.1 Socle et CI** : projet Tauri, Svelte, i18n FR/EN, formatage, lint, contrôle des licences, compilation sous Windows et macOS. *Test : la fenêtre s'ouvre, la langue change, la CI est verte.*
+- [~] **M0.1 Socle et CI** : projet Tauri, Svelte, i18n FR/EN, formatage, lint, contrôle des licences, compilation sous Windows et macOS. *Test : la fenêtre s'ouvre, la langue change, la CI est verte.*
 - [ ] **M0.2 Superposition** : un triangle wgpu sous un panneau web. Essai sous Windows d'abord, macOS dès qu'un Mac est disponible. *Test : pas de scintillement au redimensionnement, au changement d'écran ou de DPI.*
 - [ ] **M0.3 Fond de carte** : tuiles OpenStreetMap, déplacement, zoom, cache disque, attribution visible. *Test : navigation fluide, second lancement sans retéléchargement.*
 - [ ] **M0.4 Pilotage par l'interface** : zoom, coordonnées du curseur, visibilité du fond. *Test : la carte répond au panneau, et le panneau ne laisse pas passer les clics.*

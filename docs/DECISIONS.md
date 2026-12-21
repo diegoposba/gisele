@@ -14,7 +14,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Décision** : webview transparente sur surface directe, sous Windows et macOS. Linux est abandonné pour le moment.
 - **Conséquences** : un seul chemin d'affichage, CI sur deux OS. La recopie d'image reste la piste si Linux revient, ou si l'essai Windows de M0.2 échoue.
 
-## D003. Pas de GDAL dans le cœur (proposée, 2026-12-21)
+## D003. Pas de GDAL dans le cœur (validée, 2026-12-21)
 - **Contexte** : installation simple sur trois OS.
 - **Options** : GDAL, geozero seul, crates dédiées.
 - **Décision** : crates dédiées, geo et proj4rs.
@@ -35,3 +35,9 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Contexte** : projet gratuit, sans budget.
 - **Décision** : dépôt GitHub public dès le début, installateurs non signés au départ.
 - **Conséquences** : CI gratuite ; Windows et macOS affichent un avertissement, à expliquer dans une notice.
+
+## D007. Licences acceptées pour les dépendances (proposée, 2026-12-21)
+- **Contexte** : Tauri amène cinq petites bibliothèques sous MPL-2.0 (`cssparser`, `selectors`, `option-ext`, etc.).
+- **Options** : accepter la MPL-2.0, ou renoncer à Tauri.
+- **Décision** : accepter la MPL-2.0 sans modifier ces bibliothèques. GPL, LGPL et AGPL restent refusées automatiquement en CI.
+- **Conséquences** : leurs mentions de licence et l'adresse de leur code source devront accompagner les installateurs.

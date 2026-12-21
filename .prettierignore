@@ -1,0 +1,8 @@
+dist/
+target/
+pnpm-lock.yaml
+ui/src/paraglide/
+ui/project.inlang/cache/
+src-tauri/gen/
+# Documents rédigés à la main
+*.md

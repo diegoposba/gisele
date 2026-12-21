@@ -1,0 +1,7 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "app_tagline": "SIG de bureau open source",
+  "app_version": "Version {version}",
+  "language_label": "Langue",
+  "error_backend": "Le moteur ne répond pas."
+}

@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, sauf l'absence de GDAL (D003), encore en discussion. M0 non commencé, aucun code.**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) écrit, en attente de validation.**
 
 ## Avec qui
 
@@ -71,4 +71,15 @@ Inspirations : QGIS (fonctions SIG), Magrit (thématique), Felt et ArcGIS (desig
 
 ## Commandes
 
-À compléter en M0.1, une fois le projet créé et les commandes testées.
+À lancer depuis `C:\dev\gisele`.
+
+- `pnpm install` : installer les dépendances de l'interface
+- `pnpm tauri dev` : lancer l'application en développement
+- `pnpm tauri build --no-bundle` : version finale, dans `target/release/gisele.exe`
+- `cargo test --workspace` : tests Rust
+- `cargo clippy --workspace --all-targets -- -D warnings` : lint Rust
+- `pnpm lint` et `pnpm check` : formatage, lint, traductions et types de l'interface
+- `pnpm format` : tout reformater
+- `cargo deny check` et `pnpm check:licenses` : licences des dépendances (`cargo-deny` 0.21, dernière version compatible avec Rust 1.93)
+
+Repères : textes dans `ui/messages/`, code généré dans `ui/src/paraglide/` (ne pas modifier). TypeScript reste en 6.0 tant que `typescript-eslint` n'accepte pas la 7.

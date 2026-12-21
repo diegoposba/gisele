@@ -1,0 +1,17 @@
+[package]
+name = "gisele"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+gisele-core.workspace = true
+tauri.workspace = true
+
+[lints]
+workspace = true
