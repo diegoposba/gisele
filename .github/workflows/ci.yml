@@ -34,8 +34,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # macOS Intel : les runners ARM (macos-latest) restaient sans machine disponible.
+        # Les Mac ARM sont couverts par une compilation croisée, plus bas.
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -55,3 +58,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: pnpm tauri build --no-bundle
+      - name: Compilation croisée pour les Mac ARM
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check -p gisele --target aarch64-apple-darwin --locked
