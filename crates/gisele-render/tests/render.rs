@@ -1,71 +1,139 @@
 //! Rendu dans une image en mémoire, puis lecture de pixels choisis.
-//! Sans carte graphique ni rendu logiciel disponible, le test est sauté (message affiché).
+//! Sans carte graphique ni rendu logiciel disponible, les tests sont sautés (message affiché).
 
-use gisele_render::{BACKGROUND, DEMO_COLORS, Scene, render_to_image, srgb_to_linear};
+use gisele_core::camera::VisibleTile;
+use gisele_core::tile::{TileId, TileImage};
+use gisele_render::{BACKGROUND, Renderer, Scene, render_to_image};
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
-    pollster::block_on(adapter.request_device(&Default::default())).ok()
+const NW: [u8; 3] = [200, 40, 40];
+const NE: [u8; 3] = [40, 160, 60];
+const SW: [u8; 3] = [50, 70, 190];
+const SE: [u8; 3] = [230, 200, 60];
+
+struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer: Renderer,
 }
 
-fn pixel(image: &[u8], width: u32, x: u32, y: u32) -> [u8; 3] {
-    let i = ((y * width + x) * 4) as usize;
-    [image[i], image[i + 1], image[i + 2]]
-}
-
-fn close(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2)
-}
-
-#[test]
-fn draws_the_triangle_over_the_background() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("Aucun adaptateur graphique : test sauté.");
-        return;
-    };
-    let (w, h) = (400, 400);
-    for color in DEMO_COLORS {
-        let scene = Scene {
-            triangle: srgb_to_linear(color),
-            ..Scene::default()
+impl Gpu {
+    fn new() -> Option<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok();
+        let Some(adapter) = adapter else {
+            eprintln!("Aucun adaptateur graphique : test sauté.");
+            return None;
         };
-        let image = render_to_image(&device, &queue, w, h, &scene);
-        assert_eq!(image.len(), (w * h * 4) as usize);
-        assert!(
-            close(pixel(&image, w, 200, 200), color),
-            "centre : triangle"
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
+        Some(Self {
+            device,
+            queue,
+            renderer,
+        })
+    }
+
+    /// Ajoute une tuile dont chaque quart a sa couleur.
+    fn add(&mut self, id: TileId, [nw, ne, sw, se]: [[u8; 3]; 4]) {
+        let mut rgba = Vec::new();
+        for y in 0..16 {
+            for x in 0..16 {
+                let [r, g, b] = match (x < 8, y < 8) {
+                    (true, true) => nw,
+                    (false, true) => ne,
+                    (true, false) => sw,
+                    (false, false) => se,
+                };
+                rgba.extend([r, g, b, 255]);
+            }
+        }
+        let image = TileImage {
+            width: 16,
+            height: 16,
+            rgba,
+        };
+        self.renderer
+            .add_tile(&self.device, &self.queue, id, &image);
+    }
+
+    fn draw(&mut self, pixels: (u32, u32), size: [f64; 2], tiles: &[VisibleTile]) -> Image {
+        let scene = Scene { size, tiles };
+        let rgba = render_to_image(
+            &mut self.renderer,
+            &self.device,
+            &self.queue,
+            pixels,
+            &scene,
         );
-        assert!(close(pixel(&image, w, 1, 1), BACKGROUND), "coin : fond");
+        Image {
+            rgba,
+            width: pixels.0,
+        }
     }
 }
 
-/// Le triangle mesure 320 px de large quelle que soit l'image : il ne s'étire pas avec la fenêtre.
+struct Image {
+    rgba: Vec<u8>,
+    width: u32,
+}
+
+impl Image {
+    fn is(&self, x: u32, y: u32, expected: [u8; 3]) -> bool {
+        let i = ((y * self.width + x) * 4) as usize;
+        self.rgba[i..i + 3]
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| a.abs_diff(b) <= 2)
+    }
+}
+
+fn visible(id: TileId, min: [f64; 2], max: [f64; 2]) -> VisibleTile {
+    VisibleTile { id, min, max }
+}
+
 #[test]
-fn triangle_keeps_its_size_in_pixels() {
-    let Some((device, queue)) = gpu() else {
-        eprintln!("Aucun adaptateur graphique : test sauté.");
-        return;
-    };
-    let scene = Scene::default();
-    // Dans une image, y descend : 100 px sous le centre, près de la base du triangle.
-    let near_base = 400 + 100;
-    for (w, h) in [(800, 800), (1600, 800)] {
-        let image = render_to_image(&device, &queue, w, h, &scene);
-        let (cx, y) = (w / 2, near_base);
-        assert!(
-            close(pixel(&image, w, cx + 140, y), DEMO_COLORS[0]),
-            "{w}×{h} : dans le triangle"
-        );
-        assert!(
-            close(pixel(&image, w, cx + 180, y), BACKGROUND),
-            "{w}×{h} : hors du triangle"
-        );
+fn draws_a_tile_the_right_way_up_and_in_place() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let id = TileId::new(1, 0, 0);
+    gpu.add(id, [NW, NE, SW, SE]);
+    let tiles = [visible(id, [100.0, 50.0], [300.0, 250.0])];
+    let image = gpu.draw((400, 300), [400.0, 300.0], &tiles);
+    assert!(image.is(120, 70, NW), "nord-ouest");
+    assert!(image.is(280, 70, NE), "nord-est");
+    assert!(image.is(120, 230, SW), "sud-ouest");
+    assert!(image.is(280, 230, SE), "sud-est");
+    assert!(image.is(90, 70, BACKGROUND) && image.is(120, 260, BACKGROUND));
+
+    // Écran dense : deux fois plus de pixels, même disposition.
+    let dense = gpu.draw((800, 600), [400.0, 300.0], &tiles);
+    assert!(dense.is(240, 140, NW) && dense.is(180, 140, BACKGROUND));
+}
+
+#[test]
+fn neighbouring_tiles_leave_no_gap() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let (left, right) = (TileId::new(1, 0, 0), TileId::new(1, 1, 0));
+    gpu.add(left, [NW; 4]);
+    gpu.add(right, [NW; 4]);
+    // Bord commun entre deux pixels, comme pendant un zoom.
+    for edge in [100.0, 100.3, 100.5, 100.77] {
+        let tiles = [
+            visible(left, [0.0, 0.0], [edge, 100.0]),
+            visible(right, [edge, 0.0], [200.0, 100.0]),
+        ];
+        let image = gpu.draw((200, 100), [200.0, 100.0], &tiles);
+        assert!((0..200).all(|x| image.is(x, 50, NW)), "bord à {edge}");
     }
 }
 
 #[test]
-fn srgb_conversion_keeps_black_and_white() {
-    assert_eq!(srgb_to_linear([0, 0, 0]), [0.0, 0.0, 0.0]);
-    assert_eq!(srgb_to_linear([255, 255, 255]), [1.0, 1.0, 1.0]);
+fn a_missing_tile_shows_the_enlarged_parent() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let parent = TileId::new(4, 8, 5);
+    gpu.add(parent, [NW, NE, SW, SE]);
+    let missing = parent.children()[1];
+    let tiles = [visible(missing, [0.0, 0.0], [200.0, 200.0])];
+    let image = gpu.draw((200, 200), [200.0, 200.0], &tiles);
+    assert!(image.is(100, 100, NE));
 }

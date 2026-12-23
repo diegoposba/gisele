@@ -1,0 +1,102 @@
+//! Accès au réseau, derrière un contrat remplaçable dans les tests.
+
+use std::time::Duration;
+
+/// Durée de cache quand le serveur n'en indique pas : 7 jours, comme le demande OpenStreetMap.
+const DEFAULT_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    /// `None` : la version en cache est toujours la bonne (réponse 304).
+    pub body: Option<Vec<u8>>,
+    pub etag: Option<String>,
+    /// Durée pendant laquelle la tuile peut être réutilisée sans redemander.
+    pub max_age: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchError {
+    /// Pas de réponse : hors ligne, délai dépassé, etc.
+    Network,
+    /// Le serveur a refusé.
+    Status(u16),
+}
+
+pub trait Fetch: Send + Sync {
+    /// `etag` : version déjà en cache, pour ne pas retélécharger une tuile inchangée.
+    fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Response, FetchError>;
+}
+
+pub struct HttpFetcher {
+    client: reqwest::blocking::Client,
+}
+
+impl HttpFetcher {
+    /// `user_agent` doit identifier l'application : OpenStreetMap bloque les valeurs génériques.
+    pub fn new(user_agent: &str) -> Result<Self, FetchError> {
+        let client = reqwest::blocking::Client::builder()
+            .user_agent(user_agent)
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| FetchError::Network)?;
+        Ok(Self { client })
+    }
+}
+
+impl Fetch for HttpFetcher {
+    fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Response, FetchError> {
+        let mut request = self.client.get(url);
+        if let Some(etag) = etag {
+            request = request.header("If-None-Match", etag);
+        }
+        let response = request.send().map_err(|_| FetchError::Network)?;
+        let header = |name: &str| {
+            let value = response.headers().get(name)?;
+            value.to_str().ok().map(str::to_owned)
+        };
+        let etag = header("etag");
+        let max_age = max_age(header("cache-control").as_deref(), header("age").as_deref());
+        let status = response.status().as_u16();
+        let body = match status {
+            200 => Some(response.bytes().map_err(|_| FetchError::Network)?.to_vec()),
+            304 => None,
+            _ => return Err(FetchError::Status(status)),
+        };
+        Ok(Response {
+            body,
+            etag,
+            max_age,
+        })
+    }
+}
+
+/// Durée restante selon les en-têtes : `max-age`, moins l'âge déjà passé dans les relais.
+fn max_age(cache_control: Option<&str>, age: Option<&str>) -> Duration {
+    let seconds = cache_control.and_then(|value| {
+        value
+            .split(',')
+            .find_map(|part| part.trim().strip_prefix("max-age="))
+            .and_then(|v| v.parse::<u64>().ok())
+    });
+    match seconds {
+        Some(seconds) => {
+            let age = age.and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            Duration::from_secs(seconds.saturating_sub(age))
+        }
+        None => DEFAULT_MAX_AGE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_openstreetmap_cache_headers() {
+        let header = "max-age=89784, stale-while-revalidate=604800, stale-if-error=604800";
+        assert_eq!(max_age(Some(header), Some("49167")).as_secs(), 40617);
+        assert_eq!(max_age(Some("max-age=10"), Some("60")).as_secs(), 0);
+        assert_eq!(max_age(None, None), DEFAULT_MAX_AGE);
+    }
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import MapSurface from './MapSurface.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, locales, setLocale, type Locale } from './paraglide/runtime.js';
 
@@ -12,14 +13,15 @@
     height: number;
     frameMs: number;
     frames: number;
+    zoom: number;
+    pendingTiles: number;
+    networkError: boolean;
   };
-
-  const colorNames = [m.color_0, m.color_1, m.color_2];
 
   let locale = $state(getLocale());
   let stats = $state<RenderStats | null>(null);
-  let color = $state(0);
-  let error = $state<string | null>(null);
+  let renderError = $state<string | null>(null);
+  let linkError = $state(false);
   const info = invoke<AppInfo>('app_info');
 
   $effect(() => {
@@ -27,15 +29,12 @@
   });
 
   $effect(() => {
-    invoke<RenderStats>('render_stats').then((s) => (stats ??= s.frames > 0 ? s : null));
+    void invoke<RenderStats>('render_stats').then((s) => (stats ??= s.frames > 0 ? s : null));
     const offStats = listen<RenderStats>('render-stats', (e) => (stats = e.payload));
-    const offError = listen<string>(
-      'render-error',
-      (e) => (error = m.error_render({ code: e.payload })),
-    );
+    const offError = listen<string>('render-error', (e) => (renderError = e.payload));
     return () => {
-      offStats.then((off) => off());
-      offError.then((off) => off());
+      void offStats.then((off) => off());
+      void offError.then((off) => off());
     };
   });
 
@@ -45,17 +44,19 @@
     locale = next;
   }
 
-  async function pickColor(index: number) {
+  async function openCopyright() {
     try {
-      await invoke('set_triangle_color', { index });
-      color = index;
+      await invoke('open_osm_copyright');
+      linkError = false;
     } catch {
-      error = m.error_invalid_color();
+      linkError = true;
     }
   }
 </script>
 
 {#key locale}
+  <MapSurface />
+
   <aside>
     <h1>Gisèle</h1>
     <p>{m.app_tagline()}</p>
@@ -78,27 +79,33 @@
       {/each}
     </div>
 
-    <fieldset>
-      <legend>{m.color_label()}</legend>
-      {#each colorNames as name, index (index)}
-        <button aria-pressed={index === color} onclick={() => pickColor(index)}>{name()}</button>
-      {/each}
-    </fieldset>
-
-    <section>
-      <h2>{m.stats_title()}</h2>
-      {#if stats}
+    {#if stats}
+      <section>
+        <h2>{m.stats_title()}</h2>
+        <p>{m.stats_zoom({ zoom: stats.zoom.toFixed(1) })}</p>
+        <p>{m.stats_tiles({ count: stats.pendingTiles })}</p>
         <p>{m.stats_adapter({ name: stats.adapter, backend: stats.backend })}</p>
         <p>{m.stats_size({ width: stats.width, height: stats.height })}</p>
         <p>{m.stats_frame({ ms: stats.frameMs.toFixed(2) })}</p>
         <p>{m.stats_frames({ count: stats.frames })}</p>
-      {/if}
-    </section>
+      </section>
+    {/if}
 
-    {#if error}
-      <p role="alert">{error}</p>
+    <div role="status">
+      {#if stats?.networkError}
+        <p>{m.error_network()}</p>
+      {/if}
+    </div>
+    {#if renderError}
+      <p role="alert">{m.error_render({ code: renderError })}</p>
+    {/if}
+    {#if linkError}
+      <p role="alert">{m.error_open_link()}</p>
     {/if}
   </aside>
+
+  <!-- Toujours visible : condition d'utilisation des données OpenStreetMap. -->
+  <button class="attribution" onclick={openCopyright}>{m.attribution()}</button>
 {/key}
 
 <style>
@@ -107,14 +114,16 @@
   :global(body) {
     margin: 0;
     height: 100%;
+    overflow: hidden;
     background: transparent;
     font-family: system-ui, sans-serif;
   }
 
   aside {
+    position: fixed;
+    inset: 0 auto 0 0;
     box-sizing: border-box;
     width: 300px;
-    height: 100vh;
     padding: 1rem;
     overflow: auto;
     background: Canvas;
@@ -122,11 +131,21 @@
     border-right: 1px solid GrayText;
   }
 
-  fieldset {
-    margin: 1rem 0;
-  }
-
   [aria-pressed='true'] {
     font-weight: bold;
+  }
+
+  .attribution {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    padding: 0.2rem 0.5rem;
+    border: 0;
+    background: Canvas;
+    color: LinkText;
+    font: inherit;
+    font-size: 0.75rem;
+    text-decoration: underline;
+    cursor: pointer;
   }
 </style>

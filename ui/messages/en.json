@@ -4,15 +4,16 @@
   "app_version": "Version {version}",
   "language_label": "Language",
   "error_backend": "The engine is not responding.",
-  "color_label": "Triangle colour",
-  "color_0": "Ochre",
-  "color_1": "Sage",
-  "color_2": "Redwood",
   "stats_title": "Rendering",
   "stats_adapter": "Graphics card: {name} ({backend})",
   "stats_size": "Size: {width} × {height} px",
   "stats_frame": "Last frame: {ms} ms",
   "stats_frames": "Frames drawn: {count}",
   "error_render": "Map rendering stopped ({code}).",
-  "error_invalid_color": "Unknown colour."
+  "map_label": "Map",
+  "attribution": "© OpenStreetMap contributors",
+  "stats_zoom": "Zoom: {zoom}",
+  "stats_tiles": "Pending tiles: {count}",
+  "error_network": "Some tiles could not be loaded. Check your connection; retrying automatically.",
+  "error_open_link": "Could not open the link."
 }

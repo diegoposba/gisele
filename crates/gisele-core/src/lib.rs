@@ -1,5 +1,8 @@
 //! Cœur de Gisèle : données et état, sans dépendance à Tauri ni au rendu.
 
+pub mod camera;
+pub mod tile;
+
 use serde::Serialize;
 
 /// Identité de l'application, transmise à l'interface.

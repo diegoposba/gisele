@@ -1,0 +1,34 @@
+//! Lecture des données de Gisèle. Pour l'instant : tuiles raster en ligne et leur cache disque.
+
+pub mod cache;
+pub mod fetch;
+pub mod loader;
+
+pub use cache::TileCache;
+pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
+pub use loader::{TileEvent, TileLoader};
+
+use gisele_core::tile::TileId;
+
+/// Adresse d'un service de tuiles. `{z}`, `{x}` et `{y}` sont remplacés.
+#[derive(Debug, Clone)]
+pub struct TileSource {
+    pub url: String,
+}
+
+impl TileSource {
+    /// Tuiles standard d'OpenStreetMap.
+    /// Règles d'usage : <https://operations.osmfoundation.org/policies/tiles/>.
+    pub fn openstreetmap() -> Self {
+        Self {
+            url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
+        }
+    }
+
+    pub fn tile_url(&self, id: TileId) -> String {
+        self.url
+            .replace("{z}", &id.z.to_string())
+            .replace("{x}", &id.x.to_string())
+            .replace("{y}", &id.y.to_string())
+    }
+}

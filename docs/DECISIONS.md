@@ -47,3 +47,13 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Essai** : fenêtre Tauri transparente, surface wgpu (DirectX 12) sur la fenêtre, webview transparente au-dessus. Rendu dans un fil dédié, uniquement à la demande.
 - **Résultat** : le triangle est visible sous la page, le panneau reste net, pas de scintillement au redimensionnement selon l'essai de Diego. Moteur défini en pixels : aucune déformation une fois la fenêtre relâchée.
 - **Conséquences** : on garde l'option A sans repli pour Windows. Reste à confirmer sous macOS (#6). Pendant le glissement du bord, Windows peut étirer brièvement la dernière image : à surveiller quand la carte bougera.
+
+## D009. CI macOS sur Mac Intel (validée, 2026-12-22)
+- **Contexte** : les machines Mac ARM de GitHub (`macos-latest`) restaient indisponibles et les jobs étaient annulés.
+- **Décision** : `macos-15-intel`, avec une compilation croisée vers ARM.
+- **Conséquences** : la compilation ARM est vérifiée, pas son exécution. L'image Intel est annoncée jusqu'en août 2027 : à revoir avant.
+
+## D010. Tuiles raster : chargement, cache et règles d'OSM (proposée, 2026-12-23)
+- **Contexte** : OpenStreetMap impose une identification claire, un cache local et aucun préchargement.
+- **Décision** : `reqwest` avec le chiffrement du système (rien de plus à compiler ni à livrer). Quatre requêtes simultanées au plus, uniquement pour les tuiles visibles. Cache disque de 500 Mo, durée fixée par le serveur (7 jours à défaut). Une tuile périmée s'affiche tout de suite, puis est revérifiée. Une tuile en échec n'est redemandée qu'après 20 secondes.
+- **Conséquences** : les zones déjà vues restent visibles hors ligne, sans fonction de téléchargement de zone, qu'OSM interdit. L'adresse du service est dans le code : elle devra devenir un réglage, comme OSM le recommande.

@@ -4,15 +4,16 @@
   "app_version": "Version {version}",
   "language_label": "Langue",
   "error_backend": "Le moteur ne répond pas.",
-  "color_label": "Couleur du triangle",
-  "color_0": "Ocre",
-  "color_1": "Sauge",
-  "color_2": "Séquoia",
   "stats_title": "Rendu",
   "stats_adapter": "Carte graphique : {name} ({backend})",
   "stats_size": "Taille : {width} × {height} px",
   "stats_frame": "Dernière image : {ms} ms",
   "stats_frames": "Images dessinées : {count}",
   "error_render": "Le rendu de la carte s'est arrêté ({code}).",
-  "error_invalid_color": "Couleur inconnue."
+  "map_label": "Carte",
+  "attribution": "© les contributeurs d’OpenStreetMap",
+  "stats_zoom": "Zoom : {zoom}",
+  "stats_tiles": "Tuiles en attente : {count}",
+  "error_network": "Certaines tuiles ne se chargent pas. Vérifiez la connexion ; nouvel essai automatique.",
+  "error_open_link": "Impossible d’ouvrir le lien."
 }

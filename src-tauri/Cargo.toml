@@ -11,12 +11,14 @@ tauri-build.workspace = true
 
 [dependencies]
 gisele-core.workspace = true
+gisele-io.workspace = true
 gisele-render.workspace = true
 pollster.workspace = true
 serde.workspace = true
 # `macos-private-api` : transparence de la fenêtre sous macOS. Sans effet ailleurs.
 # Tauri exige que cette option soit déclarée ici, en même temps que dans tauri.conf.json.
 tauri = { workspace = true, features = ["macos-private-api"] }
+tauri-plugin-opener.workspace = true
 wgpu.workspace = true
 
 [lints]

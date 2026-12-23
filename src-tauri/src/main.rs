@@ -4,9 +4,10 @@
 mod map_view;
 
 use gisele_core::AppInfo;
-use gisele_render::DEMO_COLORS;
-use map_view::{MapView, Message, RenderStats};
+use map_view::{Gesture, MapView, Message, RenderStats};
 use tauri::{Manager, WindowEvent};
+
+const OSM_COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 
 #[tauri::command]
 fn app_info() -> AppInfo {
@@ -19,14 +20,17 @@ fn render_stats(view: tauri::State<'_, MapView>) -> RenderStats {
     view.stats.lock().unwrap().clone()
 }
 
-/// Change la couleur du triangle de démonstration. Renvoie un code d'erreur traduit par l'interface.
+/// Déplacement et zoom à la souris.
 #[tauri::command]
-fn set_triangle_color(index: usize, view: tauri::State<'_, MapView>) -> Result<(), &'static str> {
-    if index >= DEMO_COLORS.len() {
-        return Err("invalid_color");
-    }
-    view.send(Message::SetColor(index));
-    Ok(())
+fn map_gesture(gesture: Gesture, view: tauri::State<'_, MapView>) {
+    view.send(Message::Gesture(gesture));
+}
+
+/// Ouvre la page de licence d'OpenStreetMap dans le navigateur. L'adresse est fixée ici :
+/// la page web ne peut pas en faire ouvrir une autre.
+#[tauri::command]
+fn open_osm_copyright() -> Result<(), &'static str> {
+    tauri_plugin_opener::open_url(OSM_COPYRIGHT, None::<&str>).map_err(|_| "open_link")
 }
 
 fn main() {
@@ -35,27 +39,34 @@ fn main() {
             let window = app
                 .get_webview_window("main")
                 .expect("fenêtre principale absente");
-            let view = map_view::start(app.handle().clone(), window);
+            let cache = app.path().app_cache_dir()?.join("tuiles").join("osm");
+            let view = map_view::start(app.handle().clone(), window, cache);
             app.manage(view);
             Ok(())
         })
         .on_window_event(|window, event| {
-            let size = match event {
-                WindowEvent::Resized(size) => *size,
-                WindowEvent::ScaleFactorChanged { new_inner_size, .. } => *new_inner_size,
+            let (size, scale) = match event {
+                WindowEvent::Resized(size) => (*size, window.scale_factor().unwrap_or(1.0)),
+                WindowEvent::ScaleFactorChanged {
+                    new_inner_size,
+                    scale_factor,
+                    ..
+                } => (*new_inner_size, *scale_factor),
                 _ => return,
             };
             if let Some(view) = window.try_state::<MapView>() {
                 view.send(Message::Resize {
                     width: size.width,
                     height: size.height,
+                    scale,
                 });
             }
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
             render_stats,
-            set_triangle_color
+            map_gesture,
+            open_osm_copyright
         ])
         .run(tauri::generate_context!())
         .expect("échec du démarrage de Gisèle");
