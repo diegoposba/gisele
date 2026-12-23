@@ -47,8 +47,11 @@ export const directions = [
         'Panneaux de 320 px posés sur la carte, à 16 px des bords. Colonne de couleur de 28 px.',
       ],
       ['Angles', 'Vifs partout.'],
-      ['Profondeur', 'Aucune ombre : un contour brun de 2 px détache les panneaux de la carte.'],
-      ['Filets', '1 px entre les rangées, 2 px autour des panneaux.'],
+      [
+        'Profondeur',
+        'À l’essai : ombre très légère sans contour, ou contour brun de 2 px sans ombre.',
+      ],
+      ['Filets', '1 px entre les rangées des panneaux.'],
       [
         'Couleur',
         'Ocre pour agir, sauge pour ce qui est sélectionné, sur la carte comme dans la table.',

@@ -1226,6 +1226,24 @@ progress::-webkit-progress-value {
   padding-left: 25px;
 }
 
+/* Variante sans contour : une ombre très légère détache les panneaux */
+[data-direction='gisele'][data-panneaux='ombre'] {
+  --ombre: 0 1px 2px oklch(0.3 0.05 50 / 0.1), 0 4px 14px oklch(0.3 0.05 50 / 0.1);
+}
+[data-direction='gisele'][data-panneaux='ombre'][data-theme='sombre'] {
+  --ombre: 0 1px 2px oklch(0.08 0.01 45 / 0.4), 0 4px 16px oklch(0.08 0.01 45 / 0.35);
+}
+[data-direction='gisele'][data-panneaux='ombre']
+  :is(.barre, .panneau, .fiche, .zoom, .etat, .table, .menu-ctx, .angles .flotte) {
+  border: 0;
+  box-shadow: var(--ombre);
+}
+.entete .reglages {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
 @media (max-width: 1000px) {
   .barre nav .menu:nth-child(n + 3),
   .etat span:nth-child(2) {
