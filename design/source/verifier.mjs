@@ -1,0 +1,54 @@
+// Contrôle des trois directions : contrastes WCAG AA et palettes lisibles par les daltoniens.
+// Usage : node design/source/verifier.mjs
+import { contraste, dansGamut, ecartMin, hex } from './couleur.mjs';
+import { directions, rampe } from './directions.mjs';
+
+// [couleur, fond, seuil] : 4,5 pour le texte, 3 pour les contours utiles et les repères.
+export const PAIRES = [
+  ...['fond', 'surface', 'retrait', 'choix'].flatMap((f) => [
+    ['texte', f, 4.5],
+    ['texte-2', f, 4.5],
+  ]),
+  ...['succes', 'alerte', 'erreur', 'accent-texte'].flatMap((c) => [
+    [c, 'surface', 4.5],
+    [c, 'fond', 4.5],
+  ]),
+  ['sur-accent', 'accent', 4.5],
+  ['sur-barre', 'barre', 4.5],
+  ['filet-fort', 'surface', 3],
+  ['filet-fort', 'fond', 3],
+  ['selection', 'surface', 3],
+];
+const ECART = { qualitative: 10, rampe: 7 };
+
+let echecs = 0;
+const note = (ok, texte) => {
+  if (!ok) echecs++;
+  console.log(`${ok ? '  ok   ' : '  ÉCHEC'} ${texte}`);
+};
+for (const d of directions) {
+  console.log(`\n${d.nom}`);
+  for (const [nom, t] of Object.entries(d.themes)) {
+    const r = PAIRES.map(([a, b, s]) => [contraste(hex(t[a]), hex(t[b])), a, b, s]);
+    for (const [v, a, b, s] of r) if (v < s) note(false, `${nom} ${a} / ${b} : ${v.toFixed(2)}`);
+    const hors = Object.entries(t).filter(([, c]) => !dansGamut(c));
+    if (hors.length)
+      console.log(`  info   ${nom}, saturation réduite : ${hors.map(([n]) => n).join(', ')}`);
+    const texte = r.filter((x) => x[3] === 4.5).map((x) => x[0]);
+    note(true, `${nom} : ${r.length} paires, texte au minimum à ${Math.min(...texte).toFixed(2)}`);
+  }
+  const { sequentielles, divergente, qualitative } = d.carto;
+  for (const [n, c] of sequentielles) {
+    const e = ecartMin(rampe(c, 6), true);
+    note(e >= ECART.rampe, `séquentielle ${n}, 6 classes : écart ${e.toFixed(1)}`);
+  }
+  const div = [...rampe(divergente[1], 4), ...rampe(divergente[2], 4).slice(1)];
+  const e = ecartMin(div);
+  note(e >= ECART.rampe, `divergente ${divergente[0]}, 7 classes : écart ${e.toFixed(1)}`);
+  const q = ecartMin(qualitative);
+  note(q >= ECART.qualitative, `qualitative, 8 classes : écart ${q.toFixed(1)}`);
+}
+if (echecs) {
+  console.error(`\n${echecs} contrôle(s) en échec`);
+  process.exitCode = 1;
+} else console.log('\nTous les contrôles passent.');
