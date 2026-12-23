@@ -58,7 +58,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Décision** : `reqwest` avec le chiffrement du système (rien de plus à compiler ni à livrer). Quatre requêtes simultanées au plus, uniquement pour les tuiles visibles. Cache disque de 500 Mo, durée fixée par le serveur (7 jours à défaut). Une tuile périmée s'affiche tout de suite, puis est revérifiée. Une tuile en échec n'est redemandée qu'après 20 secondes.
 - **Conséquences** : les zones déjà vues restent visibles hors ligne, sans fonction de téléchargement de zone, qu'OSM interdit. L'adresse du service est dans le code : elle devra devenir un réglage, comme OSM le recommande.
 
-## D011. Vue inclinée (proposée, 2026-12-23)
+## D011. Vue inclinée (validée, 2026-12-23)
 - **Contexte** : une seule caméra pour la 2D et la 3D, sans saut à la bascule ni avalanche de tuiles vers l'horizon.
 - **Décision** : inclinaison limitée à 60°. La perspective s'ouvre avec l'inclinaison ; à plat, la projection est exactement orthographique. Les tuiles sont choisies en découpant le monde en quatre, avec moins de détail au loin. Le fond est dessiné d'abord, sans profondeur ; les volumes utilisent le tampon de profondeur.
 - **Conséquences** : l'horizon reste hors de l'écran, donc ni ciel ni brume à gérer. Aller au-delà de 60° les demanderait. Le relief devra écrire la profondeur du sol. Pas encore de lissage des bords des volumes (anticrénelage) : à trancher avant les vrais bâtiments.
