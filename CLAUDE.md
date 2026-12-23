@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. Prochaine étape : M1 (direction artistique).**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. M1.1 à M1.4 (direction artistique) validés. Prochaine étape : M1.5 (coquille de l'application), avec un plan à valider.**
 
 ## Avec qui
 
@@ -18,6 +18,8 @@ Ne les lire que si la tâche le demande.
 - `docs/ARCHITECTURE.md` : modules, circulation des données, 2D et 3D
 - `docs/ROADMAP.md` : jalons et avancement, **à tenir à jour**
 - `docs/DECISIONS.md` : journal des choix techniques, **à tenir à jour**
+- `docs/DA.md` : direction artistique retenue, à lire avant tout travail d'interface
+- `docs/ICONES.md` : cahier des charges des icônes que Diego dessine
 - `docs/ESSAI_MAC.md` : marche à suivre pour la personne qui teste sur Mac
 - `Gisele_prompt_initial.md` : brief d'origine, et prompt de la session DA
 
@@ -60,11 +62,13 @@ Ne les lire que si la tâche le demande.
 
 ## Direction artistique
 
-Traitée en M1. Avant cela, interface minimale sans style.
+Choisie par Diego en M1 : `docs/DA.md`, planche de référence `design/gisele.html`, variables dans `design/tokens.css` (généré, modifier `design/source/directions.mjs`).
 
 - Thèmes clair et sombre, aussi soignés l'un que l'autre
-- Aéré et éditorial, plus proche de Felt que d'une interface dense
-- Ocre, tons terre, sauge, séquoia, aspect nature
+- Aéré et éditorial : panneaux flottants sur la carte, ombre très légère, sans contour
+- Angles vifs partout, colonne de couleur à gauche des couches
+- Young Serif (titres), Bricolage Grotesque (interface), B612 Mono (coordonnées et valeurs), pas d'italique
+- Ocre pour agir, sauge (et non bleu) pour la sélection ; pas de grand aplat ocre
 - Icônes dessinées par Diego : emplacements neutres en attendant, aucune bibliothèque d'icônes
 - **À proscrire** : dégradés violets ou bleu-violet, verre dépoli, composants au style par défaut, emojis en guise d'icônes, coins très arrondis et ombres diffuses partout, Inter par réflexe
 
@@ -81,6 +85,7 @@ Inspirations : QGIS (fonctions SIG), Magrit (thématique), Felt et ArcGIS (desig
 - `cargo clippy --workspace --all-targets -- -D warnings` : lint Rust
 - `pnpm lint` et `pnpm check` : formatage, lint, traductions et types de l'interface
 - `pnpm format` : tout reformater
+- `node design/source/verifier.mjs` : contrastes et palettes ; `tokens.mjs` et `planche.mjs`, au même endroit, régénèrent les tokens et les planches
 - `cargo deny check` et `pnpm check:licenses` : licences des dépendances (`cargo-deny` 0.21, dernière version compatible avec Rust 1.93)
 
 Repères : le rendu tourne dans un fil dédié (`src-tauri/src/map_view.rs`) qui ne redessine que sur message ; `crates/gisele-render` dessine aussi dans une image en mémoire, pour les tests. La caméra est dans `gisele-core` (Web Mercator, carré unité, pixels logiques, inclinaison et cap) ; les tuiles et leur cache dans `gisele-io`, testés avec un faux réseau. `cargo test -p gisele-io -- --ignored` interroge le vrai serveur OSM. Mesures de fluidité : bouton du panneau, en version finale et session Windows déverrouillée (sinon Windows bride l'affichage). Ne pas lancer `pnpm tauri build` pendant que `pnpm tauri dev` tourne : l'exécutable est verrouillé et les traductions générées se vident (`pnpm i18n` les rétablit). Textes dans `ui/messages/`, code généré dans `ui/src/paraglide/` (ne pas modifier). TypeScript reste en 6.0 tant que `typescript-eslint` n'accepte pas la 7.

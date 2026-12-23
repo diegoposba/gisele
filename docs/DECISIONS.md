@@ -80,3 +80,9 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Limites des mesures** : le délai va de l'interface à l'envoi de l'image. Il ne compte ni la souris, ni l'affichage par l'écran. La mémoire additionne des parties partagées entre programmes, donc surestime un peu.
 - **Pièges** : session verrouillée, Windows ralentit l'affichage à environ 3 images par seconde ; ces mesures ne valent rien. Sur cinq trajets de suite, commencés session verrouillée, la mémoire de l'application s'est stabilisée à 690 Mo : pas de fuite, mais un niveau plus haut que d'habitude.
 - **À surveiller** : la mémoire. Pistes si elle gêne : le réglage `MemoryHints::MemoryUsage` de wgpu, moins de tuiles gardées (400 aujourd'hui). La scène ne contient que des tuiles et neuf blocs : à remesurer avec de vraies données en M2.
+
+## D013. Direction artistique (validée, 2026-12-23)
+- **Contexte** : une identité reconnaissable, chaleureuse et terreuse, en clair et en sombre, qui laisse la carte au premier plan.
+- **Options** : Herbier (sauge, proche de Felt), Affleurement (ocre, inspirée des cartes géologiques), Futaie (séquoia).
+- **Décision** : base Affleurement, avec les panneaux flottants et les palettes Sauge et Racine d'Herbier. Détail dans `docs/DA.md`.
+- **Conséquences** : les couleurs sont définies une seule fois, dans `design/source/directions.mjs`, d'où viennent les tokens et la planche. Les polices sont livrées avec l'application (SIL OFL). Le moteur devra savoir adoucir et assombrir le fond OSM, ce que la planche ne fait que simuler.

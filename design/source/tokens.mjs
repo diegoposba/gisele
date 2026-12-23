@@ -1,0 +1,82 @@
+// Écrit design/tokens.css, les variables CSS de la direction retenue.
+// Usage : node design/source/tokens.mjs
+import { writeFileSync } from 'node:fs';
+import { directions, rampe } from './directions.mjs';
+
+const d = directions.find((x) => x.id === 'gisele');
+const oklch = ([l, c, h]) => `oklch(${l} ${c} ${h})`;
+const slug = (n) =>
+  n
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replaceAll(' ', '-');
+const lignes = (o) =>
+  Object.entries(o)
+    .map(([k, v]) => `  --${k}: ${v};`)
+    .join('\n');
+
+const theme = (nom) => ({
+  ...Object.fromEntries(Object.entries(d.themes[nom]).map(([k, v]) => [`couleur-${k}`, oklch(v)])),
+  'ombre-panneau': d.ombre[nom],
+});
+const { sequentielles, divergente, qualitative } = d.carto;
+const numerote = (nom, liste) =>
+  Object.fromEntries(liste.map((c, i) => [`carto-${slug(nom)}-${i + 1}`, c]));
+
+const communs = {
+  'police-titre': `'${d.polices.titre.nom}', Georgia, serif`,
+  'police-texte': `'${d.polices.texte.nom}', system-ui, sans-serif`,
+  'police-mono': `'${d.polices.mono.nom}', Consolas, monospace`,
+  'texte-titre-carte': '28px/34px',
+  'texte-titre-panneau': '20px/26px',
+  'texte-courant': '14px/21px',
+  'texte-interface': '13px/18px',
+  'texte-legende': '12.5px/17px',
+  ...Object.fromEntries([4, 8, 12, 16, 24, 40, 64].map((p) => [`espace-${p}`, `${p}px`])),
+  rayon: '0',
+  'panneau-largeur': '320px',
+  'panneau-marge': '16px',
+  'strate-largeur': '28px',
+};
+const cartes = {
+  ...Object.assign({}, ...sequentielles.map(([n, c]) => numerote(n, rampe(c, 6)))),
+  ...numerote(divergente[0], [...rampe(divergente[1], 4), ...rampe(divergente[2], 4).slice(1)]),
+  ...numerote('categorie', qualitative),
+};
+const polices = Object.values(d.polices)
+  .map(
+    (p) => `@font-face {
+  font-family: '${p.nom}';
+  src: url('./polices/${p.fichier}.woff2') format('woff2');
+  font-weight: ${p.graisse};
+  font-display: block;
+}`,
+  )
+  .join('\n');
+
+writeFileSync(
+  new URL('../tokens.css', import.meta.url),
+  `/* Généré par design/source/tokens.mjs : modifier directions.mjs, pas ce fichier. */
+${polices}
+
+:root {
+${lignes(communs)}
+
+  /* Palettes cartographiques, identiques dans les deux thèmes */
+${lignes(cartes)}
+}
+
+:root,
+[data-theme='clair'] {
+  color-scheme: light;
+${lignes(theme('clair'))}
+}
+
+[data-theme='sombre'] {
+  color-scheme: dark;
+${lignes(theme('sombre'))}
+}
+`,
+);
+console.log('design/tokens.css');

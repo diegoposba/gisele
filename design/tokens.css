@@ -1,0 +1,131 @@
+/* Généré par design/source/tokens.mjs : modifier directions.mjs, pas ce fichier. */
+@font-face {
+  font-family: 'Young Serif';
+  src: url('./polices/young-serif.woff2') format('woff2');
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  src: url('./polices/bricolage-grotesque.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: block;
+}
+@font-face {
+  font-family: 'B612 Mono';
+  src: url('./polices/b612-mono.woff2') format('woff2');
+  font-weight: 400;
+  font-display: block;
+}
+
+:root {
+  --police-titre: 'Young Serif', Georgia, serif;
+  --police-texte: 'Bricolage Grotesque', system-ui, sans-serif;
+  --police-mono: 'B612 Mono', Consolas, monospace;
+  --texte-titre-carte: 28px/34px;
+  --texte-titre-panneau: 20px/26px;
+  --texte-courant: 14px/21px;
+  --texte-interface: 13px/18px;
+  --texte-legende: 12.5px/17px;
+  --espace-4: 4px;
+  --espace-8: 8px;
+  --espace-12: 12px;
+  --espace-16: 16px;
+  --espace-24: 24px;
+  --espace-40: 40px;
+  --espace-64: 64px;
+  --rayon: 0;
+  --panneau-largeur: 320px;
+  --panneau-marge: 16px;
+  --strate-largeur: 28px;
+
+  /* Palettes cartographiques, identiques dans les deux thèmes */
+  --carto-ocre-1: #f8f0d6;
+  --carto-ocre-2: #eec581;
+  --carto-ocre-3: #de9137;
+  --carto-ocre-4: #b45b27;
+  --carto-ocre-5: #813824;
+  --carto-ocre-6: #4e201c;
+  --carto-racine-1: #f7eed8;
+  --carto-racine-2: #ead1a7;
+  --carto-racine-3: #dfb275;
+  --carto-racine-4: #c3874c;
+  --carto-racine-5: #94562f;
+  --carto-racine-6: #632916;
+  --carto-sauge-1: #f0f0da;
+  --carto-sauge-2: #cdd5b1;
+  --carto-sauge-3: #a7bc8c;
+  --carto-sauge-4: #799869;
+  --carto-sauge-5: #4a6b47;
+  --carto-sauge-6: #1f4127;
+  --carto-marne-1: #eeecdd;
+  --carto-marne-2: #bdceb8;
+  --carto-marne-3: #83b1a5;
+  --carto-marne-4: #53898f;
+  --carto-marne-5: #2e5c69;
+  --carto-marne-6: #0e3243;
+  --carto-terre-et-ardoise-1: #7c2d1a;
+  --carto-terre-et-ardoise-2: #bc6f3c;
+  --carto-terre-et-ardoise-3: #e2b380;
+  --carto-terre-et-ardoise-4: #f4eee1;
+  --carto-terre-et-ardoise-5: #a2c4b4;
+  --carto-terre-et-ardoise-6: #598994;
+  --carto-terre-et-ardoise-7: #20475b;
+  --carto-categorie-1: #d59530;
+  --carto-categorie-2: #94422d;
+  --carto-categorie-3: #357685;
+  --carto-categorie-4: #79874b;
+  --carto-categorie-5: #ddb59b;
+  --carto-categorie-6: #85baba;
+  --carto-categorie-7: #633a40;
+  --carto-categorie-8: #e4db87;
+}
+
+:root,
+[data-theme='clair'] {
+  color-scheme: light;
+  --couleur-fond: oklch(0.93 0.018 72);
+  --couleur-surface: oklch(0.972 0.01 75);
+  --couleur-retrait: oklch(0.915 0.026 74);
+  --couleur-filet: oklch(0.84 0.03 70);
+  --couleur-filet-fort: oklch(0.45 0.05 50);
+  --couleur-texte: oklch(0.25 0.035 45);
+  --couleur-texte-2: oklch(0.46 0.045 50);
+  --couleur-accent: oklch(0.77 0.145 76);
+  --couleur-sur-accent: oklch(0.24 0.04 45);
+  --couleur-accent-texte: oklch(0.48 0.115 45);
+  --couleur-barre: oklch(0.972 0.01 75);
+  --couleur-sur-barre: oklch(0.25 0.035 45);
+  --couleur-choix: oklch(0.89 0.075 82);
+  --couleur-selection: oklch(0.48 0.065 140);
+  --couleur-selection-fond: oklch(0.885 0.045 130);
+  --couleur-lisere: oklch(0.985 0.012 95);
+  --couleur-succes: oklch(0.47 0.095 145);
+  --couleur-alerte: oklch(0.5 0.11 62);
+  --couleur-erreur: oklch(0.49 0.17 25);
+  --ombre-panneau: 0 1px 2px oklch(0.3 0.05 50 / 0.1), 0 4px 14px oklch(0.3 0.05 50 / 0.1);
+}
+
+[data-theme='sombre'] {
+  color-scheme: dark;
+  --couleur-fond: oklch(0.195 0.02 45);
+  --couleur-surface: oklch(0.235 0.024 45);
+  --couleur-retrait: oklch(0.29 0.032 48);
+  --couleur-filet: oklch(0.36 0.036 48);
+  --couleur-filet-fort: oklch(0.62 0.055 60);
+  --couleur-texte: oklch(0.93 0.02 78);
+  --couleur-texte-2: oklch(0.75 0.04 68);
+  --couleur-accent: oklch(0.77 0.14 76);
+  --couleur-sur-accent: oklch(0.22 0.04 45);
+  --couleur-accent-texte: oklch(0.81 0.125 76);
+  --couleur-barre: oklch(0.235 0.024 45);
+  --couleur-sur-barre: oklch(0.93 0.02 78);
+  --couleur-choix: oklch(0.375 0.065 62);
+  --couleur-selection: oklch(0.82 0.095 138);
+  --couleur-selection-fond: oklch(0.36 0.045 138);
+  --couleur-lisere: oklch(0.2 0.02 60);
+  --couleur-succes: oklch(0.79 0.11 140);
+  --couleur-alerte: oklch(0.86 0.12 95);
+  --couleur-erreur: oklch(0.73 0.14 25);
+  --ombre-panneau: 0 1px 2px oklch(0.08 0.01 45 / 0.4), 0 4px 16px oklch(0.08 0.01 45 / 0.35);
+}

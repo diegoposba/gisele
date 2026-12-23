@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : sur `feat/m1-direction-artistique`, Diego doit valider la planche fusionnée `design/gisele.html` (base Affleurement, emprunts à Herbier, voir `docs/DA.md`). Ensuite : M1.4. M0.1 à M0.6 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : direction artistique choisie (M1.1 à M1.4), sur `feat/m1-direction-artistique`, non fusionnée. Prochaine étape : M1.5, coquille de l'application, avec un plan à valider. M0.1 à M0.6 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -23,10 +23,10 @@ Objectif : savoir si l'approche wgpu et webview tient. Interface brute, sans sty
 
 Session dédiée, sans écran d'application. Aucun travail d'interface sérieux avant sa validation.
 
-- [~] **M1.1** Recherche et deux ou trois directions argumentées
-- [~] **M1.2** Planches de style HTML, thèmes clair et sombre
-- [~] **M1.3** Cahier des charges des icônes (`docs/ICONES.md`)
-- [ ] **M1.4** Choix consigné dans `docs/DA.md`, design tokens
+- [x] **M1.1** Recherche et deux ou trois directions argumentées
+- [x] **M1.2** Planches de style HTML, thèmes clair et sombre
+- [x] **M1.3** Cahier des charges des icônes (`docs/ICONES.md`)
+- [x] **M1.4** Choix consigné dans `docs/DA.md`, design tokens
 - [ ] **M1.5** Coquille de l'application et composants de base
 
 ## M2. Voir ses données

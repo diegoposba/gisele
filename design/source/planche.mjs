@@ -250,11 +250,11 @@ for (const d of directions) {
     ]),
   });
   const html = `<!doctype html>
-<html lang="fr" data-theme="clair" data-direction="${d.id}" data-panneaux="ombre"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Gisèle, direction ${d.nom}</title>
+<html lang="fr" data-theme="clair" data-direction="${d.id}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Gisèle, direction ${d.nom}</title>
 <style>${faces}
 ${variables(d)}
 ${css}</style></head><body>
-<header class="entete"><nav aria-label="Directions">${directions.map((x) => `<a href="${x.id}.html"${x === d ? ' aria-current="page"' : ''}>${x.nom}</a>`).join('')}</nav><div class="reglages">${d.id === 'gisele' ? '<div class="segment" role="group" aria-label="Panneaux"><button data-panneaux-choix="ombre" aria-pressed="true">Ombre</button><button data-panneaux-choix="contour" aria-pressed="false">Contour</button></div>' : ''}<div class="segment" role="group" aria-label="Thème"><button data-theme-choix="clair" aria-pressed="true">Clair</button><button data-theme-choix="sombre" aria-pressed="false">Sombre</button></div></div></header>
+<header class="entete"><nav aria-label="Directions">${directions.map((x) => `<a href="${x.id}.html"${x === d ? ' aria-current="page"' : ''}>${x.nom}</a>`).join('')}</nav><div class="segment" role="group" aria-label="Thème"><button data-theme-choix="clair" aria-pressed="true">Clair</button><button data-theme-choix="sombre" aria-pressed="false">Sombre</button></div></header>
 <main>${scene(d)}
 <section class="presentation"><h1>${d.nom}</h1><div><p class="phrase">${d.phrase}</p><p>${d.esprit}</p></div></section>
 ${typographie(d)}${couleurs(d)}${cartographie(d)}${composants()}${table()}${principes(d)}</main>

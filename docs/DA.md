@@ -1,22 +1,22 @@
 # Direction artistique
 
-**État : le 23 décembre 2026, Diego a écarté Futaie et demandé un mélange d'Affleurement et d'Herbier. La planche fusionnée `design/gisele.html` attend sa validation.** Les design tokens (M1.4) suivront.
+**Direction retenue par Diego le 23 décembre 2026** : base Affleurement, avec des emprunts à Herbier. Futaie est écartée.
 
-Les planches s'ouvrent d'un double-clic, sans connexion. `design/herbier.html` et `design/affleurement.html` restent là pour comparer.
+- Planche de référence : `design/gisele.html`, à ouvrir d'un double-clic, sans connexion.
+- Design tokens : `design/tokens.css`.
+- `design/herbier.html` et `design/affleurement.html` gardent la trace des deux sources.
 
-## Direction en cours
+## La direction
 
-Base **Affleurement** : angles vifs, Young Serif pour les titres, Bricolage Grotesque pour l'interface, B612 Mono pour les valeurs, composants, colonne de couleur des couches. À l'essai pour les panneaux : ombre très légère sans contour (demande de Diego, affichée par défaut) ou contour brun de 2 px sans ombre. Le bouton « Ombre / Contour » de la planche permet de comparer.
+La franchise d'une carte géologique, posée légèrement sur le terrain.
 
-| Demande de Diego | Traduction |
-|---|---|
-| Panneaux flottants d'Herbier | Barre, couches, fiche et zoom posés à 16 px des bords |
-| Palette Sauge d'Herbier | Ajoutée aux palettes séquentielles, à côté d'Ocre et de Marne |
-| Pas de bleu pour la sélection | Contour sauge, et même sauge pour la rangée choisie dans la table |
-| Barre orange trop agressive | Même couleur que les panneaux ; l'ocre ne sert plus qu'aux actions |
-| Pas d'italique | Les légendes restent en Bricolage Grotesque droit, car ni elle ni Young Serif n'ont d'italique |
-
-La sélection porte un liseré, clair en thème clair et foncé en thème sombre : elle reste visible même sur une carte en palette Sauge.
+- **Polices** : Young Serif pour les titres, Bricolage Grotesque pour l'interface, B612 Mono pour les coordonnées et les valeurs. Pas d'italique.
+- **Formes** : angles vifs partout. Lignes de 1 px entre les rangées.
+- **Panneaux** : flottants, à 16 px des bords de la carte, larges de 320 px. Une ombre très légère, sans contour.
+- **Signature** : une colonne de couleur de 28 px, à gauche des couches, qui les empile comme des strates.
+- **Ocre** : pour agir (boutons, cases, élément actif). Jamais en grand aplat : la barre supérieure a la couleur des panneaux.
+- **Sauge** : pour ce qui est sélectionné, sur la carte comme dans la table. Pas de bleu. Le contour porte un liseré, clair en thème clair et foncé en thème sombre, pour rester visible sur une carte en palette Sauge.
+- **Palettes cartographiques** : Ocre, Racine, Sauge et Marne (séquentielles), Terre et ardoise (divergente), huit catégories (qualitative).
 
 ## Ce que disent les références
 
@@ -62,16 +62,26 @@ Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une applic
 
 - Valeurs exactes dans `design/source/directions.mjs`, en OKLCH.
 - `node design/source/verifier.mjs` contrôle les thèmes clair et sombre de chaque planche : 4,5:1 au moins pour le texte, 3:1 pour les contours de champs et la sélection.
-- Palettes cartographiques : deux séquentielles, une divergente et une qualitative de huit teintes par direction. Le script simule les trois daltonismes (Machado, 2009) et mesure l'écart CIEDE2000 : 7 au moins entre classes voisines, 10 entre catégories.
+- Pour les palettes cartographiques, le script simule les trois daltonismes (Machado, 2009) et mesure l'écart CIEDE2000 : 7 au moins entre classes voisines, 10 entre catégories.
 - Ces palettes ne changent pas avec le thème, pour qu'une carte exportée reste identique.
 
-## À savoir avant de choisir
+## À savoir pour la suite
 
 - **Fond adouci.** Les planches atténuent les tuiles OSM, et les assombrissent en thème sombre, par un filtre de la page. Dans l'application, ce sera au moteur wgpu de le faire. Sans cela, le fond OSM d'origine, très vert, reste clair en thème sombre. La case « Teintes adoucies » montre la différence.
 - **Étiquettes.** Les noms de villes font partie des tuiles, donc une couche opaque les recouvre. Les étiquettes de Gisèle arrivent en M3.3.
 - Les données sont réelles : communes du Vaucluse (geo.api.gouv.fr) et fond © les contributeurs d'OpenStreetMap.
 
-## Refaire les planches
+## Modifier la direction
+
+Changer `design/source/directions.mjs`, puis contrôler et régénérer :
+
+```powershell
+node design/source/verifier.mjs
+```
+
+```powershell
+node design/source/tokens.mjs
+```
 
 ```powershell
 node design/source/planche.mjs

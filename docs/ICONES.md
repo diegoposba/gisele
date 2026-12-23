@@ -1,6 +1,6 @@
 # Icônes à dessiner
 
-Cahier des charges pour Illustrator. **Rien ne presse** : l'application utilise des carrés en pointillés en attendant. Le trait suit la direction en cours (`docs/DA.md`) et sera confirmé avec elle : mieux vaut attendre cette validation avant de dessiner.
+Cahier des charges pour Illustrator. **Rien ne presse** : l'application utilise des carrés en pointillés en attendant. Le trait suit la direction retenue (`docs/DA.md`).
 
 ## Plan de travail
 
