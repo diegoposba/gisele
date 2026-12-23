@@ -8,7 +8,7 @@ use gisele_core::AppInfo;
 use map_view::{Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use serde::Serialize;
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, Theme, WebviewWindow, WindowEvent};
 
 const OSM_COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 
@@ -95,6 +95,12 @@ fn measure_stop(view: tauri::State<'_, MapView>) -> Report {
     }
 }
 
+/// Accorde la barre de titre au thème choisi. `None` : celui du système.
+#[tauri::command]
+fn set_theme(theme: Option<Theme>, window: WebviewWindow) -> Result<(), &'static str> {
+    window.set_theme(theme).map_err(|_| "set_theme")
+}
+
 /// Ouvre la page de licence d'OpenStreetMap dans le navigateur. L'adresse est fixée ici :
 /// la page web ne peut pas en faire ouvrir une autre.
 #[tauri::command]
@@ -144,6 +150,7 @@ fn main() {
             clock,
             measure_start,
             measure_stop,
+            set_theme,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())

@@ -101,6 +101,8 @@ pub struct RenderStats {
     pub frame_ms: f64,
     pub frames: u64,
     pub zoom: f64,
+    /// Mètres au sol par pixel logique, au centre de la vue.
+    pub meters_per_pixel: f64,
     pub pending_tiles: usize,
     pub network_error: bool,
     pub basemap: bool,
@@ -449,6 +451,7 @@ fn run(
             s.frame_ms = work;
             s.frames += 1;
             s.zoom = map.camera.zoom;
+            s.meters_per_pixel = map.camera.meters_per_pixel();
             s.pending_tiles = missing.len();
             s.network_error = map.network_error && !missing.is_empty();
             s.basemap = map.basemap;

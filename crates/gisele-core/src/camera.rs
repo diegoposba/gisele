@@ -18,6 +18,8 @@ pub const MAX_ZOOM: f64 = 20.0;
 pub const MAX_TILE_ZOOM: f64 = 19.0;
 /// Inclinaison de la vue 3D, en radians (60°). C'est aussi le maximum : l'horizon reste hors de l'écran.
 pub const MAX_PITCH: f64 = PI / 3.0;
+/// Circonférence de la Terre à l'équateur, en mètres (WGS 84).
+const EARTH_CIRCUMFERENCE: f64 = 40_075_016.686;
 /// Distance de l'observateur en 3D, en hauteurs d'écran.
 const EYE_DISTANCE: f64 = 1.5;
 /// En dessous, les blocs seraient plus petits que quelques pixels.
@@ -77,6 +79,12 @@ impl Camera {
     /// Côté du monde entier, en pixels logiques.
     fn world_size(&self) -> f64 {
         TILE_SIZE * self.zoom.exp2()
+    }
+
+    /// Mètres au sol par pixel logique, au centre de la vue. Valable à plat seulement.
+    pub fn meters_per_pixel(&self) -> f64 {
+        let (_, lat) = world_to_lon_lat(self.center);
+        EARTH_CIRCUMFERENCE * lat.to_radians().cos() / self.world_size()
     }
 
     /// Force de la perspective : nulle en 2D, elle s'ouvre avec l'inclinaison pour éviter un saut.
@@ -390,6 +398,24 @@ mod tests {
 
     fn close(a: f64, b: f64, tolerance: f64) -> bool {
         (a - b).abs() < tolerance
+    }
+
+    #[test]
+    fn scale_follows_latitude_and_zoom() {
+        let at = |lat, zoom| {
+            Camera {
+                center: lon_lat_to_world(2.0, lat),
+                zoom,
+                ..Camera::default()
+            }
+            .meters_per_pixel()
+        };
+        // Valeur de référence d'OpenStreetMap : 156 543 m par pixel à l'équateur, niveau 0.
+        assert!(close(at(0.0, 0.0), 156_543.03, 0.01));
+        // À 60° de latitude, un degré de longitude est deux fois plus court.
+        assert!(close(at(60.0, 0.0), 156_543.03 / 2.0, 0.01));
+        // Un niveau de zoom divise l'échelle par deux.
+        assert!(close(at(45.0, 10.0), at(45.0, 11.0) * 2.0, 1e-9));
     }
 
     /// Nombre de tuiles sous un point de l'écran.

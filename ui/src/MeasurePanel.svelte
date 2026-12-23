@@ -58,17 +58,17 @@
 </script>
 
 <section>
-  <h2>{m.measure_title()}</h2>
+  <h3>{m.measure_title()}</h3>
   {#if running}
     <p role="status">{m.measure_running()}</p>
-    <button onclick={() => running?.abort()}>{m.measure_stop()}</button>
+    <button class="button" onclick={() => running?.abort()}>{m.measure_stop()}</button>
   {:else}
-    <button onclick={start}>{m.measure_start()}</button>
+    <button class="button" onclick={start}>{m.measure_start()}</button>
   {/if}
   {#if text}
     <textarea bind:this={output} readonly rows="12" aria-label={m.measure_title()} value={text}
     ></textarea>
-    <button onclick={copy}>{copied ? m.measure_copied() : m.measure_copy()}</button>
+    <button class="button" onclick={copy}>{copied ? m.measure_copied() : m.measure_copy()}</button>
   {/if}
   {#if failed}
     <p role="alert">{m.error_measure()}</p>
@@ -76,12 +76,25 @@
 </section>
 
 <style>
+  section {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    margin: 16px 0 4px;
+    font: 400 var(--texte-interface) var(--police-texte);
+  }
+
   textarea {
-    display: block;
-    box-sizing: border-box;
     width: 100%;
-    margin: 0.5rem 0;
-    font: inherit;
-    font-size: 0.85rem;
+    padding: 8px;
+    border: 1px solid var(--couleur-filet-fort);
+    background: var(--couleur-surface);
+    color: inherit;
+    font: 400 12px/17px var(--police-mono);
+    user-select: text;
+  }
+
+  [role='alert'] {
+    color: var(--couleur-erreur);
   }
 </style>

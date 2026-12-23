@@ -1,8 +1,11 @@
 // Commandes envoyées à la carte. Rust possède la caméra : ici, on ne fait que transmettre.
 import { invoke } from '@tauri-apps/api/core';
 
-/** Largeur du panneau, en pixels : il couvre la gauche de la carte. */
-export const PANEL_WIDTH = 300;
+/** Haut des panneaux, en pixels, sous la barre. */
+export const PANEL_TOP = 84;
+/** Ce que l'interface couvre à gauche (panneau des couches et sa marge) et en bas (barre d'état). */
+const COVERED_LEFT = 336;
+const COVERED_BOTTOM = 29;
 
 let gesture = { dx: 0, dy: 0, zoom: 0, x: 0, y: 0 };
 let gesturePending = false;
@@ -50,9 +53,12 @@ export function flush() {
   }
 }
 
-/** Centre de la partie visible de la carte, à droite du panneau. */
+/** Centre de la partie visible de la carte, entre les panneaux. */
 function visibleCenter(): [number, number] {
-  return [(PANEL_WIDTH + window.innerWidth) / 2, window.innerHeight / 2];
+  return [
+    (COVERED_LEFT + window.innerWidth) / 2,
+    (PANEL_TOP + window.innerHeight - COVERED_BOTTOM) / 2,
+  ];
 }
 
 /** Déplace la carte de `dx`, `dy` pixels ; `x`, `y` : position de la souris après ce déplacement. */

@@ -14,6 +14,7 @@ export default defineConfig({
     }),
     svelte(),
   ],
-  server: { port: 5173, strictPort: true },
+  // Les tokens et les polices sont dans design/, à côté de ui/.
+  server: { port: 5173, strictPort: true, fs: { allow: ['..'] } },
   build: { outDir: '../dist', emptyOutDir: true },
 });
