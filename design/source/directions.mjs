@@ -1,4 +1,4 @@
-// Les trois directions artistiques. Couleurs en OKLCH : [clarté, saturation, teinte].
+// La direction en cours (Gisèle) et ses deux sources. Couleurs en OKLCH : [clarté, saturation, teinte].
 import { hex } from './couleur.mjs';
 
 /** Rampe à n classes, interpolée entre des points clés OKLCH. */
@@ -11,6 +11,146 @@ export function rampe(cles, n) {
 }
 
 export const directions = [
+  {
+    id: 'gisele',
+    nom: 'Gisèle',
+    phrase:
+      'La franchise d’une carte géologique, posée légèrement sur le terrain : ocre, terre, angles vifs, et la sauge pour dire « c’est ici ».',
+    esprit:
+      'La base d’Affleurement, avec deux emprunts à Herbier : les panneaux flottants et la palette Sauge. L’ocre est réservé aux actions, la sauge à la sélection.',
+    polices: {
+      titre: {
+        nom: 'Young Serif',
+        fichier: 'young-serif',
+        graisse: '400',
+        credit: 'Bastien Sozeau, NoirBlancRouge',
+      },
+      texte: {
+        nom: 'Bricolage Grotesque',
+        fichier: 'bricolage-grotesque',
+        graisse: '400 700',
+        credit: 'Mathieu Triay',
+      },
+      mono: {
+        nom: 'B612 Mono',
+        fichier: 'b612-mono',
+        graisse: '400',
+        credit: 'Airbus, Intactile Design',
+      },
+    },
+    icones: 'Trait de 2 px, extrémités droites, angles vifs, aplats admis.',
+    rayons: { petit: 0, moyen: 0, grand: 0 },
+    ombre: { clair: 'none', sombre: 'none' },
+    principes: [
+      [
+        'Grille',
+        'Panneaux de 320 px posés sur la carte, à 16 px des bords. Colonne de couleur de 28 px.',
+      ],
+      ['Angles', 'Vifs partout.'],
+      ['Profondeur', 'Aucune ombre : un contour brun de 2 px détache les panneaux de la carte.'],
+      ['Filets', '1 px entre les rangées, 2 px autour des panneaux.'],
+      [
+        'Couleur',
+        'Ocre pour agir, sauge pour ce qui est sélectionné, sur la carte comme dans la table.',
+      ],
+    ],
+    themes: {
+      clair: {
+        fond: [0.93, 0.018, 72],
+        surface: [0.972, 0.01, 75],
+        retrait: [0.915, 0.026, 74],
+        filet: [0.84, 0.03, 70],
+        'filet-fort': [0.45, 0.05, 50],
+        texte: [0.25, 0.035, 45],
+        'texte-2': [0.46, 0.045, 50],
+        accent: [0.77, 0.145, 76],
+        'sur-accent': [0.24, 0.04, 45],
+        'accent-texte': [0.48, 0.115, 45],
+        barre: [0.972, 0.01, 75],
+        'sur-barre': [0.25, 0.035, 45],
+        choix: [0.89, 0.075, 82],
+        selection: [0.48, 0.065, 140],
+        'selection-fond': [0.885, 0.045, 130],
+        lisere: [0.985, 0.012, 95],
+        succes: [0.47, 0.095, 145],
+        alerte: [0.5, 0.11, 62],
+        erreur: [0.49, 0.17, 25],
+      },
+      sombre: {
+        fond: [0.195, 0.02, 45],
+        surface: [0.235, 0.024, 45],
+        retrait: [0.29, 0.032, 48],
+        filet: [0.36, 0.036, 48],
+        'filet-fort': [0.62, 0.055, 60],
+        texte: [0.93, 0.02, 78],
+        'texte-2': [0.75, 0.04, 68],
+        accent: [0.77, 0.14, 76],
+        'sur-accent': [0.22, 0.04, 45],
+        'accent-texte': [0.81, 0.125, 76],
+        barre: [0.235, 0.024, 45],
+        'sur-barre': [0.93, 0.02, 78],
+        choix: [0.375, 0.065, 62],
+        selection: [0.82, 0.095, 138],
+        'selection-fond': [0.36, 0.045, 138],
+        lisere: [0.2, 0.02, 60],
+        succes: [0.79, 0.11, 140],
+        alerte: [0.86, 0.12, 95],
+        erreur: [0.73, 0.14, 25],
+      },
+    },
+    carto: {
+      sequentielles: [
+        [
+          'Ocre',
+          [
+            [0.955, 0.035, 92],
+            [0.77, 0.14, 72],
+            [0.52, 0.13, 42],
+            [0.31, 0.07, 28],
+          ],
+        ],
+        [
+          'Sauge',
+          [
+            [0.95, 0.03, 108],
+            [0.72, 0.08, 132],
+            [0.34, 0.06, 150],
+          ],
+        ],
+        [
+          'Marne',
+          [
+            [0.94, 0.02, 100],
+            [0.67, 0.06, 197],
+            [0.3, 0.05, 232],
+          ],
+        ],
+      ],
+      divergente: [
+        'Terre et ardoise',
+        [
+          [0.41, 0.115, 35],
+          [0.72, 0.12, 60],
+          [0.95, 0.018, 85],
+        ],
+        [
+          [0.95, 0.018, 85],
+          [0.71, 0.055, 205],
+          [0.38, 0.055, 232],
+        ],
+      ],
+      qualitative: [
+        '#d59530',
+        '#94422d',
+        '#357685',
+        '#79874b',
+        '#ddb59b',
+        '#85baba',
+        '#633a40',
+        '#e4db87',
+      ],
+    },
+  },
   {
     id: 'herbier',
     nom: 'Herbier',
@@ -256,131 +396,6 @@ export const directions = [
         '#85baba',
         '#633a40',
         '#e4db87',
-      ],
-    },
-  },
-  {
-    id: 'futaie',
-    nom: 'Futaie',
-    phrase:
-      'Les panneaux en bois gravé des parcs naturels : une bande séquoia, des lettres rondes et solides, un sous-bois sauge autour.',
-    esprit:
-      'La plus contemporaine. Une seule famille de caractères pour tout, et une bande pleine qui signe chaque fenêtre, comme les dépliants des parcs américains.',
-    polices: {
-      titre: {
-        nom: 'National Park',
-        fichier: 'national-park',
-        graisse: '400 800',
-        credit: 'Andrea Herstowski, Ben Hoepner, Jeremy Shellhorn',
-      },
-      texte: {
-        nom: 'National Park',
-        fichier: 'national-park',
-        graisse: '400 800',
-        credit: 'même famille',
-      },
-      mono: {
-        nom: 'Reddit Mono',
-        fichier: 'reddit-mono',
-        graisse: '400 600',
-        credit: 'Reddit, Inc.',
-      },
-    },
-    icones:
-      'Trait de 1,75 px, extrémités rondes, angles légèrement adoucis, formes pleines et simples.',
-    rayons: { petit: 3, moyen: 3, grand: 5 },
-    ombre: {
-      clair: '0 2px 0 oklch(0.3 0.04 30 / 0.10)',
-      sombre: 'none',
-    },
-    principes: [
-      ['Grille', 'Une bande de 56 px, puis des panneaux de 312 px ancrés dessous.'],
-      ['Rayons', '3 px partout, 5 px pour les grands panneaux : une arête à peine adoucie.'],
-      ['Profondeur', 'Presque plate : un simple liseré sous les menus et les fiches.'],
-      ['Filets', 'Discrets, la bande séquoia porte la structure.'],
-    ],
-    themes: {
-      clair: {
-        fond: [0.925, 0.018, 135],
-        surface: [0.978, 0.007, 135],
-        retrait: [0.915, 0.022, 135],
-        filet: [0.86, 0.022, 138],
-        'filet-fort': [0.55, 0.03, 145],
-        texte: [0.26, 0.025, 155],
-        'texte-2': [0.46, 0.03, 150],
-        accent: [0.44, 0.115, 31],
-        'sur-accent': [0.98, 0.012, 80],
-        'accent-texte': [0.46, 0.12, 31],
-        barre: [0.35, 0.09, 30],
-        'sur-barre': [0.96, 0.02, 80],
-        choix: [0.875, 0.045, 140],
-        selection: [0.45, 0.13, 255],
-        succes: [0.47, 0.095, 152],
-        alerte: [0.51, 0.105, 75],
-        erreur: [0.5, 0.185, 22],
-      },
-      sombre: {
-        fond: [0.18, 0.018, 160],
-        surface: [0.225, 0.02, 158],
-        retrait: [0.28, 0.025, 156],
-        filet: [0.33, 0.026, 155],
-        'filet-fort': [0.57, 0.035, 150],
-        texte: [0.93, 0.014, 130],
-        'texte-2': [0.74, 0.028, 142],
-        accent: [0.74, 0.105, 38],
-        'sur-accent': [0.2, 0.04, 30],
-        'accent-texte': [0.79, 0.095, 40],
-        barre: [0.32, 0.08, 30],
-        'sur-barre': [0.95, 0.02, 75],
-        choix: [0.35, 0.05, 152],
-        selection: [0.83, 0.13, 88],
-        succes: [0.79, 0.105, 150],
-        alerte: [0.84, 0.115, 85],
-        erreur: [0.73, 0.145, 20],
-      },
-    },
-    carto: {
-      sequentielles: [
-        [
-          'Séquoia',
-          [
-            [0.95, 0.025, 70],
-            [0.73, 0.1, 42],
-            [0.46, 0.125, 30],
-            [0.28, 0.07, 25],
-          ],
-        ],
-        [
-          'Sous-bois',
-          [
-            [0.95, 0.025, 120],
-            [0.7, 0.075, 155],
-            [0.33, 0.055, 175],
-          ],
-        ],
-      ],
-      divergente: [
-        'Écorce et lichen',
-        [
-          [0.4, 0.115, 30],
-          [0.71, 0.095, 45],
-          [0.95, 0.012, 110],
-        ],
-        [
-          [0.95, 0.012, 110],
-          [0.72, 0.065, 190],
-          [0.38, 0.06, 215],
-        ],
-      ],
-      qualitative: [
-        '#7c2e1d',
-        '#598962',
-        '#ab8c40',
-        '#3f688a',
-        '#de9c80',
-        '#8dc1c7',
-        '#465e46',
-        '#e0d8b8',
       ],
     },
   },

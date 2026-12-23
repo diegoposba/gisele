@@ -1,8 +1,22 @@
 # Direction artistique
 
-**État : trois directions proposées le 23 décembre 2026, choix de Diego attendu.**
+**État : le 23 décembre 2026, Diego a écarté Futaie et demandé un mélange d'Affleurement et d'Herbier. La planche fusionnée `design/gisele.html` attend sa validation.** Les design tokens (M1.4) suivront.
 
-Planches à ouvrir d'un double-clic, sans connexion : `design/herbier.html`, `design/affleurement.html`, `design/futaie.html`. Le bouton en haut à droite change de thème, les liens en haut à gauche passent d'une direction à l'autre.
+Les planches s'ouvrent d'un double-clic, sans connexion. `design/herbier.html` et `design/affleurement.html` restent là pour comparer.
+
+## Direction en cours
+
+Base **Affleurement** : angles vifs, Young Serif pour les titres, Bricolage Grotesque pour l'interface, B612 Mono pour les valeurs, composants, colonne de couleur des couches, contours bruns de 2 px, aucune ombre.
+
+| Demande de Diego | Traduction |
+|---|---|
+| Panneaux flottants d'Herbier | Barre, couches, fiche et zoom posés à 16 px des bords, avec le contour brun |
+| Palette Sauge d'Herbier | Ajoutée aux palettes séquentielles, à côté d'Ocre et de Marne |
+| Pas de bleu pour la sélection | Contour sauge, et même sauge pour la rangée choisie dans la table |
+| Barre orange trop agressive | Même couleur que les panneaux ; l'ocre ne sert plus qu'aux actions |
+| Pas d'italique | Les légendes restent en Bricolage Grotesque droit, car ni elle ni Young Serif n'ont d'italique |
+
+La sélection porte un liseré, clair en thème clair et foncé en thème sombre : elle reste visible même sur une carte en palette Sauge.
 
 ## Ce que disent les références
 
@@ -18,7 +32,7 @@ Relevé le 23 décembre 2026 en ouvrant les sites (polices et angles lus dans le
 | **[Swisstopo](https://www.swisstopo.admin.ch/en/modernisation-of-the-national-maps-2001-2021)** (d'après ses textes ; carte non affichée lors de l'essai) | Lettres sans empattements, routes colorées selon leur importance, relief éclairé du nord-ouest. | La couleur sert à hiérarchiser. À reprendre pour les fonds et le relief en M5. |
 | **[iA Writer](https://ia.net/fr/writer)** | Une seule famille de caractères, une seule couleur vive, celle du curseur. Le texte inactif s'estompe. | Une couleur d'action unique, le contenu avant l'outil. |
 
-## Les trois directions
+## Les trois directions proposées
 
 | | Herbier | Affleurement | Futaie |
 |---|---|---|---|
@@ -34,8 +48,6 @@ Relevé le 23 décembre 2026 en ouvrant les sites (polices et angles lus dans le
 | Point fort | Chaleureux, laisse vivre la carte | Très reconnaissable | Contemporain, solide |
 | Risque | Voisin de Felt | L'ocre de l'interface concurrence les cartes ocre | Beaucoup de rouge à côté des messages d'erreur |
 
-**Recommandation : Herbier.** C'est la réponse la plus directe à l'envie d'une DA chaleureuse, organique et à empattements, et celle qui laisse le plus de place à la carte. Les mélanges sont possibles, par exemple la colonne de couleur d'Affleurement dans les panneaux d'Herbier.
-
 ## Polices
 
 Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une application MIT. Fichiers réduits au latin et licences dans `design/polices/`, 19 à 128 Ko chacun.
@@ -49,7 +61,7 @@ Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une applic
 ## Couleurs
 
 - Valeurs exactes dans `design/source/directions.mjs`, en OKLCH.
-- `node design/source/verifier.mjs` contrôle les six thèmes : 4,5:1 au moins pour le texte, 3:1 pour les contours de champs et la sélection.
+- `node design/source/verifier.mjs` contrôle les thèmes clair et sombre de chaque planche : 4,5:1 au moins pour le texte, 3:1 pour les contours de champs et la sélection.
 - Palettes cartographiques : deux séquentielles, une divergente et une qualitative de huit teintes par direction. Le script simule les trois daltonismes (Machado, 2009) et mesure l'écart CIEDE2000 : 7 au moins entre classes voisines, 10 entre catégories.
 - Ces palettes ne changent pas avec le thème, pour qu'une carte exportée reste identique.
 

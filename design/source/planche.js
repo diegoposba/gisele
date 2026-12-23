@@ -16,7 +16,8 @@ theme(location.hash === '#sombre' ? 'sombre' : 'clair');
 function choisir(i) {
   const c = D.c[i];
   $('.fiche').hidden = !c;
-  $('#choisie').setAttribute('d', c ? $(`#communes [data-i="${i}"]`).getAttribute('d') : '');
+  for (const id of ['#lisere', '#choisie'])
+    $(id).setAttribute('d', c ? $(`#communes [data-i="${i}"]`).getAttribute('d') : '');
   if (c)
     ['nom', 'code', 'pop', 'km2', 'dens'].forEach(
       (k, n) => ($(`[data-f=${k}]`).textContent = c[n]),
@@ -53,6 +54,9 @@ $('[data-opacite]').addEventListener('input', (e) => {
   $('#communes').style.opacity = e.target.value / 100;
   e.target.nextElementSibling.textContent = `${e.target.value} %`;
 });
+$('[data-palette]').addEventListener('change', (e) =>
+  D.p[e.target.value].forEach((c, i) => racine.style.setProperty(`--c${i}`, c)),
+);
 for (const g of $$('.scene .segment, .onglets'))
   g.addEventListener('click', (e) => {
     const b = e.target.closest('button');

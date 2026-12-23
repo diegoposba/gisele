@@ -1035,10 +1035,10 @@ progress::-webkit-progress-value {
 }
 
 /* Affleurement : strates bord à bord, colonne de couleur continue */
-[data-direction='affleurement'] {
+:is([data-direction='affleurement'], [data-direction='gisele']) {
   --t-graisse: 400;
 }
-[data-direction='affleurement'] .barre {
+:is([data-direction='affleurement'], [data-direction='gisele']) .barre {
   left: 0;
   right: 0;
   top: 0;
@@ -1046,32 +1046,34 @@ progress::-webkit-progress-value {
   padding: 0 16px 0 20px;
   border-bottom: 2px solid var(--texte);
 }
-[data-direction='affleurement'] .barre .segment {
+:is([data-direction='affleurement'], [data-direction='gisele']) .barre .segment {
   border-color: currentColor;
 }
-[data-theme='clair'][data-direction='affleurement'] .barre [aria-pressed='true'] {
+[data-theme='clair']:is([data-direction='affleurement'], [data-direction='gisele'])
+  .barre
+  [aria-pressed='true'] {
   background: var(--texte);
   color: var(--surface);
 }
-[data-direction='affleurement'] .panneau {
+:is([data-direction='affleurement'], [data-direction='gisele']) .panneau {
   left: 0;
   top: 52px;
   bottom: 29px;
   width: 320px;
   border-right: 2px solid var(--texte);
 }
-[data-direction='affleurement'] .panneau h2 {
+:is([data-direction='affleurement'], [data-direction='gisele']) .panneau h2 {
   font-size: 25px;
   line-height: 30px;
 }
-[data-direction='affleurement'] .panneau-actions {
+:is([data-direction='affleurement'], [data-direction='gisele']) .panneau-actions {
   border-bottom: 1px solid var(--filet-fort);
 }
-[data-direction='affleurement'] .couche {
+:is([data-direction='affleurement'], [data-direction='gisele']) .couche {
   padding-left: 44px;
   border-bottom: 1px solid var(--filet-fort);
 }
-[data-direction='affleurement'] .strate {
+:is([data-direction='affleurement'], [data-direction='gisele']) .strate {
   display: flex;
   flex-direction: column;
   position: absolute;
@@ -1081,35 +1083,39 @@ progress::-webkit-progress-value {
   width: 28px;
   border-right: 1px solid var(--filet-fort);
 }
-[data-direction='affleurement'] .strate i {
+:is([data-direction='affleurement'], [data-direction='gisele']) .strate i {
   flex: 1;
 }
-[data-direction='affleurement'] .classes i {
+:is([data-direction='affleurement'], [data-direction='gisele']) .classes i {
   display: none;
 }
-[data-direction='affleurement'] .couche[data-couche='communes'] {
+:is([data-direction='affleurement'], [data-direction='gisele']) .couche[data-couche='communes'] {
   padding: 0 14px 10px 44px;
 }
-[data-direction='affleurement'] .couche[data-couche='communes'] .strate {
+:is([data-direction='affleurement'], [data-direction='gisele'])
+  .couche[data-couche='communes']
+  .strate {
   bottom: auto;
   top: 53px;
   height: 156px;
   border-bottom: 1px solid var(--filet-fort);
 }
-[data-direction='affleurement'] .couche[data-couche='communes'] .couche-tete {
+:is([data-direction='affleurement'], [data-direction='gisele'])
+  .couche[data-couche='communes']
+  .couche-tete {
   padding-top: 9px;
 }
-[data-direction='affleurement'] .classes {
+:is([data-direction='affleurement'], [data-direction='gisele']) .classes {
   margin: 7px 0 10px;
 }
-[data-direction='affleurement'] .classes li {
+:is([data-direction='affleurement'], [data-direction='gisele']) .classes li {
   height: 26px;
   border-top: 1px solid var(--filet);
 }
-[data-direction='affleurement'] .couche-tete + .couche-detail {
+:is([data-direction='affleurement'], [data-direction='gisele']) .couche-tete + .couche-detail {
   padding-left: 25px;
 }
-[data-direction='affleurement'] .curseur {
+:is([data-direction='affleurement'], [data-direction='gisele']) .curseur {
   padding-left: 0;
 }
 .s-cercle {
@@ -1121,113 +1127,103 @@ progress::-webkit-progress-value {
 .s-fond {
   background: oklch(0.8 0.03 130);
 }
-[data-direction='affleurement'] .fiche {
+:is([data-direction='affleurement'], [data-direction='gisele']) .fiche {
   top: 68px;
   border: 2px solid var(--texte);
 }
-[data-direction='affleurement'] .zoom {
+:is([data-direction='affleurement'], [data-direction='gisele']) .zoom {
   border: 2px solid var(--texte);
   bottom: 45px;
 }
-[data-direction='affleurement'] .zoom button + button {
+:is([data-direction='affleurement'], [data-direction='gisele']) .zoom button + button {
   border-top: 1px solid var(--filet-fort);
 }
-[data-direction='affleurement'] .etat {
+:is([data-direction='affleurement'], [data-direction='gisele']) .etat {
   left: 0;
   right: 0;
   bottom: 0;
   border-top: 2px solid var(--texte);
   height: 29px;
 }
-[data-direction='affleurement'] :is(.table, .menu-ctx, .angles .flotte) {
+:is([data-direction='affleurement'], [data-direction='gisele'])
+  :is(.table, .menu-ctx, .angles .flotte) {
   border: 2px solid var(--texte);
 }
-[data-direction='affleurement'] section > h2 {
+:is([data-direction='affleurement'], [data-direction='gisele']) section > h2 {
   border-top: 2px solid var(--texte);
   padding-top: 12px;
 }
-[data-direction='affleurement'] .nuancier {
+:is([data-direction='affleurement'], [data-direction='gisele']) .nuancier {
   gap: 24px 0;
 }
-[data-direction='affleurement'] .teinte i {
+:is([data-direction='affleurement'], [data-direction='gisele']) .teinte i {
   border-width: 1px 0;
 }
-[data-direction='affleurement'] .teinte {
+:is([data-direction='affleurement'], [data-direction='gisele']) .teinte {
   padding-right: 0;
 }
 
-/* Futaie : bande séquoia, lettres gravées */
-[data-direction='futaie'] {
-  --t-graisse: 700;
+/* Gisèle : base Affleurement, panneaux flottants d'Herbier, sélection sauge */
+[data-direction='gisele'] :is(.barre, .panneau, .fiche, .zoom) {
+  border: 2px solid var(--texte);
 }
-[data-direction='futaie'] body {
-  font-size: 14.5px;
+[data-direction='gisele'] .barre {
+  left: 16px;
+  right: 16px;
+  top: 16px;
+  height: 52px;
+  padding: 0 10px 0 18px;
 }
-[data-direction='futaie'] .barre {
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 56px;
-  padding: 0 18px 0 22px;
+[data-direction='gisele'] .barre .segment {
+  border-color: var(--filet-fort);
 }
-[data-direction='futaie'] .marque {
-  font-size: 27px;
-  font-weight: 800;
-  letter-spacing: 0.005em;
+[data-theme][data-direction='gisele'] .barre [aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--sur-accent);
 }
-[data-direction='futaie'] .barre .segment {
-  border-color: color-mix(in oklch, currentColor 55%, transparent);
+[data-direction='gisele'] .panneau {
+  left: 16px;
+  top: 84px;
+  bottom: auto;
+  max-height: calc(100% - 129px);
 }
-[data-direction='futaie'] .barre [aria-pressed='true'] {
-  background: var(--sur-barre);
-  color: var(--barre);
+[data-direction='gisele'] .couche:last-child {
+  border-bottom: 0;
 }
-[data-direction='futaie'] .panneau {
-  left: 0;
-  top: 56px;
-  bottom: 0;
-  width: 312px;
+[data-direction='gisele'] .fiche {
+  top: 84px;
 }
-[data-direction='futaie'] .panneau h2 {
-  font-size: 24px;
+[data-direction='gisele'] .table tbody tr[aria-selected='true'],
+[data-direction='gisele'] .table tbody tr[aria-selected='true']:hover {
+  background: var(--selection-fond);
 }
-[data-direction='futaie'] .fiche {
-  top: 72px;
-  border-radius: var(--r3);
-  padding: 0 0 14px;
-  overflow: hidden;
-  box-shadow: var(--ombre);
+[data-theme][data-direction='gisele'] #choisie {
+  filter: none;
 }
-[data-direction='futaie'] .fiche header {
-  background: var(--barre);
-  color: var(--sur-barre);
-  padding: 9px 10px 9px 16px;
+#lisere {
+  pointer-events: none;
+  fill: none;
+  stroke: var(--lisere, transparent);
+  stroke-width: 8;
+  stroke-linejoin: round;
+}
+.choix-palette {
+  display: flex;
   align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+  font-size: 12.5px;
 }
-[data-direction='futaie'] .fiche .nu {
-  color: inherit;
+.choix-palette select {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--filet-fort);
+  border-radius: var(--r1);
+  padding: 3px 6px;
 }
-[data-direction='futaie'] .fiche dl {
-  padding: 3px 16px 0;
-}
-[data-direction='futaie'] .zoom {
-  border-radius: var(--r3);
-  box-shadow: var(--ombre);
-}
-[data-direction='futaie'] .etat {
-  left: 312px;
-  right: 0;
-  bottom: 0;
-}
-[data-direction='futaie'] .couche[data-couche='communes'] {
-  background: var(--retrait);
-}
-[data-direction='futaie'] .table thead th {
-  background: var(--barre);
-  color: var(--sur-barre);
-}
-[data-direction='futaie'] .presentation h1 {
-  font-weight: 800;
+[data-direction='herbier'] .choix-palette {
+  padding-left: 25px;
 }
 
 @media (max-width: 1000px) {

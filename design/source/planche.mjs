@@ -55,7 +55,7 @@ function couche({ id, nom, detail, visible, corps = '', legende }) {
 <p class="couche-detail">${detail}</p>${corps}</li>`;
 }
 
-function scene() {
+function scene(d) {
   const chemins = carte.communes
     .map((c, i) => `<path data-i="${i}" class="k${classe(c.dens)}" d="${c.d}"/>`)
     .join('');
@@ -70,14 +70,14 @@ function scene() {
   return `<section class="scene" aria-label="Maquette de l’application">
 <svg class="carte" viewBox="0 0 ${carte.l} ${carte.h}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Carte de la densité de population des communes du Vaucluse">
 <image class="fond-osm adouci" href="data:image/webp;base64,${image}" width="${carte.l}" height="${carte.h}"/>
-<g id="communes">${chemins}</g><g id="contours">${carte.communes.map((c) => `<path d="${c.d}"/>`).join('')}</g><g id="population" hidden>${cercles}</g><path id="choisie"/></svg>
+<g id="communes">${chemins}</g><g id="contours">${carte.communes.map((c) => `<path d="${c.d}"/>`).join('')}</g><g id="population" hidden>${cercles}</g><path id="lisere"/><path id="choisie"/></svg>
 <div class="barre"><strong class="marque">Gisèle</strong><nav aria-label="Menus de la maquette"><button class="menu">Projet</button><button class="menu">Données</button><button class="menu">Analyse</button><button class="menu">Mise en page</button></nav>
 <div class="segment" role="group" aria-label="Vue"><button aria-pressed="true">2D</button><button aria-pressed="false">3D</button></div></div>
 <aside class="panneau" aria-label="Couches"><header><h2>Le Vaucluse habité</h2><p class="legende-titre">151 communes, population municipale</p></header>
 <div class="panneau-actions"><h3>Couches</h3><button class="btn second petit">${icone('ajouter')}Ajouter</button></div>
 <ul class="couches">
 ${couche({ id: 'population', nom: 'Population', detail: 'Cercles proportionnels', visible: false, legende: '<i class="s-cercle"></i>' })}
-${couche({ id: 'communes', nom: 'Densité', detail: 'Habitants par km²', visible: true, legende: [0, 1, 2, 3, 4, 5].map((i) => `<i class="k${i}"></i>`).join(''), corps: `<ul class="classes">${legende}</ul><label class="curseur"><span>Opacité</span><input type="range" min="0" max="100" value="82" data-opacite><output class="mono">82 %</output></label>` })}
+${couche({ id: 'communes', nom: 'Densité', detail: 'Habitants par km²', visible: true, legende: [0, 1, 2, 3, 4, 5].map((i) => `<i class="k${i}"></i>`).join(''), corps: `<ul class="classes">${legende}</ul><label class="curseur"><span>Opacité</span><input type="range" min="0" max="100" value="82" data-opacite><output class="mono">82 %</output></label><label class="choix-palette"><span>Palette</span><select data-palette>${d.carto.sequentielles.map(([n]) => `<option>${n}</option>`).join('')}</select></label>` })}
 ${couche({ id: 'contours', nom: 'Limites communales', detail: 'Ligne, 151 entités', visible: true, legende: '<i class="s-ligne"></i>' })}
 ${couche({ id: 'fond', nom: 'Fond OpenStreetMap', detail: '<label class="case"><input type="checkbox" checked data-adoucir> Teintes adoucies</label>', visible: true, legende: '<i class="s-fond"></i>' })}
 </ul></aside>
@@ -130,6 +130,8 @@ const ROLES = {
   barre: 'Barre supérieure',
   choix: 'Rangée active',
   selection: 'Sélection sur la carte',
+  'selection-fond': 'Rangée sélectionnée',
+  lisere: 'Liseré de la sélection',
   succes: 'Succès',
   alerte: 'Alerte',
   erreur: 'Erreur',
@@ -142,13 +144,20 @@ function couleurs(d) {
     surface: 'texte',
     retrait: 'texte',
     choix: 'texte',
+    'selection-fond': 'texte',
+    lisere: 'selection',
   };
   const bloc = (nom) => {
     const t = d.themes[nom];
     return `<div class="nuancier si-${nom}">${Object.entries(ROLES)
+      .filter(([k]) => t[k])
       .map(([k, r]) => {
         const c = k === 'filet' ? null : contraste(hex(t[k]), hex(t[contreQuoi[k] ?? 'surface']));
-        const role = contreQuoi[k] ? 'avec son texte' : 'sur panneau';
+        const role = contreQuoi[k]
+          ? k === 'lisere'
+            ? 'avec la sélection'
+            : 'avec son texte'
+          : 'sur panneau';
         return `<div class="teinte"><i style="background:var(--${k})"></i><strong>${r}</strong><code>--${k}</code><span class="mono">${t[k].map((v) => nf(v, 3).replace(/,?0+$/, '')).join(' / ')}</span><span class="mono">${c ? `${nf(c, 1)}:1 ${role}` : 'décoratif'}</span></div>`;
       })
       .join('')}</div>`;
@@ -231,6 +240,7 @@ for (const d of directions) {
     x0: carte.x0,
     y0: carte.y0,
     z: carte.z,
+    p: Object.fromEntries(d.carto.sequentielles.map(([n, c]) => [n, rampe(c, 6)])),
     c: carte.communes.map((c) => [
       c.nom,
       c.code,
@@ -245,7 +255,7 @@ for (const d of directions) {
 ${variables(d)}
 ${css}</style></head><body>
 <header class="entete"><nav aria-label="Directions">${directions.map((x) => `<a href="${x.id}.html"${x === d ? ' aria-current="page"' : ''}>${x.nom}</a>`).join('')}</nav><div class="segment" role="group" aria-label="Thème"><button data-theme-choix="clair" aria-pressed="true">Clair</button><button data-theme-choix="sombre" aria-pressed="false">Sombre</button></div></header>
-<main>${scene()}
+<main>${scene(d)}
 <section class="presentation"><h1>${d.nom}</h1><div><p class="phrase">${d.phrase}</p><p>${d.esprit}</p></div></section>
 ${typographie(d)}${couleurs(d)}${cartographie(d)}${composants()}${table()}${principes(d)}</main>
 <script>const D=${donnees};

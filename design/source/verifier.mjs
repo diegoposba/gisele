@@ -1,4 +1,4 @@
-// Contrôle des trois directions : contrastes WCAG AA et palettes lisibles par les daltoniens.
+// Contrôle des directions : contrastes WCAG AA et palettes lisibles par les daltoniens.
 // Usage : node design/source/verifier.mjs
 import { contraste, dansGamut, ecartMin, hex } from './couleur.mjs';
 import { directions, rampe } from './directions.mjs';
@@ -18,6 +18,9 @@ export const PAIRES = [
   ['filet-fort', 'surface', 3],
   ['filet-fort', 'fond', 3],
   ['selection', 'surface', 3],
+  ['selection', 'lisere', 4.5],
+  ['texte', 'selection-fond', 4.5],
+  ['texte-2', 'selection-fond', 4.5],
 ];
 const ECART = { qualitative: 10, rampe: 7 };
 
@@ -29,7 +32,12 @@ const note = (ok, texte) => {
 for (const d of directions) {
   console.log(`\n${d.nom}`);
   for (const [nom, t] of Object.entries(d.themes)) {
-    const r = PAIRES.map(([a, b, s]) => [contraste(hex(t[a]), hex(t[b])), a, b, s]);
+    const r = PAIRES.filter(([a, b]) => t[a] && t[b]).map(([a, b, s]) => [
+      contraste(hex(t[a]), hex(t[b])),
+      a,
+      b,
+      s,
+    ]);
     for (const [v, a, b, s] of r) if (v < s) note(false, `${nom} ${a} / ${b} : ${v.toFixed(2)}`);
     const hors = Object.entries(t).filter(([, c]) => !dansGamut(c));
     if (hors.length)
