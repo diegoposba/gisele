@@ -13,6 +13,12 @@ for (const b of $$('[data-theme-choix]'))
   b.addEventListener('click', () => theme(b.dataset.themeChoix));
 theme(location.hash === '#sombre' ? 'sombre' : 'clair');
 
+for (const b of $$('[data-panneaux-choix]'))
+  b.addEventListener('click', () => {
+    racine.dataset.panneaux = b.dataset.panneauxChoix;
+    for (const x of $$('[data-panneaux-choix]')) x.setAttribute('aria-pressed', String(x === b));
+  });
+
 function choisir(i) {
   const c = D.c[i];
   $('.fiche').hidden = !c;

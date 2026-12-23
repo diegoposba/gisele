@@ -6,11 +6,11 @@ Les planches s'ouvrent d'un double-clic, sans connexion. `design/herbier.html` e
 
 ## Direction en cours
 
-Base **Affleurement** : angles vifs, Young Serif pour les titres, Bricolage Grotesque pour l'interface, B612 Mono pour les valeurs, composants, colonne de couleur des couches, contours bruns de 2 px, aucune ombre.
+Base **Affleurement** : angles vifs, Young Serif pour les titres, Bricolage Grotesque pour l'interface, B612 Mono pour les valeurs, composants, colonne de couleur des couches. À l'essai pour les panneaux : ombre très légère sans contour (demande de Diego, affichée par défaut) ou contour brun de 2 px sans ombre. Le bouton « Ombre / Contour » de la planche permet de comparer.
 
 | Demande de Diego | Traduction |
 |---|---|
-| Panneaux flottants d'Herbier | Barre, couches, fiche et zoom posés à 16 px des bords, avec le contour brun |
+| Panneaux flottants d'Herbier | Barre, couches, fiche et zoom posés à 16 px des bords |
 | Palette Sauge d'Herbier | Ajoutée aux palettes séquentielles, à côté d'Ocre et de Marne |
 | Pas de bleu pour la sélection | Contour sauge, et même sauge pour la rangée choisie dans la table |
 | Barre orange trop agressive | Même couleur que les panneaux ; l'ocre ne sert plus qu'aux actions |
