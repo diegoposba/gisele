@@ -53,7 +53,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Décision** : `macos-15-intel`, avec une compilation croisée vers ARM.
 - **Conséquences** : la compilation ARM est vérifiée, pas son exécution. L'image Intel est annoncée jusqu'en août 2027 : à revoir avant.
 
-## D010. Tuiles raster : chargement, cache et règles d'OSM (proposée, 2026-12-23)
+## D010. Tuiles raster : chargement, cache et règles d'OSM (validée, 2026-12-23)
 - **Contexte** : OpenStreetMap impose une identification claire, un cache local et aucun préchargement.
 - **Décision** : `reqwest` avec le chiffrement du système (rien de plus à compiler ni à livrer). Quatre requêtes simultanées au plus, uniquement pour les tuiles visibles. Cache disque de 500 Mo, durée fixée par le serveur (7 jours à défaut). Une tuile périmée s'affiche tout de suite, puis est revérifiée. Une tuile en échec n'est redemandée qu'après 20 secondes.
 - **Conséquences** : les zones déjà vues restent visibles hors ligne, sans fonction de téléchargement de zone, qu'OSM interdit. L'adresse du service est dans le code : elle devra devenir un réglage, comme OSM le recommande.
