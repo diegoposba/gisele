@@ -22,5 +22,10 @@
   "basemap_label": "OpenStreetMap basemap",
   "cursor_title": "Cursor position",
   "cursor_lon": "Longitude: {value}",
-  "cursor_lat": "Latitude: {value}"
+  "cursor_lat": "Latitude: {value}",
+  "view_3d": "Switch to 3D",
+  "view_2d": "Switch to 2D",
+  "demo_show": "Show volumes",
+  "turn_hint": "Right-click and drag: rotate and tilt.",
+  "stats_pitch": "Tilt: {degrees}°"
 }

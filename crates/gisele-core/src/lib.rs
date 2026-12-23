@@ -1,5 +1,6 @@
 //! Cœur de Gisèle : données et état, sans dépendance à Tauri ni au rendu.
 
+pub mod block;
 pub mod camera;
 pub mod tile;
 

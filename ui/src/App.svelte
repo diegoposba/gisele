@@ -2,7 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import MapSurface from './MapSurface.svelte';
-  import { PANEL_WIDTH, resetView, showBasemap, zoomCenter } from './map';
+  import { PANEL_WIDTH, resetView, show3d, showBasemap, showDemo, zoomCenter } from './map';
   import { m } from './paraglide/messages.js';
   import { getLocale, locales, setLocale, type Locale } from './paraglide/runtime.js';
 
@@ -18,6 +18,8 @@
     pendingTiles: number;
     networkError: boolean;
     basemap: boolean;
+    pitch: number;
+    is3d: boolean;
   };
   type LonLat = { lon: number; lat: number };
 
@@ -97,6 +99,13 @@
       <button onclick={() => zoomCenter(-1)}>{m.zoom_out()}</button>
       <button onclick={resetView}>{m.view_reset()}</button>
       <p>
+        <button onclick={() => show3d(!stats?.is3d)}>
+          {stats?.is3d ? m.view_2d() : m.view_3d()}
+        </button>
+        <button onclick={showDemo}>{m.demo_show()}</button>
+      </p>
+      <p>{m.turn_hint()}</p>
+      <p>
         <label>
           <input
             type="checkbox"
@@ -118,6 +127,7 @@
       <section>
         <h2>{m.stats_title()}</h2>
         <p>{m.stats_zoom({ zoom: stats.zoom.toFixed(1) })}</p>
+        <p>{m.stats_pitch({ degrees: Math.round(stats.pitch) })}</p>
         <p>{m.stats_tiles({ count: stats.pendingTiles })}</p>
         <p>{m.stats_adapter({ name: stats.adapter, backend: stats.backend })}</p>
         <p>{m.stats_size({ width: stats.width, height: stats.height })}</p>

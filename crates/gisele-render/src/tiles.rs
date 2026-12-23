@@ -5,12 +5,15 @@ use std::collections::HashMap;
 use gisele_core::camera::VisibleTile;
 use gisele_core::tile::{TileId, TileImage};
 
-use crate::Scene;
+use crate::{DEPTH_FORMAT, instance_buffer, view_group};
 
 /// Tuiles gardées en mémoire graphique : environ 100 Mo.
 const MAX_TILES: usize = 400;
-/// Rectangle à l'écran puis dans la texture, huit nombres de 4 octets.
+/// Rectangle au sol puis dans la texture, huit nombres de 4 octets.
 const INSTANCE_SIZE: u64 = 32;
+/// Débord des tuiles, en pixels, quand plusieurs niveaux de détail se côtoient. Là où une grande
+/// tuile en touche deux petites, les arrondis de la carte graphique laissent sinon des trous.
+const OVERLAP: f32 = 0.25;
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 struct TileTexture {
@@ -29,7 +32,6 @@ struct Quad {
 pub struct TileLayer {
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    view_uniform: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     textures: HashMap<TileId, TileTexture>,
@@ -38,7 +40,11 @@ pub struct TileLayer {
 }
 
 impl TileLayer {
-    pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        view: &wgpu::Buffer,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tuiles"),
             source: wgpu::ShaderSource::Wgsl(include_str!("tiles.wgsl").into()),
@@ -60,7 +66,14 @@ impl TileLayer {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 ..Default::default()
             },
-            depth_stencil: None,
+            // Le fond est à plat sous tout le reste : il ne lit ni n'écrit la profondeur.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -79,28 +92,16 @@ impl TileLayer {
             label: Some("tuiles"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            // Garde les tuiles lisibles quand on les voit de biais ; sans effet en 2D.
+            anisotropy_clamp: 16,
             ..Default::default()
         });
-        let view_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vue"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("vue"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: view_uniform.as_entire_binding(),
-            }],
-        });
         Self {
+            view_group: view_group(device, &pipeline, view),
             pipeline,
             sampler,
-            view_uniform,
-            view_group,
-            instances: instance_buffer(device, 128),
+            instances: instance_buffer(device, 128 * INSTANCE_SIZE),
             textures: HashMap::new(),
             quads: Vec::new(),
             frame: 0,
@@ -170,9 +171,15 @@ impl TileLayer {
     }
 
     /// Choisit ce qui sera dessiné et l'envoie à la carte graphique.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, visible: &[VisibleTile]) {
         self.frame += 1;
-        self.quads = choose_quads(scene.tiles, |id| self.textures.contains_key(&id));
+        self.quads = choose_quads(visible, |id| self.textures.contains_key(&id));
+        if visible.iter().any(|t| t.id.z != visible[0].id.z) {
+            for quad in &mut self.quads {
+                let [x0, y0, x1, y1] = quad.rect;
+                quad.rect = [x0 - OVERLAP, y0 - OVERLAP, x1 + OVERLAP, y1 + OVERLAP];
+            }
+        }
         for quad in &self.quads {
             if let Some(texture) = self.textures.get_mut(&quad.texture) {
                 texture.last_used = self.frame;
@@ -180,11 +187,9 @@ impl TileLayer {
         }
         self.evict();
 
-        let [width, height] = scene.size.map(|v| v as f32);
-        queue.write_buffer(&self.view_uniform, 0, &bytes([width, height, 0.0, 0.0]));
         let needed = self.quads.len() as u64 * INSTANCE_SIZE;
         if needed > self.instances.size() {
-            self.instances = instance_buffer(device, self.quads.len().next_power_of_two() as u64);
+            self.instances = instance_buffer(device, needed.next_power_of_two());
         }
         let data: Vec<u8> = self
             .quads
@@ -224,15 +229,6 @@ impl TileLayer {
             self.textures.remove(&id);
         }
     }
-}
-
-fn instance_buffer(device: &wgpu::Device, count: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("positions des tuiles"),
-        size: count * INSTANCE_SIZE,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
 }
 
 fn bytes(values: [f32; 4]) -> Vec<u8> {

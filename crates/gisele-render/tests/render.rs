@@ -1,7 +1,10 @@
 //! Rendu dans une image en mémoire, puis lecture de pixels choisis.
 //! Sans carte graphique ni rendu logiciel disponible, les tests sont sautés (message affiché).
 
-use gisele_core::camera::VisibleTile;
+use std::f64::consts::PI;
+
+use gisele_core::block::LocalBlock;
+use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
 use gisele_core::tile::{TileId, TileImage};
 use gisele_render::{BACKGROUND, Renderer, Scene, render_to_image};
 
@@ -58,7 +61,34 @@ impl Gpu {
     }
 
     fn draw(&mut self, pixels: (u32, u32), size: [f64; 2], tiles: &[VisibleTile]) -> Image {
-        let scene = Scene { size, tiles };
+        // Vue à plat ; les tests donnent les positions depuis le coin supérieur gauche.
+        let half = size.map(|v| v / 2.0);
+        let shift = |[x, y]: [f64; 2]| [x - half[0], y - half[1]];
+        let tiles: Vec<VisibleTile> = tiles
+            .iter()
+            .map(|t| visible(t.id, shift(t.min), shift(t.max)))
+            .collect();
+        self.draw_from(&Camera::default(), pixels, size, &tiles, &[])
+    }
+
+    fn draw_from(
+        &mut self,
+        camera: &Camera,
+        pixels: (u32, u32),
+        [width, height]: [f64; 2],
+        tiles: &[VisibleTile],
+        blocks: &[LocalBlock],
+    ) -> Image {
+        let view = Viewport {
+            width,
+            height,
+            scale: 1.0,
+        };
+        let scene = Scene {
+            matrix: camera.matrix(view),
+            tiles,
+            blocks,
+        };
         let rgba = render_to_image(
             &mut self.renderer,
             &self.device,
@@ -79,6 +109,11 @@ struct Image {
 }
 
 impl Image {
+    fn at(&self, x: u32, y: u32) -> [u8; 3] {
+        let i = ((y * self.width + x) * 4) as usize;
+        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2]]
+    }
+
     fn is(&self, x: u32, y: u32, expected: [u8; 3]) -> bool {
         let i = ((y * self.width + x) * 4) as usize;
         self.rgba[i..i + 3]
@@ -136,4 +171,85 @@ fn a_missing_tile_shows_the_enlarged_parent() {
     let tiles = [visible(missing, [0.0, 0.0], [200.0, 200.0])];
     let image = gpu.draw((200, 200), [200.0, 200.0], &tiles);
     assert!(image.is(100, 100, NE));
+}
+
+const SIZE: (u32, u32) = (480, 320);
+const LOGICAL: [f64; 2] = [480.0, 320.0];
+
+#[test]
+fn tilted_ground_has_no_gap_between_detail_levels() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let view = Viewport {
+        width: LOGICAL[0],
+        height: LOGICAL[1],
+        scale: 1.0,
+    };
+    for (zoom, bearing, pitch) in [
+        (6.3, 0.0, MAX_PITCH),
+        (6.3, 0.6, MAX_PITCH),
+        (6.8, -2.1, 0.9),
+        (6.5, 0.4, 0.0),
+    ] {
+        let camera = Camera {
+            zoom,
+            bearing,
+            pitch,
+            ..Camera::default()
+        };
+        let tiles = camera.visible_tiles(view);
+        for id in unique_ids(&tiles) {
+            gpu.add(id, [NW; 4]);
+        }
+        let image = gpu.draw_from(&camera, SIZE, LOGICAL, &tiles, &[]);
+        let gaps = (0..SIZE.0 * SIZE.1)
+            .filter(|i| !image.is(i % SIZE.0, i / SIZE.0, NW))
+            .count();
+        assert_eq!(
+            gaps, 0,
+            "trous au zoom {zoom}, cap {bearing}, pente {pitch}"
+        );
+    }
+}
+
+/// Couleur dominante : sous l'éclairage, chaque face garde la teinte de son bloc.
+fn is_red([r, _, b]: [u8; 3]) -> bool {
+    r > b
+}
+
+#[test]
+fn the_nearest_block_hides_the_others_whatever_the_order() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let block = |north: f64, color| LocalBlock {
+        min: [-30.0, north],
+        max: [30.0, north + 40.0],
+        height: 60.0,
+        color,
+    };
+    let (red, blue) = (block(-60.0, [220, 30, 30]), block(20.0, [30, 30, 220]));
+    let mut camera = Camera {
+        pitch: MAX_PITCH,
+        ..Camera::default()
+    };
+    // Vu du sud, le bloc bleu (au sud) est devant ; vu du nord, c'est le rouge.
+    for (bearing, red_in_front) in [(0.0, false), (PI, true)] {
+        camera.bearing = bearing;
+        for blocks in [[red, blue], [blue, red]] {
+            let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &blocks);
+            let colors: Vec<[u8; 3]> = (0..SIZE.1)
+                .map(|y| image.at(240, y))
+                .filter(|c| c.iter().zip(BACKGROUND).any(|(a, b)| a.abs_diff(b) > 2))
+                .collect();
+            // De haut en bas : d'abord ce qui dépasse derrière, puis le bloc de devant, sans mélange.
+            let split = colors
+                .iter()
+                .position(|c| is_red(*c) == red_in_front)
+                .unwrap();
+            assert!(split > 0, "le bloc de derrière doit dépasser");
+            assert!(colors[split..].iter().all(|c| is_red(*c) == red_in_front));
+        }
+    }
+    // À plat, on ne voit que les toits, à leur place.
+    let flat = gpu.draw_from(&Camera::default(), SIZE, LOGICAL, &[], &[red, blue]);
+    assert!(flat.is(240, 120, [220, 30, 30]) && flat.is(240, 200, [30, 30, 220]));
+    assert!(flat.is(240, 170, BACKGROUND));
 }

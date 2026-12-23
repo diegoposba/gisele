@@ -3,8 +3,11 @@
 //! Il dessine dans n'importe quelle texture wgpu : la fenêtre de l'application
 //! ou une image en mémoire (tests, export). Il ne connaît pas Tauri.
 
+mod blocks;
 mod tiles;
 
+use blocks::BlockLayer;
+use gisele_core::block::LocalBlock;
 use gisele_core::camera::VisibleTile;
 use gisele_core::tile::{TileId, TileImage};
 use tiles::TileLayer;
@@ -12,12 +15,15 @@ use tiles::TileLayer;
 /// Couleur du fond, en sRGB 8 bits.
 pub const BACKGROUND: [u8; 3] = [233, 228, 216];
 
-/// Ce que le moteur doit dessiner.
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// Ce que le moteur doit dessiner. Les positions sont locales : voir `gisele_core::camera`.
 #[derive(Debug, Clone, Copy)]
 pub struct Scene<'a> {
-    /// Taille de la vue en pixels logiques. L'image peut avoir plus de pixels sur un écran dense.
-    pub size: [f64; 2],
+    /// Matrice de la caméra, par colonnes.
+    pub matrix: [[f32; 4]; 4],
     pub tiles: &'a [VisibleTile],
+    pub blocks: &'a [LocalBlock],
 }
 
 /// Convertit une couleur sRGB 8 bits (celle des maquettes) en valeurs linéaires (celles du calcul).
@@ -32,15 +38,54 @@ fn srgb_to_linear(rgb: [u8; 3]) -> [f64; 3] {
     })
 }
 
+/// Tampon de positions, une entrée par objet dessiné.
+fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("positions"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Relie la matrice de la caméra au groupe 0 d'un programme graphique.
+fn view_group(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    view: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("vue"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: view.as_entire_binding(),
+        }],
+    })
+}
+
 pub struct Renderer {
+    matrix: wgpu::Buffer,
     tiles: TileLayer,
+    blocks: BlockLayer,
+    /// Tampon de profondeur, à la taille de la dernière image.
+    depth: Option<wgpu::Texture>,
 }
 
 impl Renderer {
     /// `target_format` est le format des vues dans lesquelles on dessinera.
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        let matrix = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("caméra"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
-            tiles: TileLayer::new(device, target_format),
+            tiles: TileLayer::new(device, target_format, &matrix),
+            blocks: BlockLayer::new(device, target_format, &matrix),
+            matrix,
+            depth: None,
         }
     }
 
@@ -59,6 +104,25 @@ impl Renderer {
         self.tiles.contains(id)
     }
 
+    /// Vue du tampon de profondeur, recréé si la taille de l'image a changé.
+    fn depth_view(&mut self, device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
+        if self.depth.as_ref().is_none_or(|d| d.size() != size) {
+            self.depth = Some(device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("profondeur"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            }));
+        }
+        let depth = self.depth.as_ref().expect("créé juste au-dessus");
+        depth.create_view(&Default::default())
+    }
+
     /// Dessine la scène dans `view`, puis soumet le travail à la carte graphique.
     pub fn render(
         &mut self,
@@ -67,7 +131,16 @@ impl Renderer {
         view: &wgpu::TextureView,
         scene: &Scene,
     ) {
-        self.tiles.prepare(device, queue, scene);
+        let matrix: Vec<u8> = scene
+            .matrix
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        queue.write_buffer(&self.matrix, 0, &matrix);
+        self.tiles.prepare(device, queue, scene.tiles);
+        self.blocks.prepare(device, queue, scene.blocks);
+        let depth = self.depth_view(device, view.texture().size());
         let [r, g, b] = srgb_to_linear(BACKGROUND);
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -82,12 +155,20 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             self.tiles.draw(&mut pass);
+            self.blocks.draw(&mut pass);
         }
         queue.submit([encoder.finish()]);
     }

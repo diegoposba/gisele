@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gisele_core::camera::{Camera, Viewport, ZoomAnimation, unique_ids};
+use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
+use gisele_core::camera::{
+    Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, lon_lat_to_world, unique_ids,
+};
 use gisele_core::tile::TileId;
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
 use gisele_render::{Renderer, Scene};
@@ -23,6 +26,12 @@ const USER_AGENT: &str = concat!(
     " (+https://github.com/diegoposba/gisele)"
 );
 const CACHE_LIMIT: u64 = 500 * 1024 * 1024;
+/// Rotation et inclinaison à la souris, en radians par pixel.
+const TURN_SPEED: f64 = 0.007;
+const TILT_SPEED: f64 = 0.005;
+/// Vue des volumes de démonstration : niveau de zoom et direction du regard, en radians.
+const DEMO_ZOOM: f64 = 16.5;
+const DEMO_BEARING: f64 = -0.4;
 /// Tant qu'il manque des tuiles, on les redemande à cet intervalle.
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 /// Intervalle minimal entre deux envois de mesures à l'interface.
@@ -40,10 +49,26 @@ pub enum Message {
     /// Retour à la vue de départ.
     ResetView,
     ShowBasemap(bool),
+    /// Rotation et inclinaison à la souris, en pixels, autour d'un point de l'écran.
+    Turn {
+        dx: f64,
+        dy: f64,
+        anchor: [f64; 2],
+    },
+    /// Bascule entre la 2D et la 3D, autour d'un point de l'écran.
+    Show3d {
+        show: bool,
+        anchor: [f64; 2],
+    },
+    /// Amène les volumes de démonstration sous un point de l'écran.
+    ShowDemo {
+        anchor: [f64; 2],
+    },
     Tile(TileEvent),
 }
 
-/// Gestes de la souris cumulés depuis la dernière image, en pixels logiques.
+/// Gestes cumulés depuis la dernière image, en pixels logiques.
+/// `x`, `y` : position actuelle de la souris, après le déplacement.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Gesture {
     pub dx: f64,
@@ -74,6 +99,10 @@ pub struct RenderStats {
     pub pending_tiles: usize,
     pub network_error: bool,
     pub basemap: bool,
+    /// Inclinaison, en degrés.
+    pub pitch: f64,
+    /// Vrai en 3D ou en chemin vers la 3D.
+    pub is_3d: bool,
 }
 
 /// Ce que l'application garde pour parler au fil de rendu.
@@ -126,6 +155,8 @@ fn start_loader(folder: PathBuf, sender: Sender<Message>) -> Result<TileLoader, 
 struct MapState {
     camera: Camera,
     zoom: ZoomAnimation,
+    turn: Option<TurnAnimation>,
+    blocks: Vec<Block>,
     view: Viewport,
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
@@ -149,6 +180,30 @@ impl MapState {
         }
     }
 
+    fn is_animating(&self) -> bool {
+        self.zoom.is_active() || self.turn.is_some()
+    }
+
+    fn is_3d(&self) -> bool {
+        match &self.turn {
+            Some(turn) => turn.leads_to_3d(),
+            None => self.camera.pitch != 0.0 || self.camera.bearing != 0.0,
+        }
+    }
+
+    /// Avance les animations de `dt` secondes.
+    fn animate(&mut self, dt: f64) {
+        self.dirty = true;
+        if self.zoom.is_active() {
+            self.zoom.step(&mut self.camera, self.view, dt);
+        }
+        if let Some(turn) = &mut self.turn
+            && turn.step(&mut self.camera, self.view, dt)
+        {
+            self.turn = None;
+        }
+    }
+
     fn cursor_position(&self) -> Option<LonLat> {
         let (lon, lat) = self.camera.lon_lat_at(self.view, self.cursor?)?;
         Some(LonLat { lon, lat })
@@ -161,10 +216,37 @@ impl MapState {
             Message::Cursor(position) => self.cursor = position,
             Message::ResetView => {
                 self.zoom = ZoomAnimation::default();
+                self.turn = None;
                 self.camera = Camera::default();
                 self.camera.constrain(self.view);
             }
             Message::ShowBasemap(show) => self.basemap = show,
+            Message::Turn { dx, dy, anchor } => {
+                // La main de l'utilisateur l'emporte sur l'animation en cours.
+                self.turn = None;
+                let bearing = self.camera.bearing + dx * TURN_SPEED;
+                let pitch = self.camera.pitch - dy * TILT_SPEED;
+                self.camera.orient(self.view, bearing, pitch, anchor);
+            }
+            Message::Show3d { show, anchor } => {
+                let (bearing, pitch) = if show {
+                    (self.camera.bearing, MAX_PITCH)
+                } else {
+                    (0.0, 0.0)
+                };
+                self.turn = Some(TurnAnimation::new(&self.camera, bearing, pitch, anchor));
+            }
+            Message::ShowDemo { anchor } => {
+                self.zoom = ZoomAnimation::default();
+                self.turn = None;
+                self.camera.zoom = DEMO_ZOOM;
+                self.camera.bearing = DEMO_BEARING;
+                self.camera.pitch = MAX_PITCH;
+                let (lon, lat) = DEMO_CENTER;
+                self.camera
+                    .place(self.view, lon_lat_to_world(lon, lat), anchor);
+                self.camera.constrain(self.view);
+            }
             Message::Resize {
                 width,
                 height,
@@ -172,7 +254,8 @@ impl MapState {
             } => self.resize(width, height, scale),
             Message::Gesture(g) => {
                 if g.dx != 0.0 || g.dy != 0.0 {
-                    self.camera.pan(self.view, g.dx, g.dy);
+                    let from = [g.x - g.dx, g.y - g.dy];
+                    self.camera.pan(self.view, from, [g.x, g.y]);
                 }
                 if g.zoom != 0.0 {
                     self.zoom.add(&self.camera, g.zoom, [g.x, g.y]);
@@ -233,6 +316,8 @@ fn run(
     let mut map = MapState {
         camera: Camera::default(),
         zoom: ZoomAnimation::default(),
+        turn: None,
+        blocks: demo_blocks(),
         view: Viewport {
             width: 1.0,
             height: 1.0,
@@ -253,7 +338,7 @@ fn run(
     let mut last_cursor: Option<LonLat> = None;
     loop {
         let mut messages = Vec::new();
-        if !map.dirty && !map.zoom.is_active() {
+        if !map.dirty && !map.is_animating() {
             let received = if missing.is_empty() {
                 receiver.recv().map_err(RecvTimeoutError::from)
             } else {
@@ -277,10 +362,8 @@ fn run(
             });
         }
         let now = Instant::now();
-        if map.zoom.is_active() {
-            let dt = (now - last_step).as_secs_f64().clamp(0.004, 0.05);
-            map.zoom.step(&mut map.camera, map.view, dt);
-            map.dirty = true;
+        if map.is_animating() {
+            map.animate((now - last_step).as_secs_f64().clamp(0.004, 0.05));
         }
         last_step = now;
 
@@ -289,7 +372,7 @@ fn run(
             last_cursor = cursor;
             let _ = app.emit("cursor", cursor);
         }
-        if !map.dirty && !map.zoom.is_active() {
+        if !map.dirty {
             continue;
         }
         map.dirty = false;
@@ -327,8 +410,9 @@ fn run(
             ..Default::default()
         });
         let scene = Scene {
-            size: [map.view.width, map.view.height],
+            matrix: map.camera.matrix(map.view),
             tiles: &tiles,
+            blocks: &map.camera.local_blocks(&map.blocks),
         };
         renderer.render(&device, &queue, &view, &scene);
         queue.present(frame);
@@ -342,10 +426,12 @@ fn run(
             s.pending_tiles = missing.len();
             s.network_error = map.network_error && !missing.is_empty();
             s.basemap = map.basemap;
+            s.pitch = map.camera.pitch.to_degrees();
+            s.is_3d = map.is_3d();
             s.clone()
         };
         // La dernière image d'un mouvement est toujours signalée ; les autres, dix fois par seconde.
-        if !map.zoom.is_active() || last_stats.is_none_or(|t| t.elapsed() >= STATS_INTERVAL) {
+        if !map.is_animating() || last_stats.is_none_or(|t| t.elapsed() >= STATS_INTERVAL) {
             last_stats = Some(Instant::now());
             let _ = app.emit("render-stats", snapshot);
         }
@@ -354,7 +440,7 @@ fn run(
 
 /// Sans image à présenter, rien ne rythme la boucle : on évite de tourner à vide.
 fn wait_if_animating(map: &MapState) {
-    if map.zoom.is_active() {
+    if map.is_animating() {
         thread::sleep(Duration::from_millis(16));
     }
 }

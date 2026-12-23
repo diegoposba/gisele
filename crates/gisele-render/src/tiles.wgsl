@@ -1,8 +1,8 @@
-// Tuiles raster : un rectangle texturé par tuile, placé en pixels logiques depuis le coin supérieur gauche.
+// Tuiles raster : un rectangle texturé par tuile, posé au sol, en pixels logiques depuis le centre de la vue.
 
 struct View {
-    // Taille de l'écran en pixels logiques (les deux dernières valeurs sont du remplissage).
-    size: vec4<f32>,
+    // Positions locales (x est, y sud, hauteur) vers l'écran.
+    matrix: mat4x4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -14,7 +14,7 @@ struct Corner {
     @location(0) uv: vec2<f32>,
 }
 
-// `rect` et `uv` : coin supérieur gauche (xy) et coin inférieur droit (zw).
+// `rect` et `uv` : coin nord-ouest (xy) et coin sud-est (zw).
 @vertex
 fn vs_main(
     @builtin(vertex_index) index: u32,
@@ -25,11 +25,10 @@ fn vs_main(
     let right = (index & 1u) == 1u;
     let bottom = (index & 2u) == 2u;
     // On choisit les bords au lieu de les recalculer : deux tuiles voisines se touchent exactement.
-    let pixel = vec2<f32>(select(rect.x, rect.z, right), select(rect.y, rect.w, bottom));
-    let ndc = pixel / view.size.xy * 2.0 - 1.0;
+    let ground = vec2<f32>(select(rect.x, rect.z, right), select(rect.y, rect.w, bottom));
 
     var out: Corner;
-    out.position = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
+    out.position = view.matrix * vec4<f32>(ground, 0.0, 1.0);
     out.uv = vec2<f32>(select(uv.x, uv.z, right), select(uv.y, uv.w, bottom));
     return out;
 }

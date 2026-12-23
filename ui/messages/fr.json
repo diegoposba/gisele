@@ -22,5 +22,10 @@
   "basemap_label": "Fond OpenStreetMap",
   "cursor_title": "Position du curseur",
   "cursor_lon": "Longitude : {value}",
-  "cursor_lat": "Latitude : {value}"
+  "cursor_lat": "Latitude : {value}",
+  "view_3d": "Passer en 3D",
+  "view_2d": "Passer en 2D",
+  "demo_show": "Voir des volumes",
+  "turn_hint": "Clic droit et glisser : tourner et incliner.",
+  "stats_pitch": "Inclinaison : {degrees}°"
 }

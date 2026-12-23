@@ -1,6 +1,6 @@
 <script lang="ts">
   // Zone transparente au-dessus de la carte : elle capte souris et clavier, puis transmet à Rust.
-  import { panBy, setCursor, zoomBy, zoomCenter } from './map';
+  import { panBy, panCenter, setCursor, turnBy, zoomBy, zoomCenter } from './map';
   import { m } from './paraglide/messages.js';
 
   /** Vitesse de déplacement au clavier, en pixels par seconde. */
@@ -13,24 +13,28 @@
     ArrowDown: [0, -1],
   };
 
-  let last: { id: number; x: number; y: number } | null = null;
+  let last: { id: number; x: number; y: number; turning: boolean } | null = null;
   let dragging = $state(false);
   let held: string[] = [];
   let lastTick = 0;
 
   function down(event: PointerEvent & { currentTarget: HTMLElement }) {
-    if (event.button !== 0 || last) return;
+    if ((event.button !== 0 && event.button !== 2) || last) return;
+    // Bouton droit, ou Ctrl et clic pour les pavés tactiles : tourner et incliner.
+    const turning = event.button === 2 || event.ctrlKey;
     // La carte continue de suivre même si le curseur passe sur le panneau ou sort de la fenêtre.
     event.currentTarget.setPointerCapture(event.pointerId);
-    last = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    last = { id: event.pointerId, x: event.clientX, y: event.clientY, turning };
     dragging = true;
   }
 
   function move(event: PointerEvent) {
     setCursor([event.clientX, event.clientY]);
     if (last?.id !== event.pointerId) return;
-    panBy(event.clientX - last.x, event.clientY - last.y);
-    last = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    const [x, y] = [event.clientX, event.clientY];
+    if (last.turning) turnBy(x - last.x, y - last.y);
+    else panBy(x - last.x, y - last.y, x, y);
+    last = { ...last, x, y };
   }
 
   function up(event: PointerEvent) {
@@ -84,7 +88,7 @@
     lastTick = now;
     const dx = held.reduce((sum, key) => sum + ARROWS[key][0], 0);
     const dy = held.reduce((sum, key) => sum + ARROWS[key][1], 0);
-    panBy(dx * step, dy * step);
+    panCenter(dx * step, dy * step);
     requestAnimationFrame(tick);
   }
 </script>
@@ -99,6 +103,7 @@
   onpointermove={move}
   onpointerup={up}
   onlostpointercapture={up}
+  oncontextmenu={(event) => event.preventDefault()}
   onpointerleave={() => setCursor(null)}
   onkeydown={keydown}
   onkeyup={keyup}

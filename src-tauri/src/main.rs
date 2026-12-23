@@ -42,6 +42,22 @@ fn show_basemap(show: bool, view: tauri::State<'_, MapView>) {
     view.send(Message::ShowBasemap(show));
 }
 
+/// Rotation et inclinaison à la souris. `anchor` : point de l'écran autour duquel tourner.
+#[tauri::command]
+fn map_turn(dx: f64, dy: f64, anchor: [f64; 2], view: tauri::State<'_, MapView>) {
+    view.send(Message::Turn { dx, dy, anchor });
+}
+
+#[tauri::command]
+fn show_3d(show: bool, anchor: [f64; 2], view: tauri::State<'_, MapView>) {
+    view.send(Message::Show3d { show, anchor });
+}
+
+#[tauri::command]
+fn show_demo(anchor: [f64; 2], view: tauri::State<'_, MapView>) {
+    view.send(Message::ShowDemo { anchor });
+}
+
 /// Ouvre la page de licence d'OpenStreetMap dans le navigateur. L'adresse est fixée ici :
 /// la page web ne peut pas en faire ouvrir une autre.
 #[tauri::command]
@@ -85,6 +101,9 @@ fn main() {
             map_cursor,
             reset_view,
             show_basemap,
+            map_turn,
+            show_3d,
+            show_demo,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())
