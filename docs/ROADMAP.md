@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0.6 mesuré sous Windows par Diego le 23 décembre 2026, seuils tenus, sur `feat/m0-6-bilan` ([#5](https://github.com/diegoposba/gisele/issues/5)), non fusionné. M0.1 à M0.5 fusionnés. Reste l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#6](https://github.com/diegoposba/gisele/issues/6)). Ensuite : M1, direction artistique.
+> **Où reprendre** : M1, direction artistique, sur `feat/m1-direction-artistique`. M0.1 à M0.6 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
