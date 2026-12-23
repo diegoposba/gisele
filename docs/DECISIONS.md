@@ -76,6 +76,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 | Mémoire : application ; moteur web | 396 Mo ; 376 Mo | |
 
 - **Décision** : continuer avec cette intégration. Sous macOS, elle reste à confirmer par l'essai prévu dans `docs/ESSAI_MAC.md`.
+- **Contre-essai de Diego** (même PC, fenêtre agrandie de 1920 × 991 px, deux trajets) : 60 images par seconde, délai de 34 ms (36 ms dans les cas lents), pire image à 33 et 36 ms, 397 Mo pour l'application et 376 à 426 Mo pour le moteur web. Agrandir la fenêtre ne change rien.
 - **Limites des mesures** : le délai va de l'interface à l'envoi de l'image. Il ne compte ni la souris, ni l'affichage par l'écran. La mémoire additionne des parties partagées entre programmes, donc surestime un peu.
 - **Pièges** : session verrouillée, Windows ralentit l'affichage à environ 3 images par seconde ; ces mesures ne valent rien. Sur cinq trajets de suite, commencés session verrouillée, la mémoire de l'application s'est stabilisée à 690 Mo : pas de fuite, mais un niveau plus haut que d'habitude.
 - **À surveiller** : la mémoire. Pistes si elle gêne : le réglage `MemoryHints::MemoryUsage` de wgpu, moins de tuiles gardées (400 aujourd'hui). La scène ne contient que des tuiles et neuf blocs : à remesurer avec de vraies données en M2.
