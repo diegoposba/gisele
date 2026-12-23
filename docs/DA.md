@@ -55,7 +55,7 @@ Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une applic
 - Vérifié dans les fichiers : accents français, Œ, guillemets, chiffres de même largeur, signe moins, `°` `′` `″` pour les chasses fixes.
 - Dans Hanken Grotesk, `′` et `″` manquent : les coordonnées passent toujours par la chasse fixe.
 - L'espace fine insécable (U+202F) manque presque partout. Le système la remplace sans défaut visible sous Windows ; à revoir sur Mac.
-- Dans B612 Mono, la virgule laisse un blanc visible : « 43, 9000 ».
+- Dans B612 Mono, la virgule laisse un léger blanc : « 43, 9000 ». Accepté par Diego.
 - Écartées : Schibsted Grotesk (la virgule s'élargit avec les chiffres alignés), Source Code Pro et IBM Plex Mono (nom réservé, ce qui interdit d'en distribuer une version réduite sous le même nom).
 
 ## Couleurs
