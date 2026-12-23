@@ -62,3 +62,20 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Contexte** : une seule caméra pour la 2D et la 3D, sans saut à la bascule ni avalanche de tuiles vers l'horizon.
 - **Décision** : inclinaison limitée à 60°. La perspective s'ouvre avec l'inclinaison ; à plat, la projection est exactement orthographique. Les tuiles sont choisies en découpant le monde en quatre, avec moins de détail au loin. Le fond est dessiné d'abord, sans profondeur ; les volumes utilisent le tampon de profondeur.
 - **Conséquences** : l'horizon reste hors de l'écran, donc ni ciel ni brume à gérer. Aller au-delà de 60° les demanderait. Le relief devra écrire la profondeur du sol. Pas encore de lissage des bords des volumes (anticrénelage) : à trancher avant les vrais bâtiments.
+
+## D012. Bilan de la preuve de concept (proposée, 2026-12-23)
+- **Contexte** : vérifier qu'un moteur wgpu sous une interface web est assez rapide pour porter tout Gisèle. Seuils : 60 images par seconde, moins de 50 ms entre un geste et son image.
+- **Mesures** : trajet automatique d'environ 31 secondes (déplacement, zoom, bascule 3D, rotation), version finale, fenêtre de 1600 × 1000 px.
+
+| | Windows 11, AMD Radeon intégrée (DirectX 12), écran 60 Hz | macOS |
+|---|---|---|
+| Images par seconde | 60 | à mesurer |
+| Image lente (1 sur 100) ; la pire | 19 ms ; 33 ms | |
+| Délai geste-image ; cas lents (1 sur 100) | 34 ms ; 37 ms | |
+| Temps de dessin | 1,5 ms | |
+| Mémoire : application ; moteur web | 396 Mo ; 376 Mo | |
+
+- **Décision** : continuer avec cette intégration. Sous macOS, elle reste à confirmer par l'essai prévu dans `docs/ESSAI_MAC.md`.
+- **Limites des mesures** : le délai va de l'interface à l'envoi de l'image. Il ne compte ni la souris, ni l'affichage par l'écran. La mémoire additionne des parties partagées entre programmes, donc surestime un peu.
+- **Pièges** : session verrouillée, Windows ralentit l'affichage à environ 3 images par seconde ; ces mesures ne valent rien. Sur cinq trajets de suite, commencés session verrouillée, la mémoire de l'application s'est stabilisée à 690 Mo : pas de fuite, mais un niveau plus haut que d'habitude.
+- **À surveiller** : la mémoire. Pistes si elle gêne : le réglage `MemoryHints::MemoryUsage` de wgpu, moins de tuiles gardées (400 aujourd'hui). La scène ne contient que des tuiles et neuf blocs : à remesurer avec de vraies données en M2.

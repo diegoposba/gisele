@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. Prochaine étape : M0.6 (bilan de M0).**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) écrit : 60 i/s et 34 ms de délai sous Windows ; en attente de l'essai de Diego et du Mac.**
 
 ## Avec qui
 
@@ -18,6 +18,7 @@ Ne les lire que si la tâche le demande.
 - `docs/ARCHITECTURE.md` : modules, circulation des données, 2D et 3D
 - `docs/ROADMAP.md` : jalons et avancement, **à tenir à jour**
 - `docs/DECISIONS.md` : journal des choix techniques, **à tenir à jour**
+- `docs/ESSAI_MAC.md` : marche à suivre pour la personne qui teste sur Mac
 - `Gisele_prompt_initial.md` : brief d'origine, et prompt de la session DA
 
 ## Stack retenue
@@ -82,4 +83,4 @@ Inspirations : QGIS (fonctions SIG), Magrit (thématique), Felt et ArcGIS (desig
 - `pnpm format` : tout reformater
 - `cargo deny check` et `pnpm check:licenses` : licences des dépendances (`cargo-deny` 0.21, dernière version compatible avec Rust 1.93)
 
-Repères : le rendu tourne dans un fil dédié (`src-tauri/src/map_view.rs`) qui ne redessine que sur message ; `crates/gisele-render` dessine aussi dans une image en mémoire, pour les tests. La caméra est dans `gisele-core` (Web Mercator, carré unité, pixels logiques, inclinaison et cap) ; les tuiles et leur cache dans `gisele-io`, testés avec un faux réseau. `cargo test -p gisele-io -- --ignored` interroge le vrai serveur OSM. Ne pas lancer `pnpm tauri build` pendant que `pnpm tauri dev` tourne : l'exécutable est verrouillé et les traductions générées se vident (`pnpm i18n` les rétablit). Textes dans `ui/messages/`, code généré dans `ui/src/paraglide/` (ne pas modifier). TypeScript reste en 6.0 tant que `typescript-eslint` n'accepte pas la 7.
+Repères : le rendu tourne dans un fil dédié (`src-tauri/src/map_view.rs`) qui ne redessine que sur message ; `crates/gisele-render` dessine aussi dans une image en mémoire, pour les tests. La caméra est dans `gisele-core` (Web Mercator, carré unité, pixels logiques, inclinaison et cap) ; les tuiles et leur cache dans `gisele-io`, testés avec un faux réseau. `cargo test -p gisele-io -- --ignored` interroge le vrai serveur OSM. Mesures de fluidité : bouton du panneau, en version finale et session Windows déverrouillée (sinon Windows bride l'affichage). Ne pas lancer `pnpm tauri build` pendant que `pnpm tauri dev` tourne : l'exécutable est verrouillé et les traductions générées se vident (`pnpm i18n` les rétablit). Textes dans `ui/messages/`, code généré dans `ui/src/paraglide/` (ne pas modifier). TypeScript reste en 6.0 tant que `typescript-eslint` n'accepte pas la 7.

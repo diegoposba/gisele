@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0.5 validé sous Windows par Diego le 23 décembre 2026, sur `feat/m0-5-bascule-3d` ([#4](https://github.com/diegoposba/gisele/issues/4)), non fusionné. Essais macOS en attente ([#6](https://github.com/diegoposba/gisele/issues/6)). Ensuite : M0.6, bilan ([#5](https://github.com/diegoposba/gisele/issues/5)).
+> **Où reprendre** : M0.6 écrit sur `feat/m0-6-bilan` ([#5](https://github.com/diegoposba/gisele/issues/5)), seuils tenus sous Windows, en attente de l'essai de Diego. M0.1 à M0.5 fusionnés. Reste l'essai macOS : `docs/ESSAI_MAC.md` ([#6](https://github.com/diegoposba/gisele/issues/6)). Ensuite : M1, direction artistique.
 
 ## M0. Preuve de concept technique
 
@@ -15,7 +15,7 @@ Objectif : savoir si l'approche wgpu et webview tient. Interface brute, sans sty
 - [x] **M0.3 Fond de carte** : tuiles OpenStreetMap, déplacement, zoom, cache disque, attribution visible. *Test : navigation fluide, second lancement sans retéléchargement.*
 - [x] **M0.4 Pilotage par l'interface** : zoom, coordonnées du curseur, visibilité du fond. *Test : la carte répond au panneau, et le panneau ne laisse pas passer les clics.*
 - [x] **M0.5 Bascule 2D/3D** : inclinaison animée et quelques volumes de démonstration. *Test : transition continue, occlusion correcte.*
-- [ ] **M0.6 Bilan** : mesures par OS (images par seconde, latence, mémoire) dans DECISIONS.md.
+- [~] **M0.6 Bilan** : mesures par OS (images par seconde, latence, mémoire) dans DECISIONS.md.
 
 **Décision en fin de M0.** Seuils proposés : 60 i/s, moins de 50 ms entre le geste et l'image. Sinon, on revoit l'intégration avant de continuer.
 

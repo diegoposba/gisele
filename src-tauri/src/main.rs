@@ -2,9 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod map_view;
+mod measure;
 
 use gisele_core::AppInfo;
 use map_view::{Gesture, MapView, Message, RenderStats};
+use measure::{Memory, Recorder, Summary};
+use serde::Serialize;
 use tauri::{Manager, WindowEvent};
 
 const OSM_COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
@@ -44,8 +47,8 @@ fn show_basemap(show: bool, view: tauri::State<'_, MapView>) {
 
 /// Rotation et inclinaison à la souris. `anchor` : point de l'écran autour duquel tourner.
 #[tauri::command]
-fn map_turn(dx: f64, dy: f64, anchor: [f64; 2], view: tauri::State<'_, MapView>) {
-    view.send(Message::Turn { dx, dy, anchor });
+fn map_turn(dx: f64, dy: f64, anchor: [f64; 2], at: Option<f64>, view: tauri::State<'_, MapView>) {
+    view.send(Message::Turn { dx, dy, anchor, at });
 }
 
 #[tauri::command]
@@ -56,6 +59,40 @@ fn show_3d(show: bool, anchor: [f64; 2], view: tauri::State<'_, MapView>) {
 #[tauri::command]
 fn show_demo(anchor: [f64; 2], view: tauri::State<'_, MapView>) {
     view.send(Message::ShowDemo { anchor });
+}
+
+/// Résultat d'une mesure, avec ce qu'il faut pour comparer deux machines.
+#[derive(Serialize)]
+struct Report {
+    summary: Summary,
+    memory: Memory,
+    platform: String,
+    version: &'static str,
+    debug: bool,
+}
+
+/// Heure de Rust, pour que l'interface date ses gestes sur la même horloge.
+#[tauri::command]
+fn clock() -> f64 {
+    measure::now_ms()
+}
+
+#[tauri::command]
+fn measure_start(view: tauri::State<'_, MapView>) {
+    *view.recorder.lock().unwrap() = Some(Recorder::default());
+}
+
+/// Hors du fil principal : lire la mémoire parcourt tous les programmes ouverts.
+#[tauri::command(async)]
+fn measure_stop(view: tauri::State<'_, MapView>) -> Report {
+    let recorder = view.recorder.lock().unwrap().take();
+    Report {
+        summary: recorder.unwrap_or_default().summary(),
+        memory: measure::memory(),
+        platform: measure::platform(),
+        version: env!("CARGO_PKG_VERSION"),
+        debug: cfg!(debug_assertions),
+    }
 }
 
 /// Ouvre la page de licence d'OpenStreetMap dans le navigateur. L'adresse est fixée ici :
@@ -104,6 +141,9 @@ fn main() {
             map_turn,
             show_3d,
             show_demo,
+            clock,
+            measure_start,
+            measure_stop,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())

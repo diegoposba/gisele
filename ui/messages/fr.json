@@ -27,5 +27,19 @@
   "view_2d": "Passer en 2D",
   "demo_show": "Voir des volumes",
   "turn_hint": "Clic droit et glisser : tourner et incliner.",
-  "stats_pitch": "Inclinaison : {degrees}°"
+  "stats_pitch": "Inclinaison : {degrees}°",
+  "measure_title": "Mesures",
+  "measure_start": "Lancer les mesures",
+  "measure_stop": "Arrêter",
+  "measure_running": "Mesure en cours, environ 35 secondes. Laissez la fenêtre visible et ne touchez pas à la souris.",
+  "measure_copy": "Copier",
+  "measure_copied": "Copié",
+  "measure_debug": "version de développement",
+  "measure_fps": "Images par seconde : {fps} (écran : {screen} Hz)",
+  "measure_frames": "Images lentes : {slow} ms ; la pire : {worst} ms",
+  "measure_delay": "Délai geste-image : {delay} ms ; cas lents : {slow} ms",
+  "measure_work": "Temps de dessin : {ms} ms",
+  "measure_memory": "Mémoire : {app} Mo, plus {web} Mo pour le moteur web",
+  "measure_memory_app": "Mémoire : {app} Mo, sans le moteur web",
+  "error_measure": "La mesure a échoué."
 }

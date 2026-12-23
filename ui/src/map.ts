@@ -12,27 +12,42 @@ let cursor: [number, number] | null = null;
 let cursorPending = false;
 let scheduled = false;
 
+/** Pendant une mesure : horloge de Rust, et heure du premier geste pas encore envoyé. */
+let clock: (() => number) | null = null;
+let at: number | null = null;
+
+export function setClock(next: (() => number) | null) {
+  clock = next;
+  at = null;
+}
+
 /** Regroupe les gestes : un seul envoi par image, quel que soit le rythme de la souris. */
 function schedule() {
   if (scheduled) return;
   scheduled = true;
   requestAnimationFrame(() => {
     scheduled = false;
-    if (gesturePending) {
-      void invoke('map_gesture', { gesture });
-      gesture = { ...gesture, dx: 0, dy: 0, zoom: 0 };
-      gesturePending = false;
-    }
-    if (turnPending) {
-      void invoke('map_turn', { ...turn, anchor: visibleCenter() });
-      turn = { dx: 0, dy: 0 };
-      turnPending = false;
-    }
-    if (cursorPending) {
-      void invoke('map_cursor', { position: cursor });
-      cursorPending = false;
-    }
+    flush();
   });
+}
+
+/** Envoie tout de suite ce qui est en attente. */
+export function flush() {
+  if (gesturePending) {
+    void invoke('map_gesture', { gesture: { ...gesture, at } });
+    gesture = { ...gesture, dx: 0, dy: 0, zoom: 0 };
+    gesturePending = false;
+  }
+  if (turnPending) {
+    void invoke('map_turn', { ...turn, anchor: visibleCenter(), at });
+    turn = { dx: 0, dy: 0 };
+    turnPending = false;
+  }
+  at = null;
+  if (cursorPending) {
+    void invoke('map_cursor', { position: cursor });
+    cursorPending = false;
+  }
 }
 
 /** Centre de la partie visible de la carte, à droite du panneau. */
@@ -47,6 +62,7 @@ export function panBy(dx: number, dy: number, x: number, y: number) {
   gesture.x = x;
   gesture.y = y;
   gesturePending = true;
+  at ??= clock?.() ?? null;
   schedule();
 }
 
@@ -60,6 +76,7 @@ export function turnBy(dx: number, dy: number) {
   turn.dx += dx;
   turn.dy += dy;
   turnPending = true;
+  at ??= clock?.() ?? null;
   schedule();
 }
 
@@ -78,6 +95,7 @@ export function zoomBy(delta: number, x: number, y: number) {
   gesture.x = x;
   gesture.y = y;
   gesturePending = true;
+  at ??= clock?.() ?? null;
   schedule();
 }
 

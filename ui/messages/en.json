@@ -27,5 +27,19 @@
   "view_2d": "Switch to 2D",
   "demo_show": "Show volumes",
   "turn_hint": "Right-click and drag: rotate and tilt.",
-  "stats_pitch": "Tilt: {degrees}°"
+  "stats_pitch": "Tilt: {degrees}°",
+  "measure_title": "Measurements",
+  "measure_start": "Run measurements",
+  "measure_stop": "Stop",
+  "measure_running": "Measuring for about 35 seconds. Keep the window visible and leave the mouse alone.",
+  "measure_copy": "Copy",
+  "measure_copied": "Copied",
+  "measure_debug": "development build",
+  "measure_fps": "Frames per second: {fps} (screen: {screen} Hz)",
+  "measure_frames": "Slow frames: {slow} ms; worst: {worst} ms",
+  "measure_delay": "Gesture-to-frame delay: {delay} ms; slow cases: {slow} ms",
+  "measure_work": "Drawing time: {ms} ms",
+  "measure_memory": "Memory: {app} MB, plus {web} MB for the web engine",
+  "measure_memory_app": "Memory: {app} MB, excluding the web engine",
+  "error_measure": "The measurement failed."
 }

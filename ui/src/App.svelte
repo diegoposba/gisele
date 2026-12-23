@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import MapSurface from './MapSurface.svelte';
+  import MeasurePanel from './MeasurePanel.svelte';
   import { PANEL_WIDTH, resetView, show3d, showBasemap, showDemo, zoomCenter } from './map';
   import { m } from './paraglide/messages.js';
   import { getLocale, locales, setLocale, type Locale } from './paraglide/runtime.js';
@@ -134,6 +135,15 @@
         <p>{m.stats_frame({ ms: stats.frameMs.toFixed(2) })}</p>
         <p>{m.stats_frames({ count: stats.frames })}</p>
       </section>
+    {/if}
+
+    {#if stats}
+      <MeasurePanel
+        adapter={stats.adapter}
+        backend={stats.backend}
+        width={stats.width}
+        height={stats.height}
+      />
     {/if}
 
     <div role="status">

@@ -1,0 +1,48 @@
+# Application macOS à essayer, sans certificat Apple : voir docs/ESSAI_MAC.md.
+name: Application macOS
+
+on:
+  workflow_dispatch:
+  # Seulement quand cette recette change, pour vérifier qu'elle fonctionne encore.
+  pull_request:
+    paths: [.github/workflows/mac-app.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Application macOS
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Installer Rust
+        run: |
+          rustup toolchain install 1.93.0 --profile minimal --target x86_64-apple-darwin,aarch64-apple-darwin
+          rustup default 1.93.0
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      # Une seule application pour les Mac Intel et Apple Silicon.
+      - run: pnpm tauri build --bundles app --target universal-apple-darwin
+      - name: Vérifier la signature et les architectures, puis compresser
+        run: |
+          app=target/universal-apple-darwin/release/bundle/macos/Gisele.app
+          codesign --verify --deep --strict --verbose "$app"
+          lipo "$app"/Contents/MacOS/* -verify_arch x86_64 arm64
+          ditto -c -k --keepParent "$app" Gisele-macOS.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Gisele-macOS
+          path: Gisele-macOS.zip
+          if-no-files-found: error
+          retention-days: 30

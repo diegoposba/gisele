@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::measure::{Recorder, now_ms};
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{
     Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, lon_lat_to_world, unique_ids,
@@ -54,6 +55,8 @@ pub enum Message {
         dx: f64,
         dy: f64,
         anchor: [f64; 2],
+        /// Voir [`Gesture::at`].
+        at: Option<f64>,
     },
     /// Bascule entre la 2D et la 3D, autour d'un point de l'écran.
     Show3d {
@@ -76,6 +79,8 @@ pub struct Gesture {
     pub zoom: f64,
     pub x: f64,
     pub y: f64,
+    /// Heure du geste, en millisecondes, pendant une mesure seulement.
+    pub at: Option<f64>,
 }
 
 /// Coordonnées sous le curseur, en degrés (WGS 84).
@@ -109,6 +114,8 @@ pub struct RenderStats {
 pub struct MapView {
     sender: Sender<Message>,
     pub stats: Arc<Mutex<RenderStats>>,
+    /// Mesure de fluidité en cours.
+    pub recorder: Arc<Mutex<Option<Recorder>>>,
 }
 
 impl MapView {
@@ -121,19 +128,25 @@ impl MapView {
 pub fn start(app: AppHandle, window: WebviewWindow, cache_folder: PathBuf) -> MapView {
     let (sender, receiver) = mpsc::channel();
     let stats = Arc::new(Mutex::new(RenderStats::default()));
+    let recorder = Arc::new(Mutex::new(None));
     let (shared, tile_sender) = (stats.clone(), sender.clone());
+    let frames = recorder.clone();
     thread::Builder::new()
         .name("rendu".into())
         .spawn(move || {
             let result = start_loader(cache_folder, tile_sender)
-                .and_then(|loader| run(&app, window, &receiver, &loader, &shared));
+                .and_then(|loader| run(&app, window, &receiver, &loader, &shared, &frames));
             if let Err(code) = result {
                 eprintln!("Rendu arrêté : {code}");
                 let _ = app.emit("render-error", code);
             }
         })
         .expect("impossible de lancer le fil de rendu");
-    MapView { sender, stats }
+    MapView {
+        sender,
+        stats,
+        recorder,
+    }
 }
 
 fn start_loader(folder: PathBuf, sender: Sender<Message>) -> Result<TileLoader, &'static str> {
@@ -163,6 +176,8 @@ struct MapState {
     cursor: Option<[f64; 2]>,
     basemap: bool,
     network_error: bool,
+    /// Heures des gestes pas encore visibles à l'écran.
+    gestures: Vec<f64>,
     /// Quelque chose a changé à l'écran : il faut redessiner.
     dirty: bool,
 }
@@ -221,7 +236,8 @@ impl MapState {
                 self.camera.constrain(self.view);
             }
             Message::ShowBasemap(show) => self.basemap = show,
-            Message::Turn { dx, dy, anchor } => {
+            Message::Turn { dx, dy, anchor, at } => {
+                self.gestures.extend(at);
                 // La main de l'utilisateur l'emporte sur l'animation en cours.
                 self.turn = None;
                 let bearing = self.camera.bearing + dx * TURN_SPEED;
@@ -253,6 +269,7 @@ impl MapState {
                 scale,
             } => self.resize(width, height, scale),
             Message::Gesture(g) => {
+                self.gestures.extend(g.at);
                 if g.dx != 0.0 || g.dy != 0.0 {
                     let from = [g.x - g.dx, g.y - g.dy];
                     self.camera.pan(self.view, from, [g.x, g.y]);
@@ -281,6 +298,7 @@ fn run(
     receiver: &Receiver<Message>,
     loader: &TileLoader,
     stats: &Mutex<RenderStats>,
+    recorder: &Mutex<Option<Recorder>>,
 ) -> Result<(), &'static str> {
     let size = window.inner_size().map_err(|_| "window_size")?;
     let scale = window.scale_factor().unwrap_or(1.0);
@@ -327,6 +345,7 @@ fn run(
         cursor: None,
         basemap: true,
         network_error: false,
+        gestures: Vec::new(),
         dirty: true,
     };
     map.resize(size.width.max(1), size.height.max(1), scale);
@@ -416,11 +435,18 @@ fn run(
         };
         renderer.render(&device, &queue, &view, &scene);
         queue.present(frame);
+        let work = started.elapsed().as_secs_f64() * 1000.0;
+        if let Some(recorder) = recorder.lock().unwrap().as_mut() {
+            let shown = now_ms();
+            let ages = map.gestures.iter().map(|at| shown - at);
+            recorder.frame(Instant::now(), work, ages);
+        }
+        map.gestures.clear();
 
         let snapshot = {
             let mut s = stats.lock().unwrap();
             (s.width, s.height) = (width, height);
-            s.frame_ms = started.elapsed().as_secs_f64() * 1000.0;
+            s.frame_ms = work;
             s.frames += 1;
             s.zoom = map.camera.zoom;
             s.pending_tiles = missing.len();
