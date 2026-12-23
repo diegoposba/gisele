@@ -124,9 +124,8 @@
     outline: none;
   }
 
-  /* Le panneau couvre la gauche de la zone : le repère du clavier doit rester visible. */
   .map:focus-visible {
-    outline: 3px solid Highlight;
+    outline: 3px solid var(--couleur-accent-texte);
     outline-offset: -3px;
   }
 

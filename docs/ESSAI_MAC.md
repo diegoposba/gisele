@@ -19,7 +19,7 @@ Gisèle n'a pas de certificat Apple (payant) : macOS refuse donc de l'ouvrir la 
 
 ## Vérifier
 
-- [ ] La carte apparaît à droite du panneau, nette, sans zone noire ni clignotement
+- [ ] La carte apparaît derrière les panneaux, nette, sans zone noire ni clignotement
 - [ ] Redimensionner la fenêtre : la carte suit sans se déformer
 - [ ] Déplacer et zoomer, à la souris puis au pavé tactile (deux doigts, pincement)
 - [ ] Les boutons, la case du fond, les flèches et les touches + et − répondent
@@ -30,6 +30,6 @@ Gisèle n'a pas de certificat Apple (payant) : macOS refuse donc de l'ouvrir la 
 ## Mesurer
 
 1. Brancher le Mac et fermer les applications lourdes.
-2. Cliquer sur « Lancer les mesures », laisser la fenêtre visible et ne toucher à rien pendant 35 secondes.
+2. Ouvrir Préférences, puis Diagnostic, et cliquer sur « Lancer les mesures », laisser la fenêtre visible et ne toucher à rien pendant 35 secondes.
 3. Recommencer une fois : les images de la carte sont alors déjà sur le disque.
 4. Copier le second résultat et l'envoyer, avec le modèle du Mac.

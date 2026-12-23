@@ -1,0 +1,112 @@
+/* Base commune, d'après docs/DA.md et design/gisele.html. Les valeurs viennent de design/tokens.css. */
+@import '../../design/tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* Aucun fond : la carte est dessinée sous la page. */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  color: var(--couleur-texte);
+  font: 400 var(--texte-courant) var(--police-texte);
+  font-variant-numeric: tabular-nums;
+  scrollbar-color: var(--couleur-filet-fort) transparent;
+  user-select: none;
+}
+
+::selection {
+  background: var(--couleur-accent);
+  color: var(--couleur-sur-accent);
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+h2 {
+  font: 400 25px/30px var(--police-titre);
+}
+
+h3 {
+  font: 600 14px/20px var(--police-texte);
+}
+
+:focus-visible {
+  outline: 2px solid var(--couleur-accent-texte);
+  outline-offset: 2px;
+}
+
+.panel {
+  position: fixed;
+  background: var(--couleur-surface);
+  box-shadow: var(--ombre-panneau);
+}
+
+.mono {
+  font-family: var(--police-mono);
+  font-size: 0.93em;
+}
+
+.detail {
+  color: var(--couleur-texte-2);
+  font: 400 var(--texte-legende) var(--police-texte);
+}
+
+.button {
+  padding: 5px 13px;
+  border: 1px solid var(--couleur-filet-fort);
+  background: var(--couleur-surface);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.button:hover {
+  background: var(--couleur-retrait);
+}
+
+input[type='checkbox'] {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  appearance: none;
+  border: 1px solid var(--couleur-filet-fort);
+  background: var(--couleur-surface);
+  cursor: pointer;
+}
+
+input[type='checkbox']:checked {
+  border-color: var(--couleur-accent);
+  background: var(--couleur-accent);
+}
+
+input[type='checkbox']:checked::after {
+  width: 9px;
+  height: 5px;
+  border: solid var(--couleur-sur-accent);
+  border-width: 0 0 2px 2px;
+  content: '';
+  transform: translateY(-1px) rotate(-45deg);
+}

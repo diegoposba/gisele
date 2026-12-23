@@ -1,0 +1,46 @@
+<script lang="ts" generics="T extends string">
+  // Choix entre quelques valeurs, toutes visibles.
+  type Props = {
+    label: string;
+    options: { value: T; text: string }[];
+    value: T;
+    onchoose: (value: T) => void;
+    id?: string;
+    hint?: string;
+  };
+  let { label, options, value, onchoose, id, hint }: Props = $props();
+</script>
+
+<div {id} role="group" aria-label={label} title={hint}>
+  {#each options as option (option.value)}
+    <button aria-pressed={option.value === value} onclick={() => onchoose(option.value)}>
+      {option.text}
+    </button>
+  {/each}
+</div>
+
+<style>
+  div {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--couleur-filet-fort);
+  }
+
+  button {
+    padding: 3px 12px;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  button:hover {
+    background: var(--couleur-retrait);
+  }
+
+  [aria-pressed='true'],
+  [aria-pressed='true']:hover {
+    background: var(--couleur-accent);
+    color: var(--couleur-sur-accent);
+    font-weight: 600;
+  }
+</style>
