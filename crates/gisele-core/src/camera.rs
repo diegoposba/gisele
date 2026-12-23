@@ -72,6 +72,14 @@ impl Camera {
         ]
     }
 
+    /// Longitude et latitude (degrés, WGS 84) à cet endroit de l'écran. Rien au nord ni au sud du monde.
+    pub fn lon_lat_at(&self, view: Viewport, position: [f64; 2]) -> Option<(f64, f64)> {
+        let [x, y] = self.screen_to_world(view, position);
+        (0.0..=1.0)
+            .contains(&y)
+            .then(|| world_to_lon_lat([x.rem_euclid(1.0), y]))
+    }
+
     /// Fait glisser la carte : elle suit le curseur, de `dx`, `dy` pixels.
     pub fn pan(&mut self, view: Viewport, dx: f64, dy: f64) {
         let size = self.world_size();
@@ -215,6 +223,34 @@ mod tests {
         camera.zoom_by(VIEW, 3.7, anchor);
         let after = camera.screen_to_world(VIEW, anchor);
         assert!(close(before[0], after[0], 1e-12) && close(before[1], after[1], 1e-12));
+    }
+
+    #[test]
+    fn reads_coordinates_under_the_cursor() {
+        let camera = Camera {
+            center: lon_lat_to_world(2.3522, 48.8566),
+            zoom: 12.0,
+        };
+        let (lon, lat) = camera.lon_lat_at(VIEW, [640.0, 400.0]).unwrap();
+        assert!(close(lon, 2.3522, 1e-9) && close(lat, 48.8566, 1e-9));
+        // À l'est de l'antiméridien, on repart de -180°.
+        let pacific = Camera {
+            center: lon_lat_to_world(179.9, 0.0),
+            zoom: 8.0,
+        };
+        let (lon, _) = pacific.lon_lat_at(VIEW, [740.0, 400.0]).unwrap();
+        assert!((-180.0..-179.0).contains(&lon), "{lon}");
+        // Fenêtre plus haute que le monde : pas de coordonnées dans les marges.
+        let tall = Viewport {
+            height: 2000.0,
+            ..VIEW
+        };
+        let mut world = Camera {
+            zoom: MIN_ZOOM,
+            ..Camera::default()
+        };
+        world.constrain(tall);
+        assert_eq!(world.lon_lat_at(tall, [640.0, 10.0]), None);
     }
 
     #[test]

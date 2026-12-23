@@ -10,10 +10,17 @@
   "stats_frame": "Dernière image : {ms} ms",
   "stats_frames": "Images dessinées : {count}",
   "error_render": "Le rendu de la carte s'est arrêté ({code}).",
-  "map_label": "Carte",
+  "map_label": "Carte. Flèches pour se déplacer, plus et moins pour zoomer.",
   "attribution": "© les contributeurs d’OpenStreetMap",
   "stats_zoom": "Zoom : {zoom}",
   "stats_tiles": "Tuiles en attente : {count}",
   "error_network": "Certaines tuiles ne se chargent pas. Vérifiez la connexion ; nouvel essai automatique.",
-  "error_open_link": "Impossible d’ouvrir le lien."
+  "error_open_link": "Impossible d’ouvrir le lien.",
+  "zoom_in": "Zoomer",
+  "zoom_out": "Dézoomer",
+  "view_reset": "Vue de départ",
+  "basemap_label": "Fond OpenStreetMap",
+  "cursor_title": "Position du curseur",
+  "cursor_lon": "Longitude : {value}",
+  "cursor_lat": "Latitude : {value}"
 }

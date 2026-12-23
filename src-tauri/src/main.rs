@@ -26,6 +26,22 @@ fn map_gesture(gesture: Gesture, view: tauri::State<'_, MapView>) {
     view.send(Message::Gesture(gesture));
 }
 
+/// Position du curseur en pixels logiques, ou rien s'il a quitté la carte.
+#[tauri::command]
+fn map_cursor(position: Option<[f64; 2]>, view: tauri::State<'_, MapView>) {
+    view.send(Message::Cursor(position));
+}
+
+#[tauri::command]
+fn reset_view(view: tauri::State<'_, MapView>) {
+    view.send(Message::ResetView);
+}
+
+#[tauri::command]
+fn show_basemap(show: bool, view: tauri::State<'_, MapView>) {
+    view.send(Message::ShowBasemap(show));
+}
+
 /// Ouvre la page de licence d'OpenStreetMap dans le navigateur. L'adresse est fixée ici :
 /// la page web ne peut pas en faire ouvrir une autre.
 #[tauri::command]
@@ -66,6 +82,9 @@ fn main() {
             app_info,
             render_stats,
             map_gesture,
+            map_cursor,
+            reset_view,
+            show_basemap,
             open_osm_copyright
         ])
         .run(tauri::generate_context!())

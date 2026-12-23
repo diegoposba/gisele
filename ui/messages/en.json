@@ -10,10 +10,17 @@
   "stats_frame": "Last frame: {ms} ms",
   "stats_frames": "Frames drawn: {count}",
   "error_render": "Map rendering stopped ({code}).",
-  "map_label": "Map",
+  "map_label": "Map. Arrow keys to move, plus and minus to zoom.",
   "attribution": "© OpenStreetMap contributors",
   "stats_zoom": "Zoom: {zoom}",
   "stats_tiles": "Pending tiles: {count}",
   "error_network": "Some tiles could not be loaded. Check your connection; retrying automatically.",
-  "error_open_link": "Could not open the link."
+  "error_open_link": "Could not open the link.",
+  "zoom_in": "Zoom in",
+  "zoom_out": "Zoom out",
+  "view_reset": "Initial view",
+  "basemap_label": "OpenStreetMap basemap",
+  "cursor_title": "Cursor position",
+  "cursor_lon": "Longitude: {value}",
+  "cursor_lat": "Latitude: {value}"
 }

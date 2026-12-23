@@ -29,8 +29,17 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const STATS_INTERVAL: Duration = Duration::from_millis(100);
 
 pub enum Message {
-    Resize { width: u32, height: u32, scale: f64 },
+    Resize {
+        width: u32,
+        height: u32,
+        scale: f64,
+    },
     Gesture(Gesture),
+    /// Position du curseur sur la carte, en pixels logiques. `None` : il n'y est plus.
+    Cursor(Option<[f64; 2]>),
+    /// Retour à la vue de départ.
+    ResetView,
+    ShowBasemap(bool),
     Tile(TileEvent),
 }
 
@@ -42,6 +51,13 @@ pub struct Gesture {
     pub zoom: f64,
     pub x: f64,
     pub y: f64,
+}
+
+/// Coordonnées sous le curseur, en degrés (WGS 84).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LonLat {
+    pub lon: f64,
+    pub lat: f64,
 }
 
 /// Mesures envoyées à l'interface.
@@ -57,6 +73,7 @@ pub struct RenderStats {
     pub zoom: f64,
     pub pending_tiles: usize,
     pub network_error: bool,
+    pub basemap: bool,
 }
 
 /// Ce que l'application garde pour parler au fil de rendu.
@@ -112,7 +129,11 @@ struct MapState {
     view: Viewport,
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
+    cursor: Option<[f64; 2]>,
+    basemap: bool,
     network_error: bool,
+    /// Quelque chose a changé à l'écran : il faut redessiner.
+    dirty: bool,
 }
 
 impl MapState {
@@ -128,8 +149,22 @@ impl MapState {
         }
     }
 
+    fn cursor_position(&self) -> Option<LonLat> {
+        let (lon, lat) = self.camera.lon_lat_at(self.view, self.cursor?)?;
+        Some(LonLat { lon, lat })
+    }
+
     fn apply(&mut self, message: Message, mut add_tile: impl FnMut(TileEvent)) {
+        // Le curseur seul ne change pas la carte.
+        self.dirty |= !matches!(message, Message::Cursor(_));
         match message {
+            Message::Cursor(position) => self.cursor = position,
+            Message::ResetView => {
+                self.zoom = ZoomAnimation::default();
+                self.camera = Camera::default();
+                self.camera.constrain(self.view);
+            }
+            Message::ShowBasemap(show) => self.basemap = show,
             Message::Resize {
                 width,
                 height,
@@ -204,7 +239,10 @@ fn run(
             scale,
         },
         pixels: (0, 0),
+        cursor: None,
+        basemap: true,
         network_error: false,
+        dirty: true,
     };
     map.resize(size.width.max(1), size.height.max(1), scale);
 
@@ -212,10 +250,10 @@ fn run(
     let mut missing: Vec<TileId> = Vec::new();
     let mut last_step = Instant::now();
     let mut last_stats: Option<Instant> = None;
-    let mut first_frame = true;
+    let mut last_cursor: Option<LonLat> = None;
     loop {
         let mut messages = Vec::new();
-        if !first_frame && !map.zoom.is_active() {
+        if !map.dirty && !map.zoom.is_active() {
             let received = if missing.is_empty() {
                 receiver.recv().map_err(RecvTimeoutError::from)
             } else {
@@ -223,7 +261,7 @@ fn run(
             };
             match received {
                 Ok(message) => messages.push(message),
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => map.dirty = true, // on redemande les tuiles
                 Err(RecvTimeoutError::Disconnected) => return Ok(()), // l'application se ferme
             }
             // Un zoom qui démarre maintenant ne doit pas compter le temps d'attente.
@@ -242,11 +280,26 @@ fn run(
         if map.zoom.is_active() {
             let dt = (now - last_step).as_secs_f64().clamp(0.004, 0.05);
             map.zoom.step(&mut map.camera, map.view, dt);
+            map.dirty = true;
         }
         last_step = now;
-        first_frame = false;
 
-        let tiles = map.camera.visible_tiles(map.view);
+        let cursor = map.cursor_position();
+        if cursor != last_cursor {
+            last_cursor = cursor;
+            let _ = app.emit("cursor", cursor);
+        }
+        if !map.dirty && !map.zoom.is_active() {
+            continue;
+        }
+        map.dirty = false;
+
+        // Fond masqué : rien à dessiner, et les demandes en attente sont abandonnées.
+        let tiles = if map.basemap {
+            map.camera.visible_tiles(map.view)
+        } else {
+            Vec::new()
+        };
         let visible = unique_ids(&tiles);
         missing = visible
             .iter()
@@ -288,6 +341,7 @@ fn run(
             s.zoom = map.camera.zoom;
             s.pending_tiles = missing.len();
             s.network_error = map.network_error && !missing.is_empty();
+            s.basemap = map.basemap;
             s.clone()
         };
         // La dernière image d'un mouvement est toujours signalée ; les autres, dix fois par seconde.

@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import MapSurface from './MapSurface.svelte';
+  import { PANEL_WIDTH, resetView, showBasemap, zoomCenter } from './map';
   import { m } from './paraglide/messages.js';
   import { getLocale, locales, setLocale, type Locale } from './paraglide/runtime.js';
 
@@ -16,10 +17,13 @@
     zoom: number;
     pendingTiles: number;
     networkError: boolean;
+    basemap: boolean;
   };
+  type LonLat = { lon: number; lat: number };
 
   let locale = $state(getLocale());
   let stats = $state<RenderStats | null>(null);
+  let cursor = $state<LonLat | null>(null);
   let renderError = $state<string | null>(null);
   let linkError = $state(false);
   const info = invoke<AppInfo>('app_info');
@@ -31,9 +35,11 @@
   $effect(() => {
     void invoke<RenderStats>('render_stats').then((s) => (stats ??= s.frames > 0 ? s : null));
     const offStats = listen<RenderStats>('render-stats', (e) => (stats = e.payload));
+    const offCursor = listen<LonLat | null>('cursor', (e) => (cursor = e.payload));
     const offError = listen<string>('render-error', (e) => (renderError = e.payload));
     return () => {
       void offStats.then((off) => off());
+      void offCursor.then((off) => off());
       void offError.then((off) => off());
     };
   });
@@ -42,6 +48,13 @@
     // Sans rechargement : la page se redessine grâce au bloc {#key}.
     void setLocale(next, { reload: false });
     locale = next;
+  }
+
+  /** Cinq décimales : environ un mètre. */
+  function degrees(value: number | undefined): string {
+    if (value === undefined) return '–';
+    const format = { minimumFractionDigits: 5, maximumFractionDigits: 5 };
+    return `${value.toLocaleString(locale, format)}°`;
   }
 
   async function openCopyright() {
@@ -57,7 +70,7 @@
 {#key locale}
   <MapSurface />
 
-  <aside>
+  <aside style:width="{PANEL_WIDTH}px">
     <h1>Gisèle</h1>
     <p>{m.app_tagline()}</p>
 
@@ -78,6 +91,28 @@
         </button>
       {/each}
     </div>
+
+    <section>
+      <button onclick={() => zoomCenter(1)}>{m.zoom_in()}</button>
+      <button onclick={() => zoomCenter(-1)}>{m.zoom_out()}</button>
+      <button onclick={resetView}>{m.view_reset()}</button>
+      <p>
+        <label>
+          <input
+            type="checkbox"
+            checked={stats?.basemap ?? true}
+            onchange={(e) => showBasemap(e.currentTarget.checked)}
+          />
+          {m.basemap_label()}
+        </label>
+      </p>
+    </section>
+
+    <section>
+      <h2>{m.cursor_title()}</h2>
+      <p>{m.cursor_lon({ value: degrees(cursor?.lon) })}</p>
+      <p>{m.cursor_lat({ value: degrees(cursor?.lat) })}</p>
+    </section>
 
     {#if stats}
       <section>
@@ -104,8 +139,10 @@
     {/if}
   </aside>
 
-  <!-- Toujours visible : condition d'utilisation des données OpenStreetMap. -->
-  <button class="attribution" onclick={openCopyright}>{m.attribution()}</button>
+  <!-- Visible dès que le fond l'est : condition d'utilisation des données OpenStreetMap. -->
+  {#if stats?.basemap ?? true}
+    <button class="attribution" onclick={openCopyright}>{m.attribution()}</button>
+  {/if}
 {/key}
 
 <style>
@@ -123,7 +160,6 @@
     position: fixed;
     inset: 0 auto 0 0;
     box-sizing: border-box;
-    width: 300px;
     padding: 1rem;
     overflow: auto;
     background: Canvas;
