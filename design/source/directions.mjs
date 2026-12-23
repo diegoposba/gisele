@@ -17,7 +17,7 @@ export const directions = [
     phrase:
       'La franchise d’une carte géologique, posée légèrement sur le terrain : ocre, terre, angles vifs, et la sauge pour dire « c’est ici ».',
     esprit:
-      'La base d’Affleurement, avec deux emprunts à Herbier : les panneaux flottants et la palette Sauge. L’ocre est réservé aux actions, la sauge à la sélection.',
+      'La base d’Affleurement, avec deux emprunts à Herbier : les panneaux flottants et les palettes Sauge et Racine. L’ocre est réservé aux actions, la sauge à la sélection.',
     polices: {
       titre: {
         nom: 'Young Serif',
@@ -40,17 +40,17 @@ export const directions = [
     },
     icones: 'Trait de 2 px, extrémités droites, angles vifs, aplats admis.',
     rayons: { petit: 0, moyen: 0, grand: 0 },
-    ombre: { clair: 'none', sombre: 'none' },
+    ombre: {
+      clair: '0 1px 2px oklch(0.3 0.05 50 / 0.1), 0 4px 14px oklch(0.3 0.05 50 / 0.1)',
+      sombre: '0 1px 2px oklch(0.08 0.01 45 / 0.4), 0 4px 16px oklch(0.08 0.01 45 / 0.35)',
+    },
     principes: [
       [
         'Grille',
         'Panneaux de 320 px posés sur la carte, à 16 px des bords. Colonne de couleur de 28 px.',
       ],
       ['Angles', 'Vifs partout.'],
-      [
-        'Profondeur',
-        'À l’essai : ombre très légère sans contour, ou contour brun de 2 px sans ombre.',
-      ],
+      ['Profondeur', 'Une ombre très légère sous ce qui flotte sur la carte, sans contour.'],
       ['Filets', '1 px entre les rangées des panneaux.'],
       [
         'Couleur',
@@ -110,6 +110,14 @@ export const directions = [
             [0.77, 0.14, 72],
             [0.52, 0.13, 42],
             [0.31, 0.07, 28],
+          ],
+        ],
+        [
+          'Racine',
+          [
+            [0.95, 0.03, 88],
+            [0.75, 0.11, 70],
+            [0.36, 0.09, 38],
           ],
         ],
         [
