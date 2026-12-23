@@ -1,6 +1,6 @@
 # Icônes à dessiner
 
-Cahier des charges pour Illustrator. **Rien ne presse** : l'application utilise des carrés en pointillés en attendant. Le trait et les angles dépendent de la direction choisie ; le reste ne changera pas.
+Cahier des charges pour Illustrator. **Rien ne presse** : l'application utilise des carrés en pointillés en attendant. Le trait suit la direction en cours (`docs/DA.md`) et sera confirmé avec elle : mieux vaut attendre cette validation avant de dessiner.
 
 ## Plan de travail
 
@@ -15,17 +15,17 @@ Cahier des charges pour Illustrator. **Rien ne presse** : l'application utilise 
 
 Formes de départ, pour que toutes les icônes pèsent pareil : carré de 14 px, cercle de 16 px, rectangle de 16 × 12 px.
 
-Avec un trait de 1,5 px, placer les tracés sur le quart de pixel (2,25 ou 2,75) pour qu'un bord au moins soit net. Avec un trait de 2 px, les placer sur le pixel entier.
+Placer les tracés sur le pixel entier : avec un trait de 2 px centré, les deux bords sont nets.
 
-## Trait selon la direction
+## Trait
 
-| | Herbier | Affleurement | Futaie |
-|---|---|---|---|
-| Épaisseur | 1,5 px | 2 px | 1,75 px |
-| Extrémités | Arrondies | Droites | Arrondies |
-| Angles | Arrondis, rayon de 1,5 px | Vifs | Rayon de 1 px |
-| Courbes | Souples, comme une tige | Rares, segments droits | Larges et simples |
-| Aplats | Non | Oui, pour distinguer un plan | Oui, pour l'état actif |
+| | Valeur |
+|---|---|
+| Épaisseur | 2 px |
+| Extrémités | Droites |
+| Angles | Vifs, en onglet |
+| Courbes | Rares, segments droits de préférence |
+| Aplats | Admis, pour distinguer un plan ou un état actif |
 
 À respecter partout : contour aligné au centre, même épaisseur dans toute l'icône, 2 px de vide au moins entre deux traits, 45° pour les obliques quand c'est possible.
 
