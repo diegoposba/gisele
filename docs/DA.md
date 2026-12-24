@@ -67,6 +67,7 @@ Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une applic
 
 ## À savoir pour la suite
 
+- **Organisation.** Menus, barre de raccourcis, clic droit et modaux : voir D015 dans `docs/DECISIONS.md`. Elle remplace les menus de la planche.
 - **Fond de carte.** Toujours tout en bas du panneau Couches, hors de la liste. Un bouton à vignette carrée, à double contour, ouvre les fonds disponibles à droite du panneau, trois par rangée, sans case à cocher : on en choisit un, ou « Aucun fond ». Demande de Diego, elle remplace la case de la planche. Liste dans `ui/src/basemaps.ts`.
 - **Fond adouci.** Le moteur atténue les tuiles OSM et les assombrit en thème sombre, avec les réglages de la planche (`TileFilter`, dans `gisele-render`). La case « Teintes adoucies » de la planche devient un choix parmi les fonds : « Adouci » ou « D'origine ». Par défaut : d'origine en thème clair, adouci en thème sombre (demande de Diego) ; un choix fait à la main est gardé quand le thème change. La carte vide suit aussi le thème.
 - **Étiquettes.** Les noms de villes font partie des tuiles, donc une couche opaque les recouvre. Les étiquettes de Gisèle arrivent en M3.3.

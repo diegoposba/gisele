@@ -1,6 +1,6 @@
 # Icônes à dessiner
 
-Cahier des charges pour Illustrator. **À dessiner plus tard** : Diego s'y mettra quand tous les outils de l'interface seront fixés, donc la liste ci-dessous est provisoire. D'ici là, l'application utilise des carrés en pointillés. Le trait suit la direction retenue (`docs/DA.md`).
+Cahier des charges pour Illustrator. **À dessiner plus tard** : Diego s'y mettra quand tous les outils de l'interface seront fixés, donc la liste ci-dessous est provisoire. Elle sera revue avec le choix des 12 raccourcis de la barre repliable (D015). D'ici là, l'application utilise des carrés en pointillés. Le trait suit la direction retenue (`docs/DA.md`).
 
 ## Plan de travail
 
