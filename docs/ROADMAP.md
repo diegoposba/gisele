@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M1 terminé, avec la coquille de l'application, le choix du fond de carte et le fond OSM adouci (M1.5). Fonctions, ordre et organisation de l'interface décidés avec Diego le 24 décembre 2026 (D015, D016). M2.1 (branche `feat/m2-1-geojson`), M2.2 (branche `feat/m2-2-menus`) et M2.3 (branche `feat/m2-3-projections`) sont validés par Diego le 24 décembre 2026 et envoyés sur GitHub, pas encore fusionnés. M2.4 (branche `feat/m2-4-geopackage`) est validé aussi, pas encore envoyé. La branche `feat/retouches-couches` ajoute trois retouches demandées par Diego (zoom sur la première couche seulement, drapeaux, œil), à valider. Les cinq branches se suivent. Ensuite : M2.5. M0 et M1 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M1 terminé, avec la coquille de l'application, le choix du fond de carte et le fond OSM adouci (M1.5). Fonctions, ordre et organisation de l'interface décidés avec Diego le 24 décembre 2026 (D015, D016). M2.1 (branche `feat/m2-1-geojson`), M2.2 (branche `feat/m2-2-menus`) et M2.3 (branche `feat/m2-3-projections`) sont validés par Diego le 24 décembre 2026 et envoyés sur GitHub, pas encore fusionnés. M2.4 (branche `feat/m2-4-geopackage`) est validé aussi, pas encore envoyé. La branche `feat/retouches-couches` ajoute trois retouches demandées et validées par Diego (zoom sur la première couche seulement, drapeaux, œil), pas encore envoyées. Les cinq branches se suivent. Ensuite : M2.5. M0 et M1 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -37,7 +37,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 - [x] **M2.3** Projections : Lambert 93, CC, outre-mer, choix du CRS de la couche. Carte affichée en Web Mercator, Lambert 93 ou WGS 84
 - [x] **M2.4** GeoPackage : une ou plusieurs couches, au choix
 - [ ] **M2.5** Shapefile, et systèmes de coordonnées décrits sans code EPSG (fichier `.prj`, certains GeoPackage)
-- [ ] **M2.6** Panneau Couches complet : opacité, groupes. La visibilité d'un clic est déjà écrite, avec les retouches qui suivent M2.4
+- [ ] **M2.6** Panneau Couches complet : opacité, groupes. La visibilité d'un clic est déjà faite, avec les retouches qui suivent M2.4
 - [ ] **M2.7** Performance : niveaux de détail, essai avec 500 000 entités
 - [ ] **M2.8** Style simple : couleur, contour, taille
 - [ ] **M2.9** Sélection et attributs d'une entité au clic
