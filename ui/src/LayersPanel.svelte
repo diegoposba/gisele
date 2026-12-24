@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import BasemapPicker from './BasemapPicker.svelte';
   import type { BasemapId } from './basemaps';
-  import LayerRow from './LayerRow.svelte';
-  import { chooseLayers, renameLayer, type LayerList } from './layers';
+  import Icon from './Icon.svelte';
+  import { chooseLayers, type LayerList } from './layers';
+  import LayerStack from './LayerStack.svelte';
   import { PANEL_TOP } from './map';
   import { m } from './paraglide/messages.js';
 
@@ -16,49 +16,25 @@
     onmenu: (id: number, x: number, y: number) => void;
   };
   let { basemap, list, selected = $bindable(), renaming = $bindable(), onmenu }: Props = $props();
-
-  // La couche du dessus en premier, comme on les voit sur la carte.
-  const layers = $derived([...list.layers].reverse());
-
-  async function renamed(id: number, name: string | null, refocus: boolean) {
-    // Retirer le champ lui fait perdre le clavier, ce qui rappelle cette fonction.
-    if (renaming !== id) return;
-    renaming = null;
-    if (name !== null) renameLayer(id, name);
-    if (!refocus) return;
-    await tick();
-    document.getElementById(`layer-${id}`)?.focus();
-  }
 </script>
 
 <section class="panel" style:top="{PANEL_TOP}px" aria-labelledby="layers-title">
   <header>
     <h2 id="layers-title">{m.layers_title()}</h2>
-    <button class="button" onclick={chooseLayers}>{m.layers_add()}</button>
+    <button aria-label={m.layers_add()} onclick={chooseLayers}>
+      <Icon name="couche-ajouter" size={20} />
+      <span class="tip" aria-hidden="true">{m.layers_add()}</span>
+    </button>
   </header>
   <!-- Seule cette partie défile : le fond de carte reste toujours en bas du panneau. -->
-  <div class="layers">
-    {#if layers.length}
-      <ul>
-        {#each layers as layer (layer.id)}
-          <LayerRow
-            {layer}
-            selected={layer.id === selected}
-            renaming={layer.id === renaming}
-            onselect={() => (selected = layer.id)}
-            onmenu={(x, y) => onmenu(layer.id, x, y)}
-            onrename={() => (renaming = layer.id)}
-            onrenamed={(name, refocus) => renamed(layer.id, name, refocus)}
-          />
-        {/each}
-      </ul>
-    {:else if !list.loading}
-      <div class="empty">
-        <p class="empty-title">{m.layers_empty_title()}</p>
-        <p>{m.layers_empty_text()}</p>
-      </div>
-    {/if}
-  </div>
+  {#if list.layers.length}
+    <LayerStack layers={list.layers} bind:selected bind:renaming {onmenu} />
+  {:else if !list.loading}
+    <div class="empty">
+      <p class="empty-title">{m.layers_empty_title()}</p>
+      <p>{m.layers_empty_text()}</p>
+    </div>
+  {/if}
   <p class="loading detail" role="status">{list.loading ? m.layers_loading() : ''}</p>
   <BasemapPicker selected={basemap} />
 </section>
@@ -77,18 +53,30 @@
     flex: none;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 18px 12px;
+    padding: 13px 18px 9px;
   }
 
-  .layers {
-    min-height: 0;
-    overflow: auto;
-    font: 400 var(--texte-interface) var(--police-texte);
-    scrollbar-width: thin;
+  button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin-right: -8px;
+  }
+
+  button:hover {
+    background: var(--couleur-retrait);
+  }
+
+  .tip {
+    top: calc(100% + 6px);
+    right: 0;
   }
 
   .empty {
     padding: 0 18px 20px;
+    font: 400 var(--texte-interface) var(--police-texte);
   }
 
   .loading {

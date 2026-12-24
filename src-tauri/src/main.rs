@@ -108,6 +108,11 @@ fn remove_layer(id: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
 }
 
 #[tauri::command]
+fn move_layer(id: u32, to: usize, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.reorder(&app, id, to);
+}
+
+#[tauri::command]
 fn set_layer_visible(id: u32, visible: bool, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_visible(&app, id, visible);
 }
@@ -224,6 +229,7 @@ fn main() {
             duplicate_layer,
             remove_layer,
             set_layer_visible,
+            move_layer,
             clock,
             measure_start,
             measure_stop,

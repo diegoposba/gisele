@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::layers::move_to;
 use crate::measure::{Recorder, now_ms};
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{
@@ -86,6 +87,11 @@ pub enum Message {
         copy: u32,
     },
     RemoveLayer(u32),
+    /// Change l'ordre de dessin. `to` : rang voulu, 0 tout en bas.
+    MoveLayer {
+        id: u32,
+        to: usize,
+    },
     /// Montre ou cache une couche.
     SetLayerVisible {
         id: u32,
@@ -424,6 +430,11 @@ impl MapState {
                 self.layers.retain(|l| l.drawn.id != id);
                 upload(Upload::RemoveLayer(id));
             }
+            Message::MoveLayer { id, to } => {
+                if let Some(from) = self.layers.iter().position(|l| l.drawn.id == id) {
+                    move_to(&mut self.layers, from, to);
+                }
+            }
             Message::SetLayerVisible { id, visible } => {
                 for layer in self.layers.iter_mut().filter(|l| l.drawn.id == id) {
                     layer.visible = visible;
@@ -687,6 +698,15 @@ mod tests {
         assert_eq!(drawn(&map), [(2, 0), (1, 1)]);
         map.apply(Message::SetLayerVisible { id, visible: true }, |_| {});
         assert_eq!(drawn(&map).len(), 3, "l'ordre et les couches sont gardés");
+
+        map.apply(Message::MoveLayer { id: 0, to: 2 }, |_| {
+            panic!("changer l'ordre n'envoie rien à la carte graphique")
+        });
+        assert_eq!(
+            drawn(&map),
+            [(2, 0), (1, 1), (0, 0)],
+            "tout en haut, comme dans la liste"
+        );
 
         map.apply(Message::RemoveLayer(0), |upload| uploads.push(upload));
         assert_eq!(drawn(&map), [(2, 0), (1, 1)]);

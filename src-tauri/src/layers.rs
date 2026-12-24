@@ -47,6 +47,12 @@ pub struct LayerList {
     pub loading: usize,
 }
 
+/// Déplace un élément à un rang, compté une fois l'élément retiré. Au-delà de la fin : en dernier.
+pub fn move_to<T>(items: &mut Vec<T>, from: usize, to: usize) {
+    let item = items.remove(from);
+    items.insert(to.min(items.len()), item);
+}
+
 impl LayerList {
     fn rank(&self, id: u32) -> Option<usize> {
         self.layers.iter().position(|layer| layer.id == id)
@@ -149,6 +155,16 @@ impl Layers {
         self.change(app, |list| {
             list.layers.retain(|layer| layer.id != id);
             app.state::<MapView>().send(Message::RemoveLayer(id));
+        });
+    }
+
+    /// Change l'ordre de dessin. `to` : nouveau rang, 0 tout en bas, juste au-dessus du fond de carte.
+    pub fn reorder(&self, app: &AppHandle, id: u32, to: usize) {
+        self.change(app, |list| {
+            if let Some(from) = list.rank(id) {
+                move_to(&mut list.layers, from, to);
+                app.state::<MapView>().send(Message::MoveLayer { id, to });
+            }
         });
     }
 
@@ -266,6 +282,19 @@ mod tests {
         assert!(!list.layers[1].visible, "la copie reprend l'état");
         assert!(!list.duplicate(42, 8, "absente".into()));
         assert_eq!(list.layers.len(), 3);
+    }
+
+    #[test]
+    fn a_layer_moves_up_and_down() {
+        let moved = |from, to| {
+            let mut items = vec!['a', 'b', 'c', 'd'];
+            move_to(&mut items, from, to);
+            items.into_iter().collect::<String>()
+        };
+        assert_eq!(moved(0, 2), "bcad", "vers le haut");
+        assert_eq!(moved(3, 1), "adbc", "vers le bas");
+        assert_eq!(moved(1, 1), "abcd", "sur place");
+        assert_eq!(moved(0, 99), "bcda", "trop loin : en dernier");
     }
 
     #[test]

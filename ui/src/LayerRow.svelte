@@ -6,20 +6,45 @@
     layer: Layer;
     selected: boolean;
     renaming: boolean;
+    /** La souris tient la couche, pour la changer de place. */
+    held: boolean;
+    /** Décalage vertical pendant un déplacement, en pixels. */
+    shift: number;
     onselect: () => void;
     /** Clic droit, ou touche Menu du clavier, à cet endroit de la fenêtre. */
     onmenu: (x: number, y: number) => void;
     onrename: () => void;
     /** Fin de la saisie. `null` : abandonnée. `refocus` : rendre le clavier à la couche. */
     onrenamed: (name: string | null, refocus: boolean) => void;
+    /** Au clavier : -1 pour monter d'un rang, 1 pour descendre. */
+    onmove: (step: number) => void;
   };
-  let { layer, selected, renaming, onselect, onmenu, onrename, onrenamed }: Props = $props();
+  let {
+    layer,
+    selected,
+    renaming,
+    held,
+    shift,
+    onselect,
+    onmenu,
+    onrename,
+    onrenamed,
+    onmove,
+  }: Props = $props();
 
   function contextmenu(event: MouseEvent) {
     // Dans le champ de saisie, le menu du système reste utile pour coller.
     if (renaming) return;
     event.preventDefault();
     onmenu(event.clientX, event.clientY);
+  }
+
+  function shortcut(event: KeyboardEvent) {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (event.key === 'F2') onrename();
+    else if (event.altKey && step) onmove(step);
+    else return;
+    event.preventDefault();
   }
 
   function field(input: HTMLInputElement) {
@@ -36,7 +61,11 @@
   }
 </script>
 
-<li class={{ selected, concealed: !layer.visible }} oncontextmenu={contextmenu}>
+<li
+  class={{ selected, held, concealed: !layer.visible }}
+  style:transform={shift ? `translateY(${shift}px)` : undefined}
+  oncontextmenu={contextmenu}
+>
   <span class={['stratum', layer.kind]} style:--layer="rgb({layer.color.join(' ')})"></span>
   {#if renaming}
     <div class="content">
@@ -56,7 +85,8 @@
       class="content"
       aria-pressed={selected}
       onclick={onselect}
-      onkeydown={(event) => event.key === 'F2' && onrename()}
+      aria-keyshortcuts="F2 Alt+ArrowUp Alt+ArrowDown"
+      onkeydown={shortcut}
     >
       <!-- Un nom long est coupé : l'infobulle le donne en entier. -->
       <strong title={layer.name}>{layer.name}</strong>
@@ -89,7 +119,17 @@
   }
 
   .selected .content {
-    background: var(--couleur-selection-fond);
+    background: var(--couleur-choix);
+  }
+
+  /* Tenue par la souris, elle passe au-dessus des autres. */
+  .held {
+    z-index: 1;
+    box-shadow: var(--ombre-panneau);
+  }
+
+  .held .content {
+    background: var(--couleur-choix);
   }
 
   strong {

@@ -42,20 +42,7 @@
     background: var(--couleur-retrait);
   }
 
-  /* Infobulle immédiate : sans icônes dessinées, c'est elle qui dit à quoi sert le bouton. */
   .tip {
-    position: absolute;
     right: calc(100% + 8px);
-    padding: 4px 9px;
-    background: var(--couleur-texte);
-    color: var(--couleur-surface);
-    font: 400 var(--texte-legende) var(--police-texte);
-    white-space: nowrap;
-    visibility: hidden;
-    pointer-events: none;
-  }
-
-  button:is(:hover, :focus-visible) .tip {
-    visibility: visible;
   }
 </style>

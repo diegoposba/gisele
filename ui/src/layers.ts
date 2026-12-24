@@ -39,6 +39,11 @@ export function showLayer({ id }: Layer, visible: boolean) {
   void invoke('set_layer_visible', { id, visible });
 }
 
+/** `to` : nouveau rang dans l'ordre de dessin, 0 tout en bas. */
+export function moveLayer(id: number, to: number) {
+  void invoke('move_layer', { id, to });
+}
+
 /** Le fichier n'est pas touché : il suffit de le rouvrir. */
 export function removeLayer({ id }: Layer) {
   void invoke('remove_layer', { id });
