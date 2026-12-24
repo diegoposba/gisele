@@ -3,6 +3,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
 use gisele_core::layer::{GeometryKind, WorldBounds};
@@ -34,6 +35,7 @@ pub struct LayerInfo {
     pub color: [u8; 3],
     pub kind: GeometryKind,
     pub features: usize,
+    pub visible: bool,
 }
 
 /// Liste envoyée à l'interface à chaque changement.
@@ -45,9 +47,39 @@ pub struct LayerList {
     pub loading: usize,
 }
 
+impl LayerList {
+    fn rank(&self, id: u32) -> Option<usize> {
+        self.layers.iter().position(|layer| layer.id == id)
+    }
+
+    /// Un nom vide est ignoré : la couche garde le sien.
+    fn rename(&mut self, id: u32, name: &str) {
+        let name = name.trim();
+        if let Some(rank) = self.rank(id)
+            && !name.is_empty()
+        {
+            self.layers[rank].name = name.to_owned();
+        }
+    }
+
+    /// Place la copie juste au-dessus de l'original. Faux si la couche n'existe plus.
+    fn duplicate(&mut self, id: u32, copy: u32, name: String) -> bool {
+        let Some(rank) = self.rank(id) else {
+            return false;
+        };
+        let mut layer = self.layers[rank].clone();
+        layer.id = copy;
+        layer.name = name;
+        self.layers.insert(rank + 1, layer);
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct Layers {
     list: Mutex<LayerList>,
+    /// Prochain identifiant. Celui d'une couche retirée ne sert plus jamais.
+    next_id: AtomicU32,
     /// Une seule lecture à la fois : l'ordre des couches et la mémoire restent maîtrisés.
     reading: Mutex<()>,
 }
@@ -91,6 +123,44 @@ impl Layers {
         let _ = app.emit("layers-changed", list);
         result
     }
+
+    fn new_id(&self) -> u32 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn rename(&self, app: &AppHandle, id: u32, name: &str) {
+        self.change(app, |list| list.rename(id, name));
+    }
+
+    /// `name` : nom de la copie, déjà traduit. Renvoie son identifiant.
+    pub fn duplicate(&self, app: &AppHandle, id: u32, name: String) -> Option<u32> {
+        let copy = self.new_id();
+        self.change(app, |list| {
+            list.duplicate(id, copy, name).then(|| {
+                app.state::<MapView>()
+                    .send(Message::DuplicateLayer { id, copy });
+                copy
+            })
+        })
+    }
+
+    /// Retire une couche de la carte. Le fichier n'est pas touché.
+    pub fn remove(&self, app: &AppHandle, id: u32) {
+        self.change(app, |list| {
+            list.layers.retain(|layer| layer.id != id);
+            app.state::<MapView>().send(Message::RemoveLayer(id));
+        });
+    }
+
+    pub fn set_visible(&self, app: &AppHandle, id: u32, visible: bool) {
+        self.change(app, |list| {
+            if let Some(rank) = list.rank(id) {
+                list.layers[rank].visible = visible;
+                let message = Message::SetLayerVisible { id, visible };
+                app.state::<MapView>().send(message);
+            }
+        });
+    }
 }
 
 /// Lit des fichiers en arrière-plan et les ajoute à la carte.
@@ -129,10 +199,8 @@ pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
 fn add(app: &AppHandle, layers: &Layers, path: &Path, loaded: Loaded) -> u32 {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     layers.change(app, |list| {
-        // Aucune couche ne peut être retirée pour l'instant : le rang suffit comme identifiant.
-        let rank = list.layers.len();
-        let id = rank as u32;
-        let color = COLORS[rank % COLORS.len()];
+        let id = layers.new_id();
+        let color = COLORS[id as usize % COLORS.len()];
         app.state::<MapView>().send(Message::AddLayer {
             id,
             color,
@@ -145,6 +213,7 @@ fn add(app: &AppHandle, layers: &Layers, path: &Path, loaded: Loaded) -> u32 {
             color,
             kind: loaded.kind,
             features: loaded.features,
+            visible: true,
         });
         id
     })
@@ -164,20 +233,58 @@ pub fn choose(window: &WebviewWindow, title: String, filter: String) {
 mod tests {
     use super::*;
 
+    fn layer(id: u32, name: &str) -> LayerInfo {
+        LayerInfo {
+            id,
+            name: name.into(),
+            color: COLORS[0],
+            kind: GeometryKind::Polygons,
+            features: 151,
+            visible: true,
+        }
+    }
+
+    fn list(names: &[&str]) -> LayerList {
+        let layers = names.iter().zip(0..).map(|(name, id)| layer(id, name));
+        LayerList {
+            layers: layers.collect(),
+            loading: 0,
+        }
+    }
+
+    fn names(list: &LayerList) -> Vec<&str> {
+        list.layers.iter().map(|l| l.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_copy_sits_just_above_its_original() {
+        let mut list = list(&["bas", "haut"]);
+        list.layers[0].visible = false;
+        assert!(list.duplicate(0, 7, "copie".into()));
+        assert_eq!(names(&list), ["bas", "copie", "haut"]);
+        assert_eq!(list.layers[1].id, 7);
+        assert!(!list.layers[1].visible, "la copie reprend l'état");
+        assert!(!list.duplicate(42, 8, "absente".into()));
+        assert_eq!(list.layers.len(), 3);
+    }
+
+    #[test]
+    fn a_blank_name_is_ignored() {
+        let mut list = list(&["bas", "haut"]);
+        list.rename(1, "  routes ");
+        list.rename(0, "   ");
+        list.rename(42, "absente");
+        assert_eq!(names(&list), ["bas", "routes"]);
+    }
+
     /// L'interface lit ces champs par leur nom : ce test fige le contrat.
     #[test]
     fn the_list_matches_what_the_interface_reads() {
         let list = LayerList {
-            layers: vec![LayerInfo {
-                id: 0,
-                name: "communes".into(),
-                color: COLORS[0],
-                kind: GeometryKind::Polygons,
-                features: 151,
-            }],
+            layers: vec![layer(0, "communes")],
             loading: 1,
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151}],"loading":1}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true}],"loading":1}"#;
         assert_eq!(serde_json::to_string(&list).unwrap(), expected);
     }
 }

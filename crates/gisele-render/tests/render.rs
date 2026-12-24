@@ -420,3 +420,30 @@ fn in_3d_lines_stay_on_the_ground_even_behind_the_viewer() {
         assert!(image.is(200, y, BACKGROUND) && image.is(280, y, BACKGROUND));
     }
 }
+
+#[test]
+fn a_copy_has_its_own_color_and_outlives_its_original() {
+    const BLUE: [u8; 3] = [30, 30, 220];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = VectorData {
+        points: vec![[0.0, 0.0]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    gpu.renderer.duplicate_layer(&gpu.device, 0, 1);
+    let copy = DrawnLayer { id: 1, color: BLUE };
+    let camera = above(0.0, 0.0, 6.0);
+
+    gpu.layers = vec![copy, gpu.layers[0]];
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, RED), "l'original est au-dessus");
+
+    // L'original reste dans la liste : une couche retirée du moteur doit être ignorée, sans erreur.
+    gpu.renderer.remove_layer(0);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, BLUE), "seule la copie reste");
+
+    gpu.renderer.remove_layer(1);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, BACKGROUND), "plus rien");
+}

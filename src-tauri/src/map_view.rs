@@ -80,6 +80,17 @@ pub enum Message {
         bounds: WorldBounds,
         mesh: LayerMesh,
     },
+    /// Copie une couche, juste au-dessus d'elle.
+    DuplicateLayer {
+        id: u32,
+        copy: u32,
+    },
+    RemoveLayer(u32),
+    /// Montre ou cache une couche.
+    SetLayerVisible {
+        id: u32,
+        visible: bool,
+    },
     /// Cadre la carte sur des couches, dans une zone de l'écran : gauche, haut, droite, bas.
     ShowLayers {
         ids: Vec<u32>,
@@ -91,6 +102,8 @@ pub enum Message {
 enum Upload {
     Tile(TileEvent),
     Layer(u32, LayerMesh),
+    DuplicateLayer { id: u32, copy: u32 },
+    RemoveLayer(u32),
 }
 
 /// Fonds de carte proposés. Même liste que `ui/src/basemaps.ts`.
@@ -208,15 +221,22 @@ fn start_loader(folder: PathBuf, sender: Sender<Message>) -> Result<TileLoader, 
     ))
 }
 
+/// Couche vecteur, telle que la carte la connaît.
+#[derive(Clone, Copy)]
+struct MapLayer {
+    drawn: DrawnLayer,
+    bounds: WorldBounds,
+    visible: bool,
+}
+
 /// État de la carte, modifié par les messages.
 struct MapState {
     camera: Camera,
     zoom: ZoomAnimation,
     turn: Option<TurnAnimation>,
     blocks: Vec<Block>,
-    /// Couches vecteur, de bas en haut, et leurs emprises dans le même ordre.
-    layers: Vec<DrawnLayer>,
-    bounds: Vec<WorldBounds>,
+    /// Couches vecteur, de bas en haut.
+    layers: Vec<MapLayer>,
     view: Viewport,
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
@@ -232,6 +252,34 @@ struct MapState {
 }
 
 impl MapState {
+    fn new(scale: f64) -> Self {
+        Self {
+            camera: Camera::default(),
+            zoom: ZoomAnimation::default(),
+            turn: None,
+            blocks: demo_blocks(),
+            layers: Vec::new(),
+            view: Viewport {
+                width: 1.0,
+                height: 1.0,
+                scale,
+            },
+            pixels: (0, 0),
+            cursor: None,
+            chosen_basemap: None,
+            dark: false,
+            network_error: false,
+            gestures: Vec::new(),
+            dirty: true,
+        }
+    }
+
+    /// Couches à dessiner, de bas en haut.
+    fn drawn_layers(&self) -> Vec<DrawnLayer> {
+        let visible = self.layers.iter().filter(|layer| layer.visible);
+        visible.map(|layer| layer.drawn).collect()
+    }
+
     fn resize(&mut self, width: u32, height: u32, scale: f64) {
         self.pixels = (width, height);
         if width > 0 && height > 0 {
@@ -357,15 +405,35 @@ impl MapState {
                 bounds,
                 mesh,
             } => {
-                self.layers.push(DrawnLayer { id, color });
-                self.bounds.push(bounds);
+                self.layers.push(MapLayer {
+                    drawn: DrawnLayer { id, color },
+                    bounds,
+                    visible: true,
+                });
                 upload(Upload::Layer(id, mesh));
             }
+            Message::DuplicateLayer { id, copy } => {
+                if let Some(rank) = self.layers.iter().position(|l| l.drawn.id == id) {
+                    let mut layer = self.layers[rank];
+                    layer.drawn.id = copy;
+                    self.layers.insert(rank + 1, layer);
+                    upload(Upload::DuplicateLayer { id, copy });
+                }
+            }
+            Message::RemoveLayer(id) => {
+                self.layers.retain(|l| l.drawn.id != id);
+                upload(Upload::RemoveLayer(id));
+            }
+            Message::SetLayerVisible { id, visible } => {
+                for layer in self.layers.iter_mut().filter(|l| l.drawn.id == id) {
+                    layer.visible = visible;
+                }
+            }
             Message::ShowLayers { ids, area } => {
-                let shown = self.layers.iter().zip(&self.bounds);
+                let shown = self.layers.iter();
                 let bounds = shown
-                    .filter(|(layer, _)| ids.contains(&layer.id))
-                    .map(|(_, bounds)| *bounds)
+                    .filter(|layer| ids.contains(&layer.drawn.id))
+                    .map(|layer| layer.bounds)
                     .reduce(WorldBounds::union);
                 if let Some(bounds) = bounds {
                     self.zoom = ZoomAnimation::default();
@@ -419,26 +487,7 @@ fn run(
         s.backend = format!("{:?}", info.backend);
     }
 
-    let mut map = MapState {
-        camera: Camera::default(),
-        zoom: ZoomAnimation::default(),
-        turn: None,
-        blocks: demo_blocks(),
-        layers: Vec::new(),
-        bounds: Vec::new(),
-        view: Viewport {
-            width: 1.0,
-            height: 1.0,
-            scale,
-        },
-        pixels: (0, 0),
-        cursor: None,
-        chosen_basemap: None,
-        dark: false,
-        network_error: false,
-        gestures: Vec::new(),
-        dirty: true,
-    };
+    let mut map = MapState::new(scale);
     map.resize(size.width.max(1), size.height.max(1), scale);
 
     // On ne dessine que si quelque chose change : message reçu ou zoom en cours.
@@ -471,6 +520,8 @@ fn run(
                 }
                 Upload::Tile(_) => {}
                 Upload::Layer(id, mesh) => renderer.add_layer(&device, &queue, id, &mesh),
+                Upload::DuplicateLayer { id, copy } => renderer.duplicate_layer(&device, id, copy),
+                Upload::RemoveLayer(id) => renderer.remove_layer(id),
             });
         }
         let now = Instant::now();
@@ -528,7 +579,7 @@ fn run(
             matrix: map.camera.matrix(map.view),
             tiles: &tiles,
             ground: &map.camera.ground_view(map.view),
-            layers: &map.layers,
+            layers: &map.drawn_layers(),
             blocks: &map.camera.local_blocks(&map.blocks),
         };
         renderer.render(&device, &queue, &view, &scene);
@@ -590,4 +641,59 @@ fn next_frame(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gisele_core::layer::VectorData;
+
+    #[test]
+    fn layers_can_be_copied_hidden_and_removed() {
+        let mut map = MapState::new(1.0);
+        let mut uploads = Vec::new();
+        let data = VectorData {
+            points: vec![[4.8, 43.9]],
+            ..VectorData::default()
+        };
+        let mut messages: Vec<Message> = (0..2)
+            .map(|id| Message::AddLayer {
+                id,
+                color: [id as u8; 3],
+                bounds: data.world_bounds().unwrap(),
+                mesh: LayerMesh::new(&data).unwrap(),
+            })
+            .collect();
+        messages.push(Message::DuplicateLayer { id: 0, copy: 2 });
+        for message in messages {
+            map.apply(message, |upload| uploads.push(upload));
+        }
+        let drawn = |map: &MapState| -> Vec<(u32, u8)> {
+            let layers = map.drawn_layers();
+            layers.iter().map(|l| (l.id, l.color[0])).collect()
+        };
+        assert_eq!(
+            drawn(&map),
+            [(0, 0), (2, 0), (1, 1)],
+            "copie sur l'original"
+        );
+
+        let (id, visible) = (0, false);
+        map.dirty = false;
+        map.apply(Message::SetLayerVisible { id, visible }, |_| {
+            panic!("cacher une couche n'envoie rien à la carte graphique")
+        });
+        assert!(map.dirty, "la carte doit être redessinée");
+        assert_eq!(drawn(&map), [(2, 0), (1, 1)]);
+        map.apply(Message::SetLayerVisible { id, visible: true }, |_| {});
+        assert_eq!(drawn(&map).len(), 3, "l'ordre et les couches sont gardés");
+
+        map.apply(Message::RemoveLayer(0), |upload| uploads.push(upload));
+        assert_eq!(drawn(&map), [(2, 0), (1, 1)]);
+        assert!(matches!(uploads.last(), Some(Upload::RemoveLayer(0))));
+
+        // Une couche retirée entre-temps : rien à copier, et rien n'est envoyé.
+        map.apply(Message::DuplicateLayer { id: 0, copy: 3 }, |_| panic!());
+        assert_eq!(drawn(&map).len(), 2);
+    }
 }

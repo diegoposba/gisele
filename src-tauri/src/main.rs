@@ -87,6 +87,31 @@ fn show_layers(ids: Vec<u32>, area: [f64; 4], view: tauri::State<'_, MapView>) {
     view.send(Message::ShowLayers { ids, area });
 }
 
+#[tauri::command]
+fn rename_layer(id: u32, name: String, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.rename(&app, id, &name);
+}
+
+#[tauri::command]
+fn duplicate_layer(
+    id: u32,
+    name: String,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) -> Option<u32> {
+    layers.duplicate(&app, id, name)
+}
+
+#[tauri::command]
+fn remove_layer(id: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.remove(&app, id);
+}
+
+#[tauri::command]
+fn set_layer_visible(id: u32, visible: bool, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_visible(&app, id, visible);
+}
+
 /// Fichiers glissés sur la fenêtre. Rust les reçoit du système, la page n'a pas accès au disque.
 fn drag_drop(app: &AppHandle, event: &DragDropEvent) {
     let hovering = match event {
@@ -195,6 +220,10 @@ fn main() {
             layer_list,
             choose_layers,
             show_layers,
+            rename_layer,
+            duplicate_layer,
+            remove_layer,
+            set_layer_visible,
             clock,
             measure_start,
             measure_stop,
