@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M1 terminé, avec la coquille de l'application, le choix du fond de carte et le fond OSM adouci (M1.5). Fonctions, ordre et organisation de l'interface décidés avec Diego le 24 décembre 2026 (D015, D016). Ensuite : M2.1. M0.1 à M0.6 et M1.1 à M1.4 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M1 terminé, avec la coquille de l'application, le choix du fond de carte et le fond OSM adouci (M1.5). Fonctions, ordre et organisation de l'interface décidés avec Diego le 24 décembre 2026 (D015, D016). M2.1 est écrit sur la branche `feat/m2-1-geojson`, à valider par Diego. Ensuite : M2.2. M0.1 à M0.6 et M1.1 à M1.4 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -32,7 +32,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 
 ## M2. Ouvrir et voir
 
-- [ ] **M2.1** Ouvrir un GeoJSON : points, lignes et polygones dessinés par le moteur, par glisser-déposer ou bouton « Ajouter une couche »
+- [~] **M2.1** Ouvrir un GeoJSON : points, lignes et polygones dessinés par le moteur, par glisser-déposer ou bouton « Ajouter une couche »
 - [ ] **M2.2** Menus (Projet, Couche, Sélection, Vue), barre de raccourcis repliable et menu du clic droit sur une couche
 - [ ] **M2.3** Projections : Lambert 93, CC, outre-mer, choix du CRS de la couche
 - [ ] **M2.4** GeoPackage

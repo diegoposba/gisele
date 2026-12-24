@@ -4,9 +4,13 @@
 use std::f64::consts::PI;
 
 use gisele_core::block::LocalBlock;
-use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
+use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, lon_lat_to_world, unique_ids};
+use gisele_core::layer::VectorData;
 use gisele_core::tile::{TileId, TileImage};
-use gisele_render::{BACKGROUND, DARK_BACKGROUND, Renderer, Scene, TileFilter, render_to_image};
+use gisele_render::{
+    BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
+    render_to_image,
+};
 
 const NW: [u8; 3] = [200, 40, 40];
 const NE: [u8; 3] = [40, 160, 60];
@@ -19,6 +23,7 @@ struct Gpu {
     renderer: Renderer,
     background: [u8; 3],
     filter: TileFilter,
+    layers: Vec<DrawnLayer>,
 }
 
 impl Gpu {
@@ -38,6 +43,7 @@ impl Gpu {
             renderer,
             background: BACKGROUND,
             filter: TileFilter::None,
+            layers: Vec::new(),
         })
     }
 
@@ -62,6 +68,14 @@ impl Gpu {
         };
         self.renderer
             .add_tile(&self.device, &self.queue, id, &image);
+    }
+
+    fn add_layer(&mut self, data: &VectorData, color: [u8; 3]) {
+        let id = self.layers.len() as u32;
+        let mesh = LayerMesh::new(data).unwrap();
+        self.renderer
+            .add_layer(&self.device, &self.queue, id, &mesh);
+        self.layers.push(DrawnLayer { id, color });
     }
 
     fn draw(&mut self, pixels: (u32, u32), size: [f64; 2], tiles: &[VisibleTile]) -> Image {
@@ -93,6 +107,8 @@ impl Gpu {
             background: self.background,
             filter: self.filter,
             tiles,
+            ground: &camera.ground_view(view),
+            layers: &self.layers,
             blocks,
         };
         let rgba = render_to_image(
@@ -285,4 +301,122 @@ fn the_nearest_block_hides_the_others_whatever_the_order() {
     let flat = gpu.draw_from(&Camera::default(), SIZE, LOGICAL, &[], &[red, blue]);
     assert!(flat.is(240, 120, [220, 30, 30]) && flat.is(240, 200, [30, 30, 220]));
     assert!(flat.is(240, 170, BACKGROUND));
+}
+
+const RED: [u8; 3] = [220, 30, 30];
+
+/// Rectangle fermé, en longitudes et latitudes.
+fn ring(west: f64, south: f64, east: f64, north: f64) -> Vec<[f64; 2]> {
+    vec![
+        [west, south],
+        [east, south],
+        [east, north],
+        [west, north],
+        [west, south],
+    ]
+}
+
+/// Vue à plat centrée sur un lieu.
+fn above(lon: f64, lat: f64, zoom: f64) -> Camera {
+    Camera {
+        center: lon_lat_to_world(lon, lat),
+        zoom,
+        ..Camera::default()
+    }
+}
+
+#[test]
+fn polygons_keep_their_holes_and_show_the_ground() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = VectorData {
+        polygons: vec![vec![ring(-2.0, -2.0, 2.0, 2.0), ring(-1.0, -1.0, 1.0, 1.0)]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    // Au zoom 6, un degré de longitude mesure 45,5 pixels.
+    let image = gpu.draw_from(&above(0.0, 0.0, 6.0), SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, BACKGROUND), "trou");
+    assert!(image.is(20, 20, BACKGROUND), "dehors");
+    let inside = image.at(240 + 68, 160);
+    assert!(
+        is_red(inside) && inside[1] > RED[1] + 40,
+        "translucide : {inside:?}"
+    );
+    // Contour d'un pixel, parfois à cheval sur deux : plus foncé que la surface, à l'extérieur comme autour du trou.
+    for x in [91, 45] {
+        let darkest = (x - 2..=x + 2).map(|x| image.at(240 + x, 160)[0]).min();
+        assert!(darkest.unwrap() < inside[0] - 20, "contour à {x} px");
+    }
+}
+
+#[test]
+fn lines_and_points_keep_their_size_at_every_zoom() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let (lon, lat) = (165.95, -22.27); // Nouméa, loin du centre du monde
+    let data = VectorData {
+        lines: vec![vec![[lon - 5.0, lat], [lon + 5.0, lat]]],
+        points: vec![[lon, lat]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    for zoom in [6.0, 12.0, 20.0] {
+        let image = gpu.draw_from(&above(lon, lat, zoom), SIZE, LOGICAL, &[], &[]);
+        assert!(image.is(240, 160, RED), "point au zoom {zoom}");
+        assert!(image.is(240, 165, [252, 249, 240]), "liseré au zoom {zoom}");
+        // Loin du point : un trait de 2 pixels, centré, et rien autour.
+        let column: Vec<u32> = (0..SIZE.1)
+            .filter(|y| !image.is(300, *y, BACKGROUND))
+            .collect();
+        assert!((2..=3).contains(&column.len()), "{column:?} au zoom {zoom}");
+        assert!(column.contains(&159) && column.contains(&160), "{column:?}");
+    }
+}
+
+#[test]
+fn layers_repeat_across_the_antimeridian() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = VectorData {
+        points: vec![[179.99, 0.0], [-179.99, 0.0]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    // Au zoom 12, un centième de degré mesure 29 pixels.
+    for side in [179.999_999, -179.999_999] {
+        let image = gpu.draw_from(&above(side, 0.0, 12.0), SIZE, LOGICAL, &[], &[]);
+        assert!(image.is(240 - 29, 160, RED), "ouest, vu depuis {side}");
+        assert!(image.is(240 + 29, 160, RED), "est, vu depuis {side}");
+    }
+}
+
+#[test]
+fn the_last_layer_covers_the_others() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = VectorData {
+        points: vec![[0.0, 0.0]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    gpu.add_layer(&data, [30, 30, 220]);
+    let image = gpu.draw_from(&above(0.0, 0.0, 6.0), SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, [30, 30, 220]));
+}
+
+#[test]
+fn in_3d_lines_stay_on_the_ground_even_behind_the_viewer() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    // Méridien qui traverse toute la vue et passe derrière l'observateur.
+    let data = VectorData {
+        lines: vec![vec![[0.0, -80.0], [0.0, 80.0]]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    let camera = Camera {
+        pitch: MAX_PITCH,
+        ..above(0.0, 0.0, 10.0)
+    };
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    for y in [5, 160, 315] {
+        assert!(is_red(image.at(240, y)), "ligne à la hauteur {y}");
+        assert!(image.is(200, y, BACKGROUND) && image.is(280, y, BACKGROUND));
+    }
 }

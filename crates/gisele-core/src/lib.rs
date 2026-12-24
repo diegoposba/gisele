@@ -2,6 +2,7 @@
 
 pub mod block;
 pub mod camera;
+pub mod layer;
 pub mod tile;
 
 use serde::Serialize;

@@ -1,11 +1,13 @@
-//! Lecture des données de Gisèle. Pour l'instant : tuiles raster en ligne et leur cache disque.
+//! Lecture des données de Gisèle. Tuiles raster en ligne avec leur cache disque, et fichiers vecteur.
 
 pub mod cache;
 pub mod fetch;
+pub mod geojson;
 pub mod loader;
 
 pub use cache::TileCache;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
+pub use geojson::{EXTENSIONS, ReadError, read_file};
 pub use loader::{TileEvent, TileLoader};
 
 use gisele_core::tile::TileId;

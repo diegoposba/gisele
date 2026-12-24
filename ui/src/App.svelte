@@ -2,9 +2,12 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
+  import type { LayerError, LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
+  import { showLayers } from './map';
   import MapSurface from './MapSurface.svelte';
   import Notices from './Notices.svelte';
+  import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
   import Preferences from './Preferences.svelte';
   import type { LonLat, RenderStats } from './stats';
@@ -22,6 +25,10 @@
   let renderError = $state<string | null>(null);
   let backendError = $state(false);
   let linkError = $state(false);
+  let layerList = $state<LayerList>({ layers: [], loading: 0 });
+  let layerErrors = $state<LayerError[]>([]);
+  /** Des fichiers sont tenus au-dessus de la fenêtre. */
+  let filesHovering = $state(false);
 
   $effect(() => {
     document.documentElement.lang = locale;
@@ -40,6 +47,23 @@
       void offStats.then((off) => off());
       void offCursor.then((off) => off());
       void offError.then((off) => off());
+    };
+  });
+
+  $effect(() => {
+    const offs = [
+      listen<LayerList>('layers-changed', (e) => (layerList = e.payload)),
+      listen<number[]>('layers-added', (e) => showLayers(e.payload)),
+      // Les derniers messages seulement : ils ne doivent pas envahir la carte.
+      listen<LayerError>(
+        'layer-error',
+        (e) => (layerErrors = [...layerErrors, e.payload].slice(-3)),
+      ),
+      listen<boolean>('files-hovering', (e) => (filesHovering = e.payload)),
+    ];
+    void invoke<LayerList>('layer_list').then((list) => (layerList = list));
+    return () => {
+      for (const off of offs) void off.then((stop) => stop());
     };
   });
 
@@ -80,7 +104,7 @@
     {preferencesOpen}
     onpreferences={() => (preferencesOpen = !preferencesOpen)}
   />
-  <LayersPanel basemap={stats?.basemap ?? 'osm-original'} />
+  <LayersPanel basemap={stats?.basemap ?? 'osm-original'} list={layerList} />
   <ZoomControls />
   {#if preferencesOpen}
     <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
@@ -91,7 +115,29 @@
     backend={backendError}
     link={linkError}
     render={renderError}
+    layers={layerErrors}
     onclose={() => (linkError = false)}
+    oncloselayer={(error) => (layerErrors = layerErrors.filter((e) => e !== error))}
   />
+  {#if filesHovering}
+    <div class="drop"><p class="panel">{m.layers_drop()}</p></div>
+  {/if}
   <StatusBar {stats} {cursor} oncopyright={openCopyright} />
 {/key}
+
+<style>
+  .drop {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border: 4px solid var(--couleur-accent);
+    pointer-events: none;
+  }
+
+  .drop p {
+    position: static;
+    padding: 14px 22px;
+    font: 400 var(--texte-titre-panneau) var(--police-titre);
+  }
+</style>

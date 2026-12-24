@@ -14,6 +14,7 @@ gisele-core.workspace = true
 gisele-io.workspace = true
 gisele-render.workspace = true
 pollster.workspace = true
+rfd.workspace = true
 serde.workspace = true
 sysinfo.workspace = true
 # `macos-private-api` : transparence de la fenêtre sous macOS. Sans effet ailleurs.
@@ -21,6 +22,9 @@ sysinfo.workspace = true
 tauri = { workspace = true, features = ["macos-private-api"] }
 tauri-plugin-opener.workspace = true
 wgpu.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
