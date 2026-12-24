@@ -110,11 +110,12 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Panneaux de droite : les actions d'une couche passent par le clic droit, seule la symbologie ouvre un panneau. Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
   - Symbologie : panneau réduit, toujours ouvert en bas à droite, avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
 - **Contenu choisi par Diego en M2.2** (même jour). Liste exacte dans `ui/src/menus.ts`.
-  - Quatre menus : Projet, Vue, Couche, Panneaux. Panneaux remplace Sélection : la sélection passe par la barre de raccourcis.
+  - Quatre menus : Projet, Vue, Couche, Panneau. Panneau remplace Sélection : la sélection passe par la barre de raccourcis.
   - Barre, dans l'ordre : Enregistrer, Ajouter une couche, Navigation, Sélectionner, Interroger une entité, Toolbox, Table d'attributs, Ajouter à la carte, Dashboards, Revenir en arrière, Revenir en avant, Rafraîchir. Sélectionner, Table, Ajouter à la carte et Dashboards déroulent un choix.
   - Clic droit sur une couche : aussi Renommer, Copier, Dupliquer, Cacher, Ajouter à un groupe.
   - Une fonction pas encore écrite est grisée, à sa place définitive. Retirer une couche ne demande pas de confirmation : le fichier n'est pas touché.
-  - Un clic sur une couche la choisit, en sauge : les menus Vue et Couche agissent sur elle.
+  - Un clic sur une couche la choisit, en ocre clair : les menus Vue et Couche agissent sur elle.
+  - L'ordre des couches se change en les glissant dans le panneau, ou au clavier avec Alt et les flèches. Le fond de carte reste toujours en dessous.
 - **Conséquences** : les actions de la barre qui ne sont dans aucun menu devront se trouver dans la boîte à outils. Les lettres seules étant réservées à la recherche, les raccourcis clavier passent par Ctrl (Cmd sur Mac). Survol et clic droit doivent avoir un équivalent au clavier. Icônes de la barre : voir `docs/ICONES.md`.
 
 ## D016. Ordre des fonctions après M1 (validée, 2026-12-24)

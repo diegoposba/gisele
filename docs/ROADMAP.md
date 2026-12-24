@@ -33,11 +33,11 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 ## M2. Ouvrir et voir
 
 - [x] **M2.1** Ouvrir un GeoJSON : points, lignes et polygones dessinés par le moteur, par glisser-déposer ou bouton « Ajouter une couche »
-- [~] **M2.2** Menus (Projet, Vue, Couche, Panneaux), barre de 12 raccourcis repliable et menu du clic droit sur une couche : zoomer, cacher, renommer, dupliquer, retirer
+- [~] **M2.2** Menus (Projet, Vue, Couche, Panneau), barre de 12 raccourcis repliable et menu du clic droit sur une couche : zoomer, cacher, renommer, dupliquer, retirer. Ordre des couches en les glissant
 - [ ] **M2.3** Projections : Lambert 93, CC, outre-mer, choix du CRS de la couche
 - [ ] **M2.4** GeoPackage
 - [ ] **M2.5** Shapefile
-- [ ] **M2.6** Panneau Couches complet : ordre, visibilité d'un clic, opacité, groupes
+- [ ] **M2.6** Panneau Couches complet : visibilité d'un clic, opacité, groupes
 - [ ] **M2.7** Performance : niveaux de détail, essai avec 500 000 entités
 - [ ] **M2.8** Style simple : couleur, contour, taille
 - [ ] **M2.9** Sélection et attributs d'une entité au clic

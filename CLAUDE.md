@@ -68,7 +68,7 @@ Choisie par Diego en M1 : `docs/DA.md`, planche de référence `design/gisele.ht
 - Aéré et éditorial : panneaux flottants sur la carte, ombre très légère, sans contour
 - Angles vifs partout, colonne de couleur à gauche des couches
 - Young Serif (titres), Bricolage Grotesque (interface), B612 Mono (coordonnées et valeurs), pas d'italique
-- Ocre pour agir, sauge (et non bleu) pour la sélection ; pas de grand aplat ocre
+- Ocre pour agir, ocre clair pour la couche active et les rangées sélectionnées, sauge (et non bleu) pour la sélection sur la carte ; pas de grand aplat ocre
 - Icônes dessinées par Diego : emplacements neutres en attendant, aucune bibliothèque d'icônes
 - **À proscrire** : dégradés violets ou bleu-violet, verre dépoli, composants au style par défaut, emojis en guise d'icônes, coins très arrondis et ombres diffuses partout, Inter par réflexe
 
