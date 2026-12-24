@@ -77,11 +77,18 @@ pub enum Message {
 #[serde(rename_all = "kebab-case")]
 pub enum Basemap {
     /// OpenStreetMap adouci, sombre avec le thème sombre.
-    #[default]
     Osm,
     /// OpenStreetMap avec ses couleurs d'origine, dans les deux thèmes.
+    #[default]
     OsmOriginal,
     None,
+}
+
+impl Basemap {
+    /// Fond montré tant que l'utilisateur n'a rien choisi.
+    fn for_theme(dark: bool) -> Self {
+        if dark { Self::Osm } else { Self::OsmOriginal }
+    }
 }
 
 /// Gestes cumulés depuis la dernière image, en pixels logiques.
@@ -190,7 +197,8 @@ struct MapState {
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
     cursor: Option<[f64; 2]>,
-    basemap: Basemap,
+    /// Fond choisi par l'utilisateur. `None` : celui du thème.
+    chosen_basemap: Option<Basemap>,
     dark: bool,
     network_error: bool,
     /// Heures des gestes pas encore visibles à l'écran.
@@ -212,9 +220,13 @@ impl MapState {
         }
     }
 
+    fn basemap(&self) -> Basemap {
+        self.chosen_basemap.unwrap_or(Basemap::for_theme(self.dark))
+    }
+
     /// Couleur de la carte vide et teintes du fond, selon le fond choisi et le thème.
     fn colors(&self) -> ([u8; 3], TileFilter) {
-        match (self.basemap, self.dark) {
+        match (self.basemap(), self.dark) {
             (Basemap::OsmOriginal, _) => (BACKGROUND, TileFilter::None),
             (_, false) => (BACKGROUND, TileFilter::Soft),
             (_, true) => (DARK_BACKGROUND, TileFilter::SoftDark),
@@ -261,7 +273,7 @@ impl MapState {
                 self.camera = Camera::default();
                 self.camera.constrain(self.view);
             }
-            Message::ShowBasemap(basemap) => self.basemap = basemap,
+            Message::ShowBasemap(basemap) => self.chosen_basemap = Some(basemap),
             Message::SetDark(dark) => self.dark = dark,
             Message::Turn { dx, dy, anchor, at } => {
                 self.gestures.extend(at);
@@ -370,7 +382,7 @@ fn run(
         },
         pixels: (0, 0),
         cursor: None,
-        basemap: Basemap::default(),
+        chosen_basemap: None,
         dark: false,
         network_error: false,
         gestures: Vec::new(),
@@ -425,7 +437,7 @@ fn run(
         map.dirty = false;
 
         // Fond masqué : rien à dessiner, et les demandes en attente sont abandonnées.
-        let tiles = if map.basemap == Basemap::None {
+        let tiles = if map.basemap() == Basemap::None {
             Vec::new()
         } else {
             map.camera.visible_tiles(map.view)
@@ -483,7 +495,7 @@ fn run(
             s.meters_per_pixel = map.camera.meters_per_pixel();
             s.pending_tiles = missing.len();
             s.network_error = map.network_error && !missing.is_empty();
-            s.basemap = map.basemap;
+            s.basemap = map.basemap();
             s.pitch = map.camera.pitch.to_degrees();
             s.is_3d = map.is_3d();
             s.clone()
