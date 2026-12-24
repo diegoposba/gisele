@@ -107,8 +107,8 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Menus : court délai avant l'ouverture au survol, ouverture immédiate au clic.
   - Barre de raccourcis : on peut l'épingler pour la garder ouverte.
   - Petite fenêtre : le dernier emplacement devient un bouton à trois points, qui déroule vers le bas les icônes qui ne tiennent pas.
-  - Panneaux de droite : aucun pour les réglages d'une couche, le clic droit suffit. Si d'autres arrivent plus tard, Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
-- **À décider en M2.8** : où s'ouvrent les réglages de symbologie lancés par le clic droit.
+  - Panneaux de droite : les actions d'une couche passent par le clic droit, seule la symbologie ouvre un panneau. Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
+  - Symbologie : panneau réduit à droite, avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
 - **Conséquences** : tout raccourci existe aussi dans un menu ou dans la boîte à outils. Les lettres seules étant réservées à la recherche, les raccourcis clavier passent par Ctrl (Cmd sur Mac). Survol et clic droit doivent avoir un équivalent au clavier. La liste des icônes sera revue quand les 12 raccourcis seront choisis.
 
 ## D016. Ordre des fonctions après M1 (validée, 2026-12-24)
