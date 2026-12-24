@@ -130,7 +130,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Décision** : positions en entiers de 32 bits sur le carré du monde (un centimètre de précision) : la carte graphique en soustrait le centre de la vue sans erreur. Lignes et points sont épaissis par la carte graphique, donc de taille constante à l'écran et aux bords lisses. `earcut` découpe les polygones. `geojson` lit les fichiers. La fenêtre de choix vient de `rfd` : `tauri-plugin-dialog`, bâti dessus, demande Rust 1.94 ou entre en conflit avec notre version de Tauri.
 - **Conséquences** : pas besoin de `lyon`. Une couche est envoyée en entier à la carte graphique, 256 Mo au plus par tampon ; le découpage en tuiles et les niveaux de détail viennent en M2.7. Les attributs ne sont pas encore gardés (M2.9). Systèmes de coordonnées : voir D018.
 
-## D018. Systèmes de coordonnées (proposée, 2026-12-24)
+## D018. Systèmes de coordonnées (validée, 2026-12-24)
 - **Contexte** : ouvrir des données dans les systèmes français, et afficher la carte en Web Mercator, en Lambert 93 ou en WGS 84, à la demande de Diego.
 - **Options** : pour la carte, déformer les tuiles sur la carte graphique, ou les découper en facettes placées par le processeur ; pour le choix du système, un panneau ou un modal.
 - **Décision** :
