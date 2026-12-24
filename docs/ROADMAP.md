@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M1.5a (coquille de l'application, `feat/m1-5a-coquille`) essayée par Diego ; M1.5b (fond adouci, `feat/m1-5b-fond-adouci`, à la suite) à valider. Rien n'est poussé ni fusionné. Ensuite : M2. Avant M2 : rediscuter avec Diego des fonctions et des menus, ceux de la planche (Projet, Données, Analyse, Mise en page) ne sont pas décidés. M0.1 à M0.6 et M1.1 à M1.4 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M1 terminé, avec la coquille de l'application, le choix du fond de carte et le fond OSM adouci (M1.5). Ensuite : M2. Avant M2 : rediscuter avec Diego des fonctions et des menus, ceux de la planche (Projet, Données, Analyse, Mise en page) ne sont pas décidés. M0.1 à M0.6 et M1.1 à M1.4 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -28,7 +28,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 - [x] **M1.3** Cahier des charges des icônes (`docs/ICONES.md`)
 - [x] **M1.4** Choix consigné dans `docs/DA.md`, design tokens
 - [x] **M1.5a** Coquille de l'application et composants de base
-- [ ] **M1.5b** Fond OSM adouci, et assombri en thème sombre, par le moteur : codé, à valider
+- [x] **M1.5b** Fond OSM adouci, et assombri en thème sombre, par le moteur
 
 ## M2. Voir ses données
 

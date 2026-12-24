@@ -87,7 +87,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Décision** : base Affleurement, avec les panneaux flottants et les palettes Sauge et Racine d'Herbier. Détail dans `docs/DA.md`.
 - **Conséquences** : les couleurs sont définies une seule fois, dans `design/source/directions.mjs`, d'où viennent les tokens et la planche. Les polices sont livrées avec l'application (SIL OFL). Le moteur devra savoir adoucir et assombrir le fond OSM, ce que la planche ne fait que simuler.
 
-## D014. Teintes du fond de carte (proposée, 2026-12-24)
+## D014. Teintes du fond de carte (validée, 2026-12-24)
 - **Contexte** : le fond OSM, très vert, prend le pas sur les données et reste clair en thème sombre.
 - **Options** : retoucher les tuiles à leur arrivée, ou régler les teintes au moment de dessiner.
 - **Décision** : au moment de dessiner, dans le programme de la carte graphique. Trois nombres suffisent (saturation, facteur, décalage) pour reproduire les filtres de la planche.
