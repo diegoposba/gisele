@@ -2,7 +2,8 @@
   // Choix entre quelques valeurs, toutes visibles.
   type Props = {
     label: string;
-    options: { value: T; text: string }[];
+    /** Avec une image, le texte passe dans l'infobulle. */
+    options: { value: T; text: string; image?: string }[];
     value: T;
     onchoose: (value: T) => void;
     id?: string;
@@ -13,8 +14,16 @@
 
 <div {id} role="group" aria-label={label} title={hint}>
   {#each options as option (option.value)}
-    <button aria-pressed={option.value === value} onclick={() => onchoose(option.value)}>
-      {option.text}
+    <button
+      aria-pressed={option.value === value}
+      onclick={() => onchoose(option.value)}
+      title={option.image && option.text}
+    >
+      {#if option.image}
+        <img src={option.image} alt={option.text} />
+      {:else}
+        {option.text}
+      {/if}
     </button>
   {/each}
 </div>
@@ -31,6 +40,12 @@
     padding: 3px 12px;
     font-size: 13px;
     line-height: 20px;
+  }
+
+  img {
+    display: block;
+    height: 18px;
+    margin: 1px 0;
   }
 
   button:hover {
