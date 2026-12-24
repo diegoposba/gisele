@@ -103,7 +103,12 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - **Boîte à outils** en modal, avec recherche : taper au clavier hors d'un champ de texte suffit à l'ouvrir, comme dans FME. Elle a aussi son raccourci dans la barre.
   - **Réglages d'un outil** (tampon, intersection) : en modal aussi. À l'essai : un panneau à droite les remplacera si Diego n'est pas convaincu.
   - **Table attributaire** : sort du bas, sur la carte. Tout le reste s'ouvre en panneau.
-- **Proposé, sans réponse explicite de Diego, à confirmer à l'essai de M2.2** : court délai avant l'ouverture au survol, et clic pour ouvrir tout de suite ; barre épinglable ; moins de raccourcis visibles dans une petite fenêtre ; un seul panneau à droite à la fois.
+- **Précisions de Diego** (même jour) :
+  - Menus : court délai avant l'ouverture au survol, ouverture immédiate au clic.
+  - Barre de raccourcis : on peut l'épingler pour la garder ouverte.
+  - Petite fenêtre : le dernier emplacement devient un bouton à trois points, qui déroule vers le bas les icônes qui ne tiennent pas.
+  - Panneaux de droite : aucun pour les réglages d'une couche, le clic droit suffit. Si d'autres arrivent plus tard, Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
+- **À décider en M2.8** : où s'ouvrent les réglages de symbologie lancés par le clic droit.
 - **Conséquences** : tout raccourci existe aussi dans un menu ou dans la boîte à outils. Les lettres seules étant réservées à la recherche, les raccourcis clavier passent par Ctrl (Cmd sur Mac). Survol et clic droit doivent avoir un équivalent au clavier. La liste des icônes sera revue quand les 12 raccourcis seront choisis.
 
 ## D016. Ordre des fonctions après M1 (validée, 2026-12-24)
