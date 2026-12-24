@@ -196,10 +196,11 @@
       onmenu={openLayerMenu}
       oncopyright={openCopyright}
     />
-  {:else if stats?.basemap !== 'none'}
-    <Attribution floating onclick={openCopyright} />
   {/if}
   <ZoomControls />
+  {#if stats?.basemap !== 'none'}
+    <Attribution onclick={openCopyright} />
+  {/if}
   {#if preferencesOpen}
     <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
   {/if}
