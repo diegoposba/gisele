@@ -20,7 +20,7 @@
   "view_reset": "Initial view",
   "basemap_title": "Basemap",
   "basemap_none": "No basemap",
-  "basemap_none_detail": "Data only",
+  "basemap_none_detail": "Empty",
   "cursor_lon": "Lon.",
   "cursor_lat": "Lat.",
   "view_3d": "3D",

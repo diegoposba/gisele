@@ -74,7 +74,7 @@
     align-items: center;
     gap: 12px;
     width: 100%;
-    padding: 10px 18px 10px 10px;
+    padding: 10px 18px 10px 14px;
     text-align: left;
   }
 
@@ -107,53 +107,64 @@
     transform: translateY(2px) rotate(225deg);
   }
 
-  /* Couleur de la carte sans fond : BACKGROUND, dans gisele-render. */
+  /* Double contour : un vide de la couleur du panneau, puis un trait.
+     Couleur de la carte sans fond : BACKGROUND, dans gisele-render. */
   .thumbnail {
     position: relative;
     display: block;
     flex: none;
-    overflow: hidden;
-    aspect-ratio: 3 / 2;
+    width: 64px;
+    aspect-ratio: 1;
+    margin: 4px;
     background: rgb(233 228 216);
+    box-shadow:
+      0 0 0 2px var(--couleur-surface),
+      0 0 0 3px var(--couleur-filet-fort);
+    overflow: hidden;
   }
 
   .current .thumbnail {
-    width: 66px;
+    width: 36px;
   }
 
-  /* Cadrage sur Avignon : 360 × 240 px, à 440 px du haut d'une image large de 1536 px. */
+  /* Cadrage sur Avignon : un carré de 150 px, à 20 et 470 px du coin d'une image large de 1536 px. */
   img {
     position: absolute;
-    top: -183.3%;
-    left: 0;
-    width: 426.7%;
+    top: -313.3%;
+    left: -13.3%;
+    width: 1024%;
   }
 
   .choices {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 14px 12px;
-    padding: 10px 18px 16px;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px 8px;
+    padding: 6px 14px 16px;
   }
 
   .choices button {
     display: grid;
     align-content: start;
-    text-align: left;
+    justify-items: center;
+    font: 400 var(--texte-legende) var(--police-texte);
+    text-align: center;
   }
 
   .choices .thumbnail {
-    margin-bottom: 6px;
-    box-shadow: 0 0 0 1px var(--couleur-filet);
+    margin-bottom: 8px;
   }
 
   .choices button:hover .thumbnail {
-    box-shadow: 0 0 0 2px var(--couleur-filet-fort);
+    box-shadow:
+      0 0 0 2px var(--couleur-surface),
+      0 0 0 4px var(--couleur-filet-fort);
   }
 
   .choices [aria-pressed='true'] .thumbnail,
   .choices [aria-pressed='true']:hover .thumbnail {
-    box-shadow: 0 0 0 3px var(--couleur-accent);
+    box-shadow:
+      0 0 0 2px var(--couleur-surface),
+      0 0 0 4px var(--couleur-accent);
   }
 
   [aria-pressed='true'] .name {
