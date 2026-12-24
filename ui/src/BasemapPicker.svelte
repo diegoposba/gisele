@@ -3,7 +3,7 @@
   import { showBasemap } from './map';
   import { m } from './paraglide/messages.js';
 
-  let { selected, oncopyright }: { selected: BasemapId; oncopyright: () => void } = $props();
+  let { selected }: { selected: BasemapId } = $props();
 
   let open = $state(false);
   let picker = $state<HTMLElement>();
@@ -64,17 +64,12 @@
   {#if open}
     <div id="basemap-choices" class="panel choices" role="group" aria-label={m.basemap_title()}>
       {#each basemaps as basemap (basemap.id)}
-        <button
-          class="choice"
-          aria-pressed={basemap.id === selected}
-          onclick={() => choose(basemap.id)}
-        >
+        <button aria-pressed={basemap.id === selected} onclick={() => choose(basemap.id)}>
           {@render thumbnail(basemap)}
           <span class="name">{basemap.name()}</span>
           <span class="detail">{basemap.detail()}</span>
         </button>
       {/each}
-      <button class="copyright" onclick={oncopyright}>{m.attribution()}</button>
     </div>
   {/if}
 </div>
@@ -181,7 +176,7 @@
     filter: invert(0.9) hue-rotate(180deg) saturate(0.3) brightness(0.92) contrast(0.88);
   }
 
-  .choice {
+  .choices button {
     display: grid;
     align-content: start;
     justify-items: center;
@@ -193,7 +188,7 @@
     margin-bottom: 8px;
   }
 
-  .choice:hover .thumbnail {
+  .choices button:hover .thumbnail {
     box-shadow:
       0 0 0 2px var(--couleur-surface),
       0 0 0 4px var(--couleur-filet-fort);
@@ -208,18 +203,5 @@
 
   [aria-pressed='true'] .name {
     font-weight: 600;
-  }
-
-  /* Sous les trois choix, sur toute la largeur. */
-  .copyright {
-    grid-column: 1 / -1;
-    justify-self: center;
-    font: 400 var(--texte-legende) var(--police-texte);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  .copyright:hover {
-    color: var(--couleur-accent-texte);
   }
 </style>

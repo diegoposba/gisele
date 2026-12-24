@@ -57,7 +57,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 - [ ] **M3.9** Export SVG, sans fond de carte
 - [ ] **M3.10** Tuiles vectorielles MVT, et fonds de carte vectoriels dans le choix du fond (souhait de Diego)
 
-**Première version publique (0.1)** : installateurs Windows et macOS, et notice. Avant : rendre la mention OpenStreetMap visible sans clic (D015).
+**Première version publique (0.1)** : installateurs Windows et macOS, et notice.
 
 ## M4. Traiter et modifier
 

@@ -10,7 +10,7 @@
   "stats_frames": "Images dessinées : {count}",
   "error_render": "Le rendu de la carte s'est arrêté ({code}).",
   "map_label": "Carte. Flèches pour se déplacer, plus et moins pour zoomer.",
-  "attribution": "© les contributeurs d’OpenStreetMap",
+  "attribution": "© OpenStreetMap",
   "stats_zoom": "Zoom",
   "stats_tiles": "Tuiles en attente : {count}",
   "error_network": "Certaines tuiles ne se chargent pas. Vérifiez la connexion ; nouvel essai automatique.",

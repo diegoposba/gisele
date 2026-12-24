@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
+  import Attribution from './Attribution.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import { placeFile, setLayerCrs } from './crs';
   import LayerCrsDialog from './LayerCrsDialog.svelte';
@@ -193,10 +194,12 @@
       bind:selected={selectedId}
       bind:renaming={renamingId}
       onmenu={openLayerMenu}
-      oncopyright={openCopyright}
     />
   {/if}
   <ZoomControls />
+  {#if stats?.basemap !== 'none'}
+    <Attribution onclick={openCopyright} />
+  {/if}
   {#if preferencesOpen}
     <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
   {/if}

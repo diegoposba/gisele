@@ -10,7 +10,7 @@
   "stats_frames": "Frames drawn: {count}",
   "error_render": "Map rendering stopped ({code}).",
   "map_label": "Map. Arrow keys to move, plus and minus to zoom.",
-  "attribution": "© OpenStreetMap contributors",
+  "attribution": "© OpenStreetMap",
   "stats_zoom": "Zoom",
   "stats_tiles": "Pending tiles: {count}",
   "error_network": "Some tiles could not be loaded. Check your connection; retrying automatically.",
