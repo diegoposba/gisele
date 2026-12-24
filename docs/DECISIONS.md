@@ -108,6 +108,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Barre de raccourcis : on peut l'épingler pour la garder ouverte.
   - Petite fenêtre : le dernier emplacement devient un bouton à trois points, qui déroule vers le bas les icônes qui ne tiennent pas.
   - Panneaux de droite : les actions d'une couche passent par le clic droit, seule la symbologie ouvre un panneau. Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
+  - Mention d'OpenStreetMap : dans le bloc « Fond de carte » du panneau Couches, et non dans la barre du bas. Ses règles interdisent de la cacher derrière un clic : quand le panneau est fermé, elle se pose dans un coin de la carte.
   - Symbologie : panneau réduit, toujours ouvert en bas à droite, avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
 - **Contenu choisi par Diego en M2.2** (même jour). Liste exacte dans `ui/src/menus.ts`.
   - Quatre menus : Projet, Vue, Couche, Panneau. Panneau remplace Sélection : la sélection passe par la barre de raccourcis.
@@ -139,7 +140,8 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Choix en modal, préféré au panneau par Diego : celui de la carte s'ouvre depuis la barre du bas ou le menu Vue, celui d'une couche depuis le clic droit ou le menu Couche.
 - **Conséquences** :
   - Le fond OSM est déformé hors Web Mercator : ses textes penchent un peu et sont moins nets.
-  - En Lambert 93, la carte couvre un quart de la Terre autour de la France, au nord de l'équateur. Une couche d'outre-mer y est signalée « Hors de la carte ».
+  - En Lambert 93, la Terre se déploie en éventail autour du pôle Nord, ouvert au 180e méridien. Elle va jusqu'au cercle polaire antarctique : plus au sud, l'Antarctique prendrait plus de place que tout le reste. Une couche qui n'a rien d'autre y est signalée « Hors de la carte ». La première version s'arrêtait à l'équateur, ce qui gênait Diego.
+  - Loin de la France, le Lambert 93 agrandit les distances : 1,3 fois à l'équateur, 1,9 fois à La Réunion ; la barre d'échelle en tient compte. Les tuiles, dessinées pour le Web Mercator, y sont encore plus étirées (deux fois, deux fois et demie) : elles sont prises plus détaillées pour rester nettes.
   - Lambert II étendu est décalé de quelques mètres, faute de la grille de l'IGN ; la fenêtre de choix le dit.
   - Les codes récents du RGF93 (v2 et v2b), absents de la table, sont ramenés à leur équivalent v1 : l'écart est de l'ordre du centimètre.
   - Gisèle garde en mémoire les coordonnées d'origine des couches, pour pouvoir les replacer. Le système de la carte n'est pas retenu d'une session à l'autre avant les projets (M2.11).
