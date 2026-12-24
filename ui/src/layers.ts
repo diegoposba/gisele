@@ -11,13 +11,19 @@ export type Layer = {
   kind: 'points' | 'lines' | 'polygons' | 'mixed';
   features: number;
   visible: boolean;
+  /** Code EPSG de ses coordonnées. */
+  crs: number;
+  /** Rien de la couche ne tient sur la carte, dans la projection en cours. */
+  offMap: boolean;
 };
 
 export type LayerList = {
   /** De bas en haut, comme elles sont dessinées. */
   layers: Layer[];
-  /** Fichiers en attente ou en cours de lecture. */
+  /** Fichiers à lire et couches à replacer, en attente ou en cours. */
   loading: number;
+  /** Fichiers dont il faut demander le système de coordonnées. */
+  unplaced: { id: number; file: string }[];
 };
 
 export type LayerError = { file: string; code: string };
@@ -49,7 +55,7 @@ export function removeLayer({ id }: Layer) {
   void invoke('remove_layer', { id });
 }
 
-export function describeLayer({ kind, features }: Layer): string {
+export function describeLayer({ kind, features, visible, offMap }: Layer): string {
   const kinds = {
     points: m.layer_points,
     lines: m.layer_lines,
@@ -57,7 +63,8 @@ export function describeLayer({ kind, features }: Layer): string {
     mixed: m.layer_mixed,
   };
   const count = features.toLocaleString(getLocale());
-  return `${kinds[kind]()}, ${features === 1 ? m.layer_feature({ count }) : m.layer_features({ count })}`;
+  const state = visible ? (offMap ? `${m.layer_off_map()}. ` : '') : `${m.layer_hidden()}. `;
+  return `${state}${kinds[kind]()}, ${features === 1 ? m.layer_feature({ count }) : m.layer_features({ count })}`;
 }
 
 export function describeError({ file, code }: LayerError): string {
@@ -65,7 +72,6 @@ export function describeError({ file, code }: LayerError): string {
     file: m.error_layer_file,
     format: m.error_layer_format,
     content: m.error_layer_content,
-    crs: m.error_layer_crs,
     empty: m.error_layer_empty,
     too_large: m.error_layer_too_large,
   };

@@ -13,8 +13,11 @@ export type RenderStats = {
   pendingTiles: number;
   networkError: boolean;
   basemap: BasemapId;
+  /** Code EPSG de la projection de la carte. */
+  crs: number;
   pitch: number;
   is3d: boolean;
 };
 
-export type LonLat = { lon: number; lat: number };
+/** Lieu sous le curseur, en degrés (WGS 84) et, si le système de la carte est en mètres, dans celui-ci. */
+export type CursorPlace = { lon: number; lat: number; meters: [number, number] | null };

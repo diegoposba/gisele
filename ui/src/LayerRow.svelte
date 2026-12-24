@@ -90,9 +90,7 @@
     >
       <!-- Un nom long est coupé : l'infobulle le donne en entier. -->
       <strong title={layer.name}>{layer.name}</strong>
-      <span class="detail">
-        {layer.visible ? '' : `${m.layer_hidden()}. `}{describeLayer(layer)}
-      </span>
+      <span class="detail">{describeLayer(layer)}</span>
     </button>
   {/if}
 </li>

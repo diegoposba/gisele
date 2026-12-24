@@ -4,16 +4,19 @@
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
   import ContextMenu from './ContextMenu.svelte';
+  import { placeFile, setLayerCrs } from './crs';
+  import LayerCrsDialog from './LayerCrsDialog.svelte';
   import { duplicateLayer, type Layer, type LayerError, type LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
   import { setLayersPanel, showLayers } from './map';
+  import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
   import { layerMenu, mainMenus, shortcuts, type Context } from './menus';
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
   import Preferences from './Preferences.svelte';
-  import type { LonLat, RenderStats } from './stats';
+  import type { CursorPlace, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
   import Toolbar from './Toolbar.svelte';
   import TopBar from './TopBar.svelte';
@@ -28,13 +31,13 @@
 
   let locale = $state(getLocale());
   let stats = $state<RenderStats | null>(null);
-  let cursor = $state<LonLat | null>(null);
+  let cursor = $state<CursorPlace | null>(null);
   let version = $state<string | null>(null);
   let preferencesOpen = $state(false);
   let renderError = $state<string | null>(null);
   let backendError = $state(false);
   let linkError = $state(false);
-  let layerList = $state<LayerList>({ layers: [], loading: 0 });
+  let layerList = $state<LayerList>({ layers: [], loading: 0, unplaced: [] });
   let layerErrors = $state<LayerError[]>([]);
   /** Des fichiers sont tenus au-dessus de la fenêtre. */
   let filesHovering = $state(false);
@@ -45,6 +48,9 @@
   let renamingId = $state<number | null>(null);
   /** Clic droit sur une couche. */
   let layerClick = $state<{ id: number; x: number; y: number } | null>(null);
+  let mapCrsOpen = $state(false);
+  /** Couche dont on change le système de coordonnées. */
+  let layerCrsId = $state<number | null>(null);
 
   const context = $derived<Context>({
     layers: layerList.layers,
@@ -58,8 +64,13 @@
     togglePin,
     duplicate,
     rename: (layer) => (renamingId = layer.id),
+    chooseMapCrs: () => (mapCrsOpen = true),
+    chooseLayerCrs: (layer) => (layerCrsId = layer.id),
   });
   const clicked = $derived(findLayer(layerClick?.id));
+  const layerCrs = $derived(findLayer(layerCrsId));
+  /** Fichiers sans système connu : une question à la fois. */
+  const unplaced = $derived(layerList.unplaced[0]);
 
   function findLayer(id: number | null | undefined): Layer | undefined {
     return layerList.layers.find((layer) => layer.id === id);
@@ -97,7 +108,7 @@
     );
     void invoke<RenderStats>('render_stats').then((s) => (stats ??= s.frames > 0 ? s : null));
     const offStats = listen<RenderStats>('render-stats', (e) => (stats = e.payload));
-    const offCursor = listen<LonLat | null>('cursor', (e) => (cursor = e.payload));
+    const offCursor = listen<CursorPlace | null>('cursor', (e) => (cursor = e.payload));
     const offError = listen<string>('render-error', (e) => (renderError = e.payload));
     return () => {
       void offStats.then((off) => off());
@@ -201,7 +212,7 @@
   {#if filesHovering}
     <p class="drop" transition:fade={{ duration: 150 }}>{m.layers_drop()}</p>
   {/if}
-  <StatusBar {stats} {cursor} oncopyright={openCopyright} />
+  <StatusBar {stats} {cursor} oncrs={context.chooseMapCrs} oncopyright={openCopyright} />
   {#if layerClick && clicked}
     <ContextMenu
       label={m.layer_menu_label({ name: clicked.name })}
@@ -210,6 +221,29 @@
       y={layerClick.y}
       onclose={closeLayerMenu}
     />
+  {/if}
+  {#if unplaced}
+    {#key unplaced.id}
+      <LayerCrsDialog
+        id={unplaced.id}
+        text={m.crs_file_text({ file: unplaced.file })}
+        dismissable={false}
+        onpick={(code) => placeFile(unplaced.id, code)}
+        onclose={() => placeFile(unplaced.id, null)}
+      />
+    {/key}
+  {:else if layerCrs}
+    <LayerCrsDialog
+      id={layerCrs.id}
+      text={m.crs_layer_text({ name: layerCrs.name })}
+      onpick={(code) => {
+        setLayerCrs(layerCrs.id, code);
+        layerCrsId = null;
+      }}
+      onclose={() => (layerCrsId = null)}
+    />
+  {:else if mapCrsOpen}
+    <MapCrsDialog current={stats?.crs ?? 3857} onclose={() => (mapCrsOpen = false)} />
   {/if}
 {/key}
 
