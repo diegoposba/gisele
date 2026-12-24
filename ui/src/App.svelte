@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
+  import { fade } from 'svelte/transition';
   import type { LayerError, LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
   import { showLayers } from './map';
@@ -99,6 +100,10 @@
 
 {#key locale}
   <MapSurface />
+  <!-- Sous les panneaux : seule la carte change de teinte. -->
+  {#if filesHovering}
+    <div class="veil" transition:fade={{ duration: 150 }}></div>
+  {/if}
   <TopBar
     is3d={stats?.is3d ?? false}
     {preferencesOpen}
@@ -120,24 +125,51 @@
     oncloselayer={(error) => (layerErrors = layerErrors.filter((e) => e !== error))}
   />
   {#if filesHovering}
-    <div class="drop"><p class="panel">{m.layers_drop()}</p></div>
+    <p class="drop" transition:fade={{ duration: 150 }}>{m.layers_drop()}</p>
   {/if}
   <StatusBar {stats} {cursor} oncopyright={openCopyright} />
 {/key}
 
 <style>
-  .drop {
+  .veil {
     position: fixed;
     inset: 0;
-    display: grid;
-    place-items: center;
-    border: 4px solid var(--couleur-accent);
+    background: var(--couleur-surface);
+    opacity: 0.35;
     pointer-events: none;
   }
 
-  .drop p {
-    position: static;
-    padding: 14px 22px;
-    font: 400 var(--texte-titre-panneau) var(--police-titre);
+  .drop {
+    position: fixed;
+    inset: 0;
+    width: fit-content;
+    height: fit-content;
+    margin: auto;
+    padding: 56px 48px;
+    font: 400 25px/30px var(--police-titre);
+    pointer-events: none;
+  }
+
+  /* Le cadre respire seul : le texte reste immobile, donc net. */
+  .drop::before {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border: 2px dashed var(--couleur-accent-texte);
+    background: color-mix(in oklch, var(--couleur-surface) 60%, transparent);
+    animation: breathe 1.6s ease-in-out infinite alternate;
+    content: '';
+  }
+
+  @keyframes breathe {
+    to {
+      transform: scale(1.06);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .drop::before {
+      animation: none;
+    }
   }
 </style>
