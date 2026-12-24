@@ -1,9 +1,10 @@
 <script lang="ts">
+  import Attribution from './Attribution.svelte';
   import { basemaps, type Basemap, type BasemapId } from './basemaps';
   import { showBasemap } from './map';
   import { m } from './paraglide/messages.js';
 
-  let { selected }: { selected: BasemapId } = $props();
+  let { selected, oncopyright }: { selected: BasemapId; oncopyright: () => void } = $props();
 
   let open = $state(false);
   let picker = $state<HTMLElement>();
@@ -60,6 +61,11 @@
     </span>
     <span class="chevron" aria-hidden="true"></span>
   </button>
+  {#if selected !== 'none'}
+    <div class="attribution">
+      <Attribution onclick={oncopyright} />
+    </div>
+  {/if}
 
   {#if open}
     <div id="basemap-choices" class="panel choices" role="group" aria-label={m.basemap_title()}>
@@ -96,6 +102,11 @@
 
   .current:focus-visible {
     outline-offset: -2px;
+  }
+
+  /* Alignée sur le texte, à droite de la vignette. */
+  .attribution {
+    padding: 0 18px 12px 70px;
   }
 
   .text {

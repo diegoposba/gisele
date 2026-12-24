@@ -3,6 +3,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
+  import Attribution from './Attribution.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import { placeFile, setLayerCrs } from './crs';
   import LayerCrsDialog from './LayerCrsDialog.svelte';
@@ -193,7 +194,10 @@
       bind:selected={selectedId}
       bind:renaming={renamingId}
       onmenu={openLayerMenu}
+      oncopyright={openCopyright}
     />
+  {:else if stats?.basemap !== 'none'}
+    <Attribution floating onclick={openCopyright} />
   {/if}
   <ZoomControls />
   {#if preferencesOpen}
@@ -212,7 +216,7 @@
   {#if filesHovering}
     <p class="drop" transition:fade={{ duration: 150 }}>{m.layers_drop()}</p>
   {/if}
-  <StatusBar {stats} {cursor} oncrs={context.chooseMapCrs} oncopyright={openCopyright} />
+  <StatusBar {stats} {cursor} oncrs={context.chooseMapCrs} />
   {#if layerClick && clicked}
     <ContextMenu
       label={m.layer_menu_label({ name: clicked.name })}

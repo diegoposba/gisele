@@ -8,9 +8,8 @@
     stats: RenderStats | null;
     cursor: CursorPlace | null;
     oncrs: () => void;
-    oncopyright: () => void;
   };
-  let { stats, cursor, oncrs, oncopyright }: Props = $props();
+  let { stats, cursor, oncrs }: Props = $props();
 
   /** Les coordonnées suivent le système de la carte : en mètres pour le Lambert 93. */
   const inMeters = $derived(stats?.crs === 2154);
@@ -48,7 +47,7 @@
     <span class="coordinate">{m.cursor_lat()} <b class="mono">{degrees(cursor?.lat)}</b></span>
   {/if}
   {#if stats}
-    <span class="zoom">{m.stats_zoom()} <b class="mono">{number(stats.zoom, 1)}</b></span>
+    <span>{m.stats_zoom()} <b class="mono">{number(stats.zoom, 1)}</b></span>
   {/if}
   {#if scale}
     <span class="scale" role="img" aria-label={m.scale_label({ value: distance(scale.meters) })}>
@@ -57,11 +56,7 @@
     </span>
   {/if}
   {#if stats}
-    <button class="mono" title={m.map_crs_title()} onclick={oncrs}>EPSG:{stats.crs}</button>
-  {/if}
-  <!-- Visible dès que le fond l'est : condition d'utilisation des données OpenStreetMap. -->
-  {#if stats?.basemap !== 'none'}
-    <button class="copyright" onclick={oncopyright}>{m.attribution()}</button>
+    <button class="mono crs" title={m.map_crs_title()} onclick={oncrs}>EPSG:{stats.crs}</button>
   {/if}
 </footer>
 
@@ -101,19 +96,8 @@
     border-top: 0;
   }
 
-  .copyright {
+  .crs {
     margin-left: auto;
-  }
-
-  /* Petite fenêtre : la mention d'OpenStreetMap doit rester entière. */
-  @media (max-width: 900px) {
-    footer {
-      gap: 12px;
-    }
-
-    .zoom {
-      display: none;
-    }
   }
 
   button {

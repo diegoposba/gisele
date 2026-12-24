@@ -14,8 +14,16 @@
     /** Couche dont on saisit le nom. */
     renaming: number | null;
     onmenu: (id: number, x: number, y: number) => void;
+    oncopyright: () => void;
   };
-  let { basemap, list, selected = $bindable(), renaming = $bindable(), onmenu }: Props = $props();
+  let {
+    basemap,
+    list,
+    selected = $bindable(),
+    renaming = $bindable(),
+    onmenu,
+    oncopyright,
+  }: Props = $props();
 </script>
 
 <section class="panel" style:top="{PANEL_TOP}px" aria-labelledby="layers-title">
@@ -36,7 +44,7 @@
     </div>
   {/if}
   <p class="loading detail" role="status">{list.loading ? m.layers_loading() : ''}</p>
-  <BasemapPicker selected={basemap} />
+  <BasemapPicker selected={basemap} {oncopyright} />
 </section>
 
 <style>
