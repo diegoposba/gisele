@@ -134,8 +134,9 @@
   .veil {
     position: fixed;
     inset: 0;
-    background: var(--couleur-surface);
-    opacity: 0.35;
+    /* Plus orangé que l'accent, qui vire au kaki sur les forêts du fond. */
+    background: var(--carto-ocre-3);
+    opacity: 0.32;
     pointer-events: none;
   }
 
@@ -146,19 +147,11 @@
     height: fit-content;
     margin: auto;
     padding: 56px 48px;
-    font: 400 25px/30px var(--police-titre);
-    pointer-events: none;
-  }
-
-  /* Le cadre respire seul : le texte reste immobile, donc net. */
-  .drop::before {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
     border: 2px dashed var(--couleur-accent-texte);
     background: color-mix(in oklch, var(--couleur-surface) 60%, transparent);
+    font: 400 25px/30px var(--police-titre);
+    pointer-events: none;
     animation: breathe 1.6s ease-in-out infinite alternate;
-    content: '';
   }
 
   @keyframes breathe {
@@ -168,7 +161,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .drop::before {
+    .drop {
       animation: none;
     }
   }
