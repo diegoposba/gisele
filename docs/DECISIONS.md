@@ -117,6 +117,10 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une fonction pas encore écrite est grisée, à sa place définitive. Retirer une couche ne demande pas de confirmation : le fichier n'est pas touché.
   - Un clic sur une couche la choisit, en ocre clair : les menus Vue et Couche agissent sur elle.
   - L'ordre des couches se change en les glissant dans le panneau, ou au clavier avec Alt et les flèches. Le fond de carte reste toujours en dessous.
+- **Retouches demandées par Diego après M2.4** (même jour).
+  - La carte se cadre seulement sur les premières couches ouvertes. S'il y en a déjà une, la vue ne bouge pas : « Zoomer sur la couche » reste au clic droit. Corriger le système de coordonnées d'une couche cadre toujours la carte dessus, puisqu'elle change de place.
+  - Un œil à droite de chaque couche la cache ou l'affiche, en plus du clic droit.
+  - Langues : un drapeau à la place du nom, qui reste dans l'infobulle et pour les lecteurs d'écran. Dessins de `flag-icons` (MIT) ; seuls les deux utilisés sont livrés.
 - **Conséquences** : les actions de la barre qui ne sont dans aucun menu devront se trouver dans la boîte à outils. Les lettres seules étant réservées à la recherche, les raccourcis clavier passent par Ctrl (Cmd sur Mac). Survol et clic droit doivent avoir un équivalent au clavier. Icônes de la barre : voir `docs/ICONES.md`.
 
 ## D016. Ordre des fonctions après M1 (validée, 2026-12-24)
