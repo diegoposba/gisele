@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use gisele_core::block::LocalBlock;
 use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
 use gisele_core::tile::{TileId, TileImage};
-use gisele_render::{BACKGROUND, Renderer, Scene, render_to_image};
+use gisele_render::{BACKGROUND, DARK_BACKGROUND, Renderer, Scene, TileFilter, render_to_image};
 
 const NW: [u8; 3] = [200, 40, 40];
 const NE: [u8; 3] = [40, 160, 60];
@@ -17,6 +17,8 @@ struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
+    background: [u8; 3],
+    filter: TileFilter,
 }
 
 impl Gpu {
@@ -34,6 +36,8 @@ impl Gpu {
             device,
             queue,
             renderer,
+            background: BACKGROUND,
+            filter: TileFilter::None,
         })
     }
 
@@ -86,6 +90,8 @@ impl Gpu {
         };
         let scene = Scene {
             matrix: camera.matrix(view),
+            background: self.background,
+            filter: self.filter,
             tiles,
             blocks,
         };
@@ -171,6 +177,33 @@ fn a_missing_tile_shows_the_enlarged_parent() {
     let tiles = [visible(missing, [0.0, 0.0], [200.0, 200.0])];
     let image = gpu.draw((200, 200), [200.0, 200.0], &tiles);
     assert!(image.is(100, 100, NE));
+}
+
+#[test]
+fn the_basemap_can_be_softened_and_darkened() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let id = TileId::new(1, 0, 0);
+    // Teintes d'OpenStreetMap : eau, forêt, et deux gris clairs.
+    let (water, wood) = ([170, 211, 223], [173, 209, 158]);
+    gpu.add(id, [water, wood, [240; 3], [240; 3]]);
+    let tiles = [visible(id, [0.0, 0.0], [100.0, 100.0])];
+    let mut draw = |filter, background| {
+        (gpu.filter, gpu.background) = (filter, background);
+        gpu.draw((200, 100), [200.0, 100.0], &tiles)
+    };
+    let original = draw(TileFilter::None, BACKGROUND);
+    assert!(original.is(20, 20, water) && original.is(80, 20, wood));
+
+    let soft = draw(TileFilter::Soft, BACKGROUND);
+    assert!(soft.is(20, 80, [244; 3]), "un gris clair reste clair");
+    let spread = |c: [u8; 3]| c.iter().max().unwrap() - c.iter().min().unwrap();
+    assert!(spread(soft.at(80, 20)) < spread(wood) / 2, "forêt atténuée");
+
+    // Valeurs calculées à la main depuis les filtres de la planche.
+    let dark = draw(TileFilter::SoftDark, DARK_BACKGROUND);
+    assert!(dark.is(20, 80, [46; 3]), "un gris clair devient sombre");
+    assert!(dark.is(20, 20, [63, 71, 73]), "l'eau reste bleutée");
+    assert!(dark.is(150, 50, DARK_BACKGROUND));
 }
 
 const SIZE: (u32, u32) = (480, 320);

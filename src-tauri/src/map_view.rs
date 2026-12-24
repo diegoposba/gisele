@@ -16,7 +16,7 @@ use gisele_core::camera::{
 };
 use gisele_core::tile::TileId;
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
-use gisele_render::{Renderer, Scene};
+use gisele_render::{BACKGROUND, DARK_BACKGROUND, Renderer, Scene, TileFilter};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
@@ -49,7 +49,9 @@ pub enum Message {
     Cursor(Option<[f64; 2]>),
     /// Retour à la vue de départ.
     ResetView,
-    ShowBasemap(bool),
+    ShowBasemap(Basemap),
+    /// Thème de l'interface : la carte le suit.
+    SetDark(bool),
     /// Rotation et inclinaison à la souris, en pixels, autour d'un point de l'écran.
     Turn {
         dx: f64,
@@ -68,6 +70,18 @@ pub enum Message {
         anchor: [f64; 2],
     },
     Tile(TileEvent),
+}
+
+/// Fonds de carte proposés. Même liste que `ui/src/basemaps.ts`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Basemap {
+    /// OpenStreetMap adouci, sombre avec le thème sombre.
+    #[default]
+    Osm,
+    /// OpenStreetMap avec ses couleurs d'origine, dans les deux thèmes.
+    OsmOriginal,
+    None,
 }
 
 /// Gestes cumulés depuis la dernière image, en pixels logiques.
@@ -105,7 +119,7 @@ pub struct RenderStats {
     pub meters_per_pixel: f64,
     pub pending_tiles: usize,
     pub network_error: bool,
-    pub basemap: bool,
+    pub basemap: Basemap,
     /// Inclinaison, en degrés.
     pub pitch: f64,
     /// Vrai en 3D ou en chemin vers la 3D.
@@ -176,7 +190,8 @@ struct MapState {
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
     cursor: Option<[f64; 2]>,
-    basemap: bool,
+    basemap: Basemap,
+    dark: bool,
     network_error: bool,
     /// Heures des gestes pas encore visibles à l'écran.
     gestures: Vec<f64>,
@@ -194,6 +209,15 @@ impl MapState {
                 scale,
             };
             self.camera.constrain(self.view);
+        }
+    }
+
+    /// Couleur de la carte vide et teintes du fond, selon le fond choisi et le thème.
+    fn colors(&self) -> ([u8; 3], TileFilter) {
+        match (self.basemap, self.dark) {
+            (Basemap::OsmOriginal, _) => (BACKGROUND, TileFilter::None),
+            (_, false) => (BACKGROUND, TileFilter::Soft),
+            (_, true) => (DARK_BACKGROUND, TileFilter::SoftDark),
         }
     }
 
@@ -237,7 +261,8 @@ impl MapState {
                 self.camera = Camera::default();
                 self.camera.constrain(self.view);
             }
-            Message::ShowBasemap(show) => self.basemap = show,
+            Message::ShowBasemap(basemap) => self.basemap = basemap,
+            Message::SetDark(dark) => self.dark = dark,
             Message::Turn { dx, dy, anchor, at } => {
                 self.gestures.extend(at);
                 // La main de l'utilisateur l'emporte sur l'animation en cours.
@@ -345,7 +370,8 @@ fn run(
         },
         pixels: (0, 0),
         cursor: None,
-        basemap: true,
+        basemap: Basemap::default(),
+        dark: false,
         network_error: false,
         gestures: Vec::new(),
         dirty: true,
@@ -399,10 +425,10 @@ fn run(
         map.dirty = false;
 
         // Fond masqué : rien à dessiner, et les demandes en attente sont abandonnées.
-        let tiles = if map.basemap {
-            map.camera.visible_tiles(map.view)
-        } else {
+        let tiles = if map.basemap == Basemap::None {
             Vec::new()
+        } else {
+            map.camera.visible_tiles(map.view)
         };
         let visible = unique_ids(&tiles);
         missing = visible
@@ -430,7 +456,10 @@ fn run(
             format: Some(view_format),
             ..Default::default()
         });
+        let (background, filter) = map.colors();
         let scene = Scene {
+            background,
+            filter,
             matrix: map.camera.matrix(map.view),
             tiles: &tiles,
             blocks: &map.camera.local_blocks(&map.blocks),

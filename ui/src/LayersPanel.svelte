@@ -1,9 +1,10 @@
 <script lang="ts">
   import BasemapPicker from './BasemapPicker.svelte';
+  import type { BasemapId } from './basemaps';
   import { PANEL_TOP } from './map';
   import { m } from './paraglide/messages.js';
 
-  let { basemap }: { basemap: boolean } = $props();
+  let { basemap }: { basemap: BasemapId } = $props();
 </script>
 
 <section class="panel" style:top="{PANEL_TOP}px" aria-labelledby="layers-title">
@@ -13,7 +14,7 @@
     <p class="empty-title">{m.layers_empty_title()}</p>
     <p>{m.layers_empty_text()}</p>
   </div>
-  <BasemapPicker selected={basemap ? 'osm' : 'none'} />
+  <BasemapPicker selected={basemap} />
 </section>
 
 <style>

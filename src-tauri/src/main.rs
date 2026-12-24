@@ -5,7 +5,7 @@ mod map_view;
 mod measure;
 
 use gisele_core::AppInfo;
-use map_view::{Gesture, MapView, Message, RenderStats};
+use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use serde::Serialize;
 use tauri::{Manager, Theme, WebviewWindow, WindowEvent};
@@ -41,8 +41,14 @@ fn reset_view(view: tauri::State<'_, MapView>) {
 }
 
 #[tauri::command]
-fn show_basemap(show: bool, view: tauri::State<'_, MapView>) {
-    view.send(Message::ShowBasemap(show));
+fn show_basemap(basemap: Basemap, view: tauri::State<'_, MapView>) {
+    view.send(Message::ShowBasemap(basemap));
+}
+
+/// Accorde la carte au thème affiché par la page.
+#[tauri::command]
+fn set_map_dark(dark: bool, view: tauri::State<'_, MapView>) {
+    view.send(Message::SetDark(dark));
 }
 
 /// Rotation et inclinaison à la souris. `anchor` : point de l'écran autour duquel tourner.
@@ -144,6 +150,7 @@ fn main() {
             map_cursor,
             reset_view,
             show_basemap,
+            set_map_dark,
             map_turn,
             show_3d,
             show_demo,

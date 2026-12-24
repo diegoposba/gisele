@@ -1,5 +1,6 @@
 // Commandes envoyées à la carte. Rust possède la caméra : ici, on ne fait que transmettre.
 import { invoke } from '@tauri-apps/api/core';
+import type { BasemapId } from './basemaps';
 
 /** Haut des panneaux, en pixels, sous la barre. */
 export const PANEL_TOP = 84;
@@ -120,6 +121,6 @@ export function resetView() {
   void invoke('reset_view');
 }
 
-export function showBasemap(show: boolean) {
-  void invoke('show_basemap', { show });
+export function showBasemap(basemap: BasemapId) {
+  void invoke('show_basemap', { basemap });
 }

@@ -16,7 +16,7 @@
   }
 
   function choose(id: BasemapId) {
-    showBasemap(id !== 'none');
+    showBasemap(id);
     close();
   }
 
@@ -33,8 +33,8 @@
   }
 </script>
 
-{#snippet thumbnail({ image }: Basemap)}
-  <span class="thumbnail">
+{#snippet thumbnail({ image, soft }: Basemap)}
+  <span class={['thumbnail', { soft }]}>
     {#if image}<img src={image} alt="" draggable="false" />{/if}
   </span>
 {/snippet}
@@ -53,7 +53,10 @@
     {@render thumbnail(current)}
     <span class="text">
       <span class="detail">{m.basemap_title()}</span>
-      <strong>{current.name()}</strong>
+      <span>
+        <strong>{current.name()}</strong>
+        {#if current.image}<span class="detail">{current.detail()}</span>{/if}
+      </span>
     </span>
     <span class="chevron" aria-hidden="true"></span>
   </button>
@@ -117,7 +120,7 @@
   }
 
   /* Double contour : un vide de la couleur du panneau, puis un trait.
-     Couleur de la carte sans fond : BACKGROUND, dans gisele-render. */
+     Couleurs de la carte vide : BACKGROUND et DARK_BACKGROUND, dans gisele-render. */
   .thumbnail {
     position: relative;
     display: block;
@@ -158,6 +161,19 @@
     padding: 14px;
     overflow: auto;
     scrollbar-width: thin;
+  }
+
+  :global([data-theme='sombre']) .soft {
+    background: rgb(48 42 37);
+  }
+
+  /* Mêmes teintes que le moteur : voir TileFilter, dans gisele-render. */
+  .soft img {
+    filter: saturate(0.38) brightness(1.06) contrast(0.92);
+  }
+
+  :global([data-theme='sombre']) .soft img {
+    filter: invert(0.9) hue-rotate(180deg) saturate(0.3) brightness(0.92) contrast(0.88);
   }
 
   .choices button {

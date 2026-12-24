@@ -41,7 +41,7 @@
     </span>
   {/if}
   <!-- Visible dès que le fond l'est : condition d'utilisation des données OpenStreetMap. -->
-  {#if stats?.basemap ?? true}
+  {#if stats?.basemap !== 'none'}
     <button onclick={oncopyright}>{m.attribution()}</button>
   {/if}
 </footer>

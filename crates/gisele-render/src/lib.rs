@@ -12,8 +12,11 @@ use gisele_core::camera::VisibleTile;
 use gisele_core::tile::{TileId, TileImage};
 use tiles::TileLayer;
 
-/// Couleur du fond, en sRGB 8 bits.
+pub use tiles::TileFilter;
+
+/// Couleur de la carte vide, en sRGB 8 bits, selon le thème.
 pub const BACKGROUND: [u8; 3] = [233, 228, 216];
+pub const DARK_BACKGROUND: [u8; 3] = [48, 42, 37];
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -22,6 +25,9 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub struct Scene<'a> {
     /// Matrice de la caméra, par colonnes.
     pub matrix: [[f32; 4]; 4],
+    /// Couleur là où rien n'est dessiné, en sRGB.
+    pub background: [u8; 3],
+    pub filter: TileFilter,
     pub tiles: &'a [VisibleTile],
     pub blocks: &'a [LocalBlock],
 }
@@ -138,10 +144,10 @@ impl Renderer {
             .flat_map(|v| v.to_le_bytes())
             .collect();
         queue.write_buffer(&self.matrix, 0, &matrix);
-        self.tiles.prepare(device, queue, scene.tiles);
+        self.tiles.prepare(device, queue, scene.tiles, scene.filter);
         self.blocks.prepare(device, queue, scene.blocks);
         let depth = self.depth_view(device, view.texture().size());
-        let [r, g, b] = srgb_to_linear(BACKGROUND);
+        let [r, g, b] = srgb_to_linear(scene.background);
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
