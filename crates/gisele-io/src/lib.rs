@@ -2,13 +2,16 @@
 
 pub mod cache;
 pub mod fetch;
-pub mod geojson;
+mod geojson;
+mod geopackage;
 pub mod loader;
+pub mod vector;
+mod wkb;
 
 pub use cache::TileCache;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
-pub use geojson::{Dataset, EXTENSIONS, ReadError, read_file};
 pub use loader::{TileEvent, TileLoader};
+pub use vector::{Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table};
 
 use gisele_core::tile::TileId;
 
