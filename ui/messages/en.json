@@ -143,7 +143,7 @@
   "map_crs_title": "Map system",
   "map_crs_text": "The OpenStreetMap basemap is drawn for Web Mercator. In the other systems, it is warped and slightly less sharp.",
   "map_crs_web_mercator": "The one used by online maps. The whole world.",
-  "map_crs_lambert_93": "The official system in mainland France. The map stops at the equator and a quarter of the globe around France.",
+  "map_crs_lambert_93": "The official system in mainland France. The whole world except Antarctica, enlarged away from France.",
   "map_crs_wgs_84": "Longitudes and latitudes. The whole world, stretched sideways away from the equator.",
   "crs_title": "Coordinate system",
   "crs_file_text": "“{file}” does not give a known coordinate system. Which one is it?",

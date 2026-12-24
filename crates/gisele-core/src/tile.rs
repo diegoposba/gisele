@@ -50,6 +50,8 @@ pub struct TileShape {
     /// Coins des facettes dans le monde, ligne par ligne depuis le nord-ouest.
     pub points: Vec<[f64; 2]>,
     pub bounds: WorldBounds,
+    /// Largeur au milieu de la tuile, comparée à celle qu'elle aurait en Web Mercator.
+    pub stretch: f64,
 }
 
 impl TileShape {
@@ -77,8 +79,13 @@ impl TileShape {
             projection.place(&mut points);
         }
         let bounds = points.iter().map(|p| WorldBounds::point(*p));
+        let middle = &points[cells / 2 * (cells + 1)..][..=cells];
+        let widths = middle
+            .windows(2)
+            .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]));
         Self {
             cells,
+            stretch: widths.sum::<f64>() * n,
             bounds: bounds
                 .reduce(WorldBounds::union)
                 .expect("quatre coins au moins"),

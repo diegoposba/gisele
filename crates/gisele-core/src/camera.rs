@@ -15,7 +15,6 @@ use crate::layer::WorldBounds;
 use crate::projection::{Projection, mercator_to_lon_lat};
 use crate::tile::{TILE_SIZE, TileId, TileShapes};
 
-pub const MIN_ZOOM: f64 = 2.0;
 pub const MAX_ZOOM: f64 = 20.0;
 /// Niveau le plus détaillé servi par OpenStreetMap.
 pub const MAX_TILE_ZOOM: f64 = 19.0;
@@ -88,20 +87,13 @@ impl VisibleTile {
 /// Ce qu'il faut à la carte graphique pour placer des données autour du centre de la vue.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroundView {
-    /// Centre de la vue, voir [`to_fixed`].
+    /// Centre de la vue, voir [`Projection::to_fixed`].
     pub center: [u32; 2],
-    /// Côté du monde entier, en pixels logiques.
-    pub world_size: f64,
+    /// Côté du carré que couvrent ces entiers, en pixels logiques.
+    pub fixed_size: f64,
     /// Le monde se répète d'est en ouest : copies visibles, 0 étant celle du centre.
     pub copies: Range<i32>,
     pub viewport: Viewport,
-}
-
-/// Position dans le carré unité, en entiers de 32 bits. La précision est d'un centimètre partout
-/// sur Terre, et la carte graphique soustrait des entiers sans erreur d'arrondi.
-pub fn to_fixed(world: [f64; 2]) -> [u32; 2] {
-    // La conversion s'arrête d'elle-même à la plus grande valeur.
-    world.map(|v| (v * 32f64.exp2()).round() as u32)
 }
 
 impl Default for Camera {
@@ -132,14 +124,20 @@ impl Camera {
                 self.projection = projection;
                 self.center = projection.to_world(lon, lat);
                 let after = projection.ground_size(self.center);
-                self.zoom = (self.zoom + (after / before).log2()).clamp(MIN_ZOOM, MAX_ZOOM);
+                self.zoom = self.limit(self.zoom + (after / before).log2());
             }
             None => *self = Self::new(projection),
         }
         self.constrain(view);
     }
 
-    /// Côté du monde entier, en pixels logiques.
+    /// Zoom permis le plus proche. Au plus faible, toute la carte tient à l'écran.
+    fn limit(&self, zoom: f64) -> f64 {
+        let min = if self.projection.repeats() { 2.0 } else { 0.5 };
+        zoom.clamp(min, MAX_ZOOM)
+    }
+
+    /// Côté du monde, en pixels logiques.
     fn world_size(&self) -> f64 {
         TILE_SIZE * self.zoom.exp2()
     }
@@ -243,7 +241,7 @@ impl Camera {
     /// Change le zoom en gardant fixe le point du monde situé sous `anchor`.
     pub fn zoom_by(&mut self, view: Viewport, delta: f64, anchor: [f64; 2]) {
         let fixed = self.screen_to_world(view, anchor);
-        self.zoom = (self.zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.zoom = self.limit(self.zoom + delta);
         self.place(view, fixed, anchor);
         self.constrain(view);
     }
@@ -280,7 +278,7 @@ impl Camera {
         let scale = ((right - left).max(1.0) / width).min((bottom - top).max(1.0) / height);
         // En 3D, le premier plan est agrandi : on recule un peu.
         let margin = 0.6 * self.pitch / MAX_PITCH;
-        self.zoom = ((scale / TILE_SIZE).log2() - margin).clamp(MIN_ZOOM, MAX_FIT_ZOOM);
+        self.zoom = self.limit(((scale / TILE_SIZE).log2() - margin).min(MAX_FIT_ZOOM));
         let center = [0, 1].map(|i| (bounds.min[i] + bounds.max[i]) / 2.0);
         self.place(view, center, [(left + right) / 2.0, (top + bottom) / 2.0]);
         self.constrain(view);
@@ -304,8 +302,8 @@ impl Camera {
 
     pub fn ground_view(&self, view: Viewport) -> GroundView {
         GroundView {
-            center: to_fixed(self.center),
-            world_size: self.world_size(),
+            center: self.projection.to_fixed(self.center),
+            fixed_size: self.world_size() * self.projection.fixed_size(),
             copies: self.visible_copies(&self.visible_ground(view)),
             viewport: view,
         }
@@ -322,6 +320,10 @@ impl Camera {
         let bottom = 1.0 - slope * self.bottom_of_ground(view);
         // Sur un écran à forte densité, on prend des tuiles plus détaillées.
         let detail = self.zoom + view.scale.log2();
+        // Loin de la France, le Lambert 93 agrandit les tuiles : il en faut de plus détaillées.
+        // On compte en niveaux entiers, pour ne pas en mélanger deux autour du centre de la vue.
+        let stretch = self.projection.stretch(self.center).log2();
+        let detail = detail + stretch.round();
 
         let mut tiles: Vec<(f64, VisibleTile)> = Vec::new();
         // On part du monde entier et on découpe en quatre tant que le détail est insuffisant.
@@ -345,7 +347,9 @@ impl Camera {
             let near = -sin_b * if sin_b > 0.0 { min[0] } else { max[0] }
                 + cos_b * if cos_b > 0.0 { max[1] } else { min[1] };
             let distance = (1.0 - slope * near).max(bottom);
-            let wanted = (detail - distance.log2()).round().clamp(0.0, MAX_TILE_ZOOM);
+            let wanted =
+                (detail - distance.log2()).round() + (shape.stretch.log2() - stretch).round();
+            let wanted = wanted.clamp(0.0, MAX_TILE_ZOOM);
             if f64::from(id.z) < wanted {
                 stack.extend(id.children().map(|child| (copy, child)));
             } else {
@@ -386,7 +390,11 @@ impl Camera {
                 let (min, max) = (place(b.min), place(b.max));
                 let height = b.height * mercator / self.projection.ground_size(min);
                 // Le monde se répète : on prend la copie la plus proche.
-                let turn = (min[0] - self.center[0]).round();
+                let turn = if self.projection.repeats() {
+                    (min[0] - self.center[0]).round()
+                } else {
+                    0.0
+                };
                 LocalBlock {
                     min: local(min, turn),
                     max: local(max, turn),
@@ -442,7 +450,7 @@ impl ZoomAnimation {
 
     pub fn add(&mut self, camera: &Camera, delta: f64, anchor: [f64; 2]) {
         // On ne cumule pas au-delà des limites : sinon le retour en arrière paraîtrait bloqué.
-        let target = (camera.zoom + self.remaining + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+        let target = camera.limit(camera.zoom + self.remaining + delta);
         self.remaining = target - camera.zoom;
         self.anchor = anchor;
     }
@@ -509,7 +517,7 @@ impl TurnAnimation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projection::{EARTH_CIRCUMFERENCE, lon_lat_to_mercator as lon_lat_to_world};
+    use crate::projection::lon_lat_to_mercator as lon_lat_to_world;
 
     const VIEW: Viewport = Viewport {
         width: 1280.0,
@@ -724,7 +732,7 @@ mod tests {
             ..VIEW
         };
         let mut world = Camera {
-            zoom: MIN_ZOOM,
+            zoom: 2.0,
             ..Camera::default()
         };
         world.constrain(tall);
@@ -854,15 +862,6 @@ mod tests {
         assert_eq!(camera.zoom, MAX_FIT_ZOOM);
     }
 
-    #[test]
-    fn fixed_positions_are_precise_to_a_centimetre() {
-        let paris = lon_lat_to_world(2.3522, 48.8566);
-        let back = to_fixed(paris).map(|v| f64::from(v) / 32f64.exp2());
-        let error = (back[0] - paris[0]).hypot(back[1] - paris[1]) * EARTH_CIRCUMFERENCE;
-        assert!(error < 0.01, "{error} m");
-        assert_eq!(to_fixed([1.0, -0.1]), [u32::MAX, 0]);
-    }
-
     const PROJECTIONS: [Projection; 3] = [
         Projection::WebMercator,
         Projection::Wgs84,
@@ -872,16 +871,23 @@ mod tests {
     /// Chaque endroit de l'écran montre le bon morceau de la bonne tuile.
     #[test]
     fn tiles_are_in_the_right_place_in_every_projection() {
+        let corsica = (8.7, 42.0);
         for projection in PROJECTIONS {
-            for (zoom, bearing, pitch) in [
-                (2.0, 0.0, 0.0),
-                (4.4, 0.0, 0.0),
-                (6.2, 0.7, 0.0),
-                (9.5, 0.0, MAX_PITCH),
-                (14.0, 2.0, 0.5),
+            for ((lon, lat), zoom, bearing, pitch) in [
+                (corsica, 0.5, 0.0, 0.0),
+                (corsica, 2.0, 0.0, 0.0),
+                (corsica, 4.4, 0.0, 0.0),
+                (corsica, 6.2, 0.7, 0.0),
+                (corsica, 9.5, 0.0, MAX_PITCH),
+                (corsica, 14.0, 2.0, 0.5),
+                // La Réunion, Ushuaïa, la Nouvelle-Calédonie, le détroit de Béring.
+                ((55.5, -21.1), 3.0, 0.0, MAX_PITCH),
+                ((-68.3, -54.8), 7.5, 0.0, 0.0),
+                ((166.4, -22.3), 11.5, 1.0, MAX_PITCH),
+                ((-179.0, 66.0), 5.0, 0.0, 0.0),
             ] {
                 let mut camera = Camera {
-                    center: projection.to_world(8.7, 42.0),
+                    center: projection.to_world(lon, lat),
                     zoom,
                     bearing,
                     pitch,
@@ -889,7 +895,7 @@ mod tests {
                 };
                 camera.constrain(VIEW);
                 let tiles = tiles(&camera, VIEW);
-                assert!(tiles.len() < 130, "{projection:?} {zoom} : {}", tiles.len());
+                assert!(tiles.len() < 150, "{projection:?} {zoom} : {}", tiles.len());
                 for i in 0..=16 {
                     for j in 0..=10 {
                         let position = [f64::from(i) * 80.0, f64::from(j) * 80.0];
@@ -939,9 +945,9 @@ mod tests {
                 assert!(close(camera.meters_per_pixel() / scale, 1.0, 1e-6));
             }
         }
-        // La Réunion n'existe pas en Lambert 93 : retour en France.
+        // L'Antarctique n'est pas sur la carte en Lambert 93 : retour en France.
         let mut camera = Camera {
-            center: lon_lat_to_world(55.5, -21.1),
+            center: lon_lat_to_world(55.5, -75.0),
             zoom: 9.0,
             ..Camera::default()
         };
@@ -963,7 +969,7 @@ mod tests {
         }
         // En Lambert 93, la carte ne se répète pas.
         let camera = Camera {
-            zoom: MIN_ZOOM,
+            zoom: 0.5,
             ..Camera::new(Projection::Lambert93)
         };
         assert_eq!(camera.ground_view(VIEW).copies, 0..1);

@@ -14,6 +14,9 @@ use crate::tile::TileId;
 pub const EARTH_CIRCUMFERENCE: f64 = 40_075_016.685_578_5;
 /// Latitude des bords nord et sud du carré Web Mercator.
 const MAX_LATITUDE: f64 = 85.051_128_779_806_6;
+/// Limite sud de la carte en Lambert 93, celle d'une rangée de tuiles : l'Antarctique y prendrait
+/// plus de place que tout le reste.
+const LAMBERT_SOUTH: f64 = -66.513_260_443_111_86;
 /// Origine du Lambert 93, en mètres : au centre du monde.
 const LAMBERT_ORIGIN: [f64; 2] = [700_000.0, 6_600_000.0];
 /// Côté du monde en Lambert 93, en mètres : la circonférence de la Terre à 46,5° de latitude.
@@ -27,7 +30,7 @@ pub enum Projection {
     WebMercator,
     /// EPSG:4326 : un degré a la même taille partout.
     Wgs84,
-    /// EPSG:2154. Au-delà d'un quart de Terre autour de la France, elle n'a plus de sens.
+    /// EPSG:2154. La Terre s'y déploie en éventail autour du pôle Nord, agrandie loin de la France.
     Lambert93,
 }
 
@@ -59,12 +62,11 @@ impl Projection {
     }
 
     /// Partie de la Terre représentée, en degrés : ouest, sud, est, nord.
-    /// En Lambert 93, ce sont les limites de quatre tuiles de niveau 2.
     pub(crate) fn domain(self) -> [f64; 4] {
         match self {
             Self::WebMercator => [-180.0, -MAX_LATITUDE, 180.0, MAX_LATITUDE],
             Self::Wgs84 => [-180.0, -90.0, 180.0, 90.0],
-            Self::Lambert93 => [-90.0, 0.0, 90.0, MAX_LATITUDE],
+            Self::Lambert93 => [-180.0, LAMBERT_SOUTH, 180.0, MAX_LATITUDE],
         }
     }
 
@@ -81,17 +83,10 @@ impl Projection {
     /// Tuiles les moins détaillées, qui couvrent à elles toutes la partie représentée.
     pub(crate) fn roots(self) -> &'static [TileId] {
         const WORLD: [TileId; 1] = [TileId::new(0, 0, 0)];
-        const AROUND_FRANCE: [TileId; 4] = [
-            TileId::new(2, 1, 0),
-            TileId::new(2, 2, 0),
-            TileId::new(2, 1, 1),
-            TileId::new(2, 2, 1),
-        ];
-        if self.repeats() {
-            &WORLD
-        } else {
-            &AROUND_FRANCE
-        }
+        // Sans la rangée de l'Antarctique.
+        static FAN: LazyLock<Vec<TileId>> =
+            LazyLock::new(|| (0..12).map(|i| TileId::new(2, i % 4, i / 4)).collect());
+        if self.repeats() { &WORLD } else { &FAN }
     }
 
     /// Remplace des longitudes et latitudes par leur place dans le monde.
@@ -144,14 +139,15 @@ impl Projection {
     /// Limites du monde représenté.
     pub(crate) fn extent(self) -> WorldBounds {
         static LAMBERT: LazyLock<WorldBounds> = LazyLock::new(|| {
-            let [west, south, east, north] = Projection::Lambert93.domain();
-            let mut edge: Vec<Position> = (0..=36)
-                .map(|i| west + (east - west) * f64::from(i) / 36.0)
-                .flat_map(|lon| [[lon, south], [lon, north]])
-                .collect();
-            Projection::Lambert93.place(&mut edge);
-            let points = edge.into_iter().map(WorldBounds::point);
-            points.reduce(WorldBounds::union).expect("non vide")
+            // Un éventail de plus d'un demi-tour, dont le pôle Nord est la pointe.
+            let place = |lon, lat| Projection::Lambert93.to_world(lon, lat);
+            let [x, y] = place(3.0, 90.0);
+            let radius = place(3.0, LAMBERT_SOUTH)[1] - y;
+            let ends = [-180.0, 180.0].map(|lon| place(lon, LAMBERT_SOUTH)[1]);
+            WorldBounds {
+                min: [x - radius, ends[0].min(ends[1])],
+                max: [x + radius, y + radius],
+            }
         });
         let height = |min, max| WorldBounds {
             min: [0.0, min],
@@ -171,7 +167,7 @@ impl Projection {
         let lon_lat = self.lon_lat(world);
         match (self, lon_lat) {
             (Self::Lambert93, Some((lon, lat))) => {
-                let lon = lon.min(90.0 - STEP);
+                let lon = lon.min(180.0 - STEP);
                 let ([ax, ay], [bx, by]) =
                     (self.to_world(lon, lat), self.to_world(lon + STEP, lat));
                 let ground = EARTH_CIRCUMFERENCE * lat.to_radians().cos() * STEP / 360.0;
@@ -181,6 +177,38 @@ impl Projection {
             (_, Some((_, lat))) => EARTH_CIRCUMFERENCE * lat.to_radians().cos(),
             (_, None) => EARTH_CIRCUMFERENCE,
         }
+    }
+
+    /// Agrandissement des tuiles à cet endroit : 1 si elles gardent leur taille d'origine.
+    pub(crate) fn stretch(self, world: [f64; 2]) -> f64 {
+        match (self, self.lon_lat(world)) {
+            (Self::Lambert93, Some((_, lat))) => {
+                EARTH_CIRCUMFERENCE * lat.to_radians().cos() / self.ground_size(world)
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// Carré qui contient toute la carte : son coin nord-ouest et son côté.
+    fn frame(self) -> ([f64; 2], f64) {
+        if self.repeats() {
+            return ([0.0, 0.0], 1.0);
+        }
+        let WorldBounds { min, max } = self.extent();
+        (min, (max[0] - min[0]).max(max[1] - min[1]))
+    }
+
+    /// Côté du carré couvert par [`Self::to_fixed`], le monde mesurant 1.
+    pub(crate) fn fixed_size(self) -> f64 {
+        self.frame().1
+    }
+
+    /// Position en entiers de 32 bits. La précision est de deux centimètres au pire, partout sur
+    /// Terre, et la carte graphique soustrait des entiers sans erreur d'arrondi.
+    pub fn to_fixed(self, world: [f64; 2]) -> [u32; 2] {
+        let (origin, side) = self.frame();
+        // La conversion s'arrête d'elle-même à la plus grande valeur.
+        [0, 1].map(|k| ((world[k] - origin[k]) / side * 32f64.exp2()).round() as u32)
     }
 }
 
@@ -216,9 +244,18 @@ mod tests {
     fn places_go_to_the_map_and_back() {
         for projection in ALL {
             assert_eq!(Projection::from_code(projection.code()), Some(projection));
-            for (lon, lat) in [(5.4, 43.9), (-4.5, 48.4), (9.45, 42.7), (-61.0, 16.0)] {
+            for (lon, lat) in [
+                (5.4, 43.9),
+                (-4.5, 48.4),
+                (9.45, 42.7),
+                (-61.0, 16.0),
+                (55.5, -21.1),
+                (166.4, -22.3),
+                (-68.3, -54.8),
+                (-179.5, 66.0),
+                (179.5, 66.0),
+            ] {
                 let world = projection.to_world(lon, lat);
-                assert!(world.iter().all(|v| (0.0..=1.0).contains(v)), "{world:?}");
                 let (x, y) = projection.lon_lat(world).unwrap();
                 assert!(close(x, lon, 1e-9) && close(y, lat, 1e-9), "{projection:?}");
             }
@@ -247,10 +284,12 @@ mod tests {
     fn nothing_exists_outside_of_the_map() {
         assert_eq!(Projection::WebMercator.lon_lat([0.5, -0.01]), None);
         assert_eq!(Projection::Wgs84.lon_lat([0.5, 0.24]), None);
-        // La Réunion n'est pas sur la carte en Lambert 93, ni l'autre côté de la Terre.
-        assert!(!Projection::Lambert93.contains(55.5, -21.1));
-        for x in 0..40 {
-            for y in 0..40 {
+        // En Lambert 93, il manque l'Antarctique, et l'éventail reste ouvert au nord.
+        assert!(!Projection::Lambert93.contains(0.0, -80.0));
+        let [x, y] = Projection::Lambert93.to_world(3.0, 90.0);
+        assert_eq!(Projection::Lambert93.lon_lat([x, y - 0.5]), None);
+        for x in -40..80 {
+            for y in -40..80 {
                 let world = [x, y].map(|v| f64::from(v) / 40.0);
                 if let Some((lon, lat)) = Projection::Lambert93.lon_lat(world) {
                     let [x, y] = Projection::Lambert93.to_world(lon, lat);
@@ -290,5 +329,48 @@ mod tests {
         // Le Lambert 93 garde les distances dans tout le pays, à un pour mille près environ.
         let ratio = size(Projection::Lambert93, 42.0) / size(Projection::Lambert93, 46.5);
         assert!(close(ratio, 1.0, 0.004), "{ratio}");
+    }
+
+    #[test]
+    fn the_fan_opens_at_the_180th_meridian() {
+        let lambert = Projection::Lambert93;
+        let [pole, west, east] =
+            [(3.0, 90.0), (-180.0, 0.0), (180.0, 0.0)].map(|(lon, lat)| lambert.to_world(lon, lat));
+        // L'ouest et l'est sont de part et d'autre du pôle, au nord de lui.
+        assert!(west[0] < pole[0] && pole[0] < east[0]);
+        assert!(west[1] < pole[1] && east[1] < pole[1]);
+        // Juste à l'est du 180e méridien, on est encore tout à l'ouest de la carte.
+        let near = lambert.to_world(-178.0, 0.0);
+        assert!((near[0] - west[0]).hypot(near[1] - west[1]) < 0.02);
+    }
+
+    #[test]
+    fn fixed_positions_stay_precise() {
+        for projection in ALL {
+            let (origin, side) = projection.frame();
+            for (lon, lat) in [
+                (2.3522, 48.8566),
+                (166.4, -22.3),
+                (-68.3, -54.8),
+                (-179.9, 70.0),
+            ] {
+                let world = projection.to_world(lon, lat);
+                let fixed = projection.to_fixed(world);
+                let back = [0, 1].map(|k| origin[k] + f64::from(fixed[k]) / 32f64.exp2() * side);
+                let error = (back[0] - world[0]).hypot(back[1] - world[1]);
+                let meters = error * projection.ground_size(world);
+                assert!(meters < 0.02, "{projection:?} {lon} : {meters} m");
+            }
+        }
+        assert_eq!(Projection::WebMercator.to_fixed([1.0, -0.1]), [u32::MAX, 0]);
+    }
+
+    #[test]
+    fn tiles_grow_far_from_france() {
+        let stretch = |lat| Projection::Lambert93.stretch(Projection::Lambert93.to_world(3.0, lat));
+        assert!(close(stretch(46.5), 1.0, 0.003));
+        assert!(close(stretch(0.0), 1.95, 0.01), "{}", stretch(0.0));
+        assert!(stretch(-55.0) > 4.0 && stretch(70.0) < 0.6);
+        assert_eq!(Projection::WebMercator.stretch([0.5, 0.2]), 1.0);
     }
 }

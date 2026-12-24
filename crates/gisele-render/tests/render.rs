@@ -460,12 +460,21 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
 /// Fond et couches se superposent dans toutes les projections, même là où elles penchent.
 #[test]
 fn tiles_and_layers_agree_in_every_projection() {
+    // Une tuile en Corse, loin du méridien central du Lambert 93, et une autre à La Réunion.
+    for id in [TileId::new(8, 134, 94), TileId::new(8, 167, 143)] {
+        for projection in [
+            Projection::WebMercator,
+            Projection::Wgs84,
+            Projection::Lambert93,
+        ] {
+            let Some(mut gpu) = Gpu::new() else { return };
+            check_tile_and_layer(&mut gpu, id, projection);
+        }
+    }
+}
+
+fn check_tile_and_layer(gpu: &mut Gpu, id: TileId, projection: Projection) {
     const QUARTERS: [[u8; 3]; 4] = [[250, 240, 80], [40, 160, 90], [70, 90, 200], [240, 150, 40]];
-    // Le milieu de cette tuile est en Corse, loin du méridien central du Lambert 93.
-    let id = TileId::new(8, 134, 94);
-    let n = f64::from(id.z).exp2();
-    let middle = [f64::from(id.x) + 0.5, f64::from(id.y) + 0.5].map(|v| v / n);
-    let (lon, lat) = mercator_to_lon_lat(middle);
     let rgba = (0..64 * 64usize).flat_map(|i| {
         let [r, g, b] = QUARTERS[usize::from(i % 64 >= 32) + 2 * usize::from(i / 64 >= 32)];
         [r, g, b, 255]
@@ -475,84 +484,80 @@ fn tiles_and_layers_agree_in_every_projection() {
         height: 64,
         rgba: rgba.collect(),
     };
-    for projection in [
-        Projection::WebMercator,
-        Projection::Wgs84,
-        Projection::Lambert93,
+    gpu.renderer.add_tile(&gpu.device, &gpu.queue, id, &image);
+
+    // Un endroit de la tuile, donné entre 0 et 1 depuis son coin nord-ouest.
+    let n = f64::from(id.z).exp2();
+    let place = |u: f64, v: f64| {
+        let (lon, lat) =
+            mercator_to_lon_lat([(f64::from(id.x) + u) / n, (f64::from(id.y) + v) / n]);
+        [lon, lat]
+    };
+    let data = VectorData {
+        points: vec![place(0.5, 0.5), place(0.0, 0.0), place(1.0, 1.0)],
+        ..VectorData::default()
+    };
+    gpu.add_layer_on(projection, &data, RED);
+
+    let view = Viewport {
+        width: LOGICAL[0],
+        height: LOGICAL[1],
+        scale: 1.0,
+    };
+    let [lon, lat] = place(0.5, 0.5);
+    let mut camera = Camera {
+        center: lon_lat_to_mercator(lon, lat),
+        zoom: 8.0,
+        ..Camera::default()
+    };
+    camera.switch(view, projection);
+    let tiles = camera.visible_tiles(view, &mut TileShapes::default());
+    assert!(tiles.iter().any(|t| t.id == id), "{projection:?} : tuile");
+    let screen = gpu.draw_from(&camera, SIZE, LOGICAL, &tiles, &[]);
+    let at = |u: f64, v: f64| {
+        let [lon, lat] = place(u, v);
+        let world = projection.to_world(lon, lat);
+        let size = 256.0 * camera.zoom.exp2();
+        let [x, y] = [0, 1].map(|k| (world[k] - camera.center[k]) * size);
+        [(240.0 + x).round() as u32, (160.0 + y).round() as u32]
+    };
+    for (u, v, expected) in [
+        // Les points posés au milieu et aux coins de la tuile.
+        (0.5, 0.5, RED),
+        (0.0, 0.0, RED),
+        (1.0, 1.0, RED),
+        // Chaque quart de l'image.
+        (0.25, 0.25, QUARTERS[0]),
+        (0.75, 0.25, QUARTERS[1]),
+        (0.25, 0.75, QUARTERS[2]),
+        (0.75, 0.75, QUARTERS[3]),
+        // De part et d'autre du coin.
+        (0.04, 0.04, QUARTERS[0]),
+        (-0.04, -0.04, BACKGROUND),
+        (0.96, 0.96, QUARTERS[3]),
+        (1.04, 1.04, BACKGROUND),
     ] {
-        let Some(mut gpu) = Gpu::new() else { return };
-        gpu.renderer.add_tile(&gpu.device, &gpu.queue, id, &image);
-        // Les coins et le milieu de la tuile, à relire à l'écran.
-        let place = |u: f64, v: f64| {
-            let (lon, lat) =
-                mercator_to_lon_lat([(f64::from(id.x) + u) / n, (f64::from(id.y) + v) / n]);
-            [lon, lat]
-        };
-        let data = VectorData {
-            points: vec![place(0.5, 0.5), place(0.0, 0.0), place(1.0, 1.0)],
-            ..VectorData::default()
-        };
-        gpu.add_layer_on(projection, &data, RED);
-        let camera = Camera {
-            center: projection.to_world(lon, lat),
-            zoom: 8.0,
-            ..Camera::new(projection)
-        };
-        let view = Viewport {
-            width: LOGICAL[0],
-            height: LOGICAL[1],
-            scale: 1.0,
-        };
-        let tiles = camera.visible_tiles(view, &mut TileShapes::default());
-        let screen = gpu.draw_from(&camera, SIZE, LOGICAL, &tiles, &[]);
-        assert!(screen.is(240, 160, RED), "{projection:?} : milieu");
-        // Autour du point central, chaque quart est à sa place.
-        for (quarter, [dx, dy]) in [[-25, -25], [25, -25], [-25, 25], [25, 25]]
-            .iter()
-            .enumerate()
-        {
-            let (x, y) = (240 + dx, 160 + dy);
-            let color = screen.at(x as u32, y as u32);
-            assert!(
-                screen.is(x as u32, y as u32, QUARTERS[quarter]),
-                "{projection:?}, quart {quarter} : {color:?}"
-            );
-        }
-        // Le coin de la tuile est sous le point posé au même endroit.
-        for (point, quarter) in [(place(0.0, 0.0), 0), (place(1.0, 1.0), 3)] {
-            let world = projection.to_world(point[0], point[1]);
-            let size = 256.0 * camera.zoom.exp2();
-            let [x, y] = [0, 1].map(|k| (world[k] - camera.center[k]) * size);
-            let toward = |v: f64, by: f64| v - v.signum() * by;
-            let at = |by: f64| {
-                let (x, y) = (240.0 + toward(x, by), 160.0 + toward(y, by));
-                (x.round() as u32, y.round() as u32)
-            };
-            let (x, y) = at(0.0);
-            assert!(screen.is(x, y, RED), "{projection:?} : point {quarter}");
-            let (x, y) = at(9.0);
-            assert!(
-                screen.is(x, y, QUARTERS[quarter]),
-                "{projection:?} : dedans"
-            );
-            let (x, y) = at(-9.0);
-            assert!(screen.is(x, y, BACKGROUND), "{projection:?} : dehors");
-        }
+        let [x, y] = at(u, v);
+        let color = screen.at(x, y);
+        assert!(
+            screen.is(x, y, expected),
+            "{projection:?}, {id:?}, ({u}, {v}) en ({x}, {y}) : {color:?}"
+        );
     }
 }
 
 #[test]
 fn what_is_off_the_map_is_not_drawn() {
-    // La Réunion, puis une ligne de Marseille vers elle.
+    // L'Antarctique, puis une ligne de Marseille vers lui.
     let far = VectorData {
-        points: vec![[55.5, -21.1]],
-        polygons: vec![vec![ring(55.0, -22.0, 56.0, -21.0)]],
+        points: vec![[55.5, -75.1]],
+        polygons: vec![vec![ring(55.0, -76.0, 56.0, -75.0)]],
         ..VectorData::default()
     };
     let placer = Placer::new(Crs::WGS_84, Projection::Lambert93);
     assert!(LayerMesh::new(&far, &placer).unwrap().bounds.is_none());
     let line = VectorData {
-        lines: vec![vec![[5.4, 43.3], [55.5, -21.1]]],
+        lines: vec![vec![[5.4, 43.3], [55.5, -75.1]]],
         ..far
     };
     assert!(LayerMesh::new(&line, &placer).unwrap().bounds.is_some());

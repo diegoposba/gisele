@@ -9,7 +9,7 @@ struct View {
     half_size: vec2<f32>,
     // Copie du monde à dessiner : 0 pour celle du centre.
     copy: i32,
-    // Pixels logiques par unité entière, puis pour le monde entier.
+    // Pixels logiques par unité entière, puis pour tout le carré que couvrent ces entiers.
     unit: f32,
     world_size: f32,
     // Taille d'un pixel de l'écran, en pixels logiques.

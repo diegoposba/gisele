@@ -772,11 +772,11 @@ mod tests {
             points: vec![[5.4, 43.9]],
             ..VectorData::default()
         };
-        let reunion = VectorData {
-            points: vec![[55.5, -21.1]],
+        let antarctica = VectorData {
+            points: vec![[55.5, -75.0]],
             ..VectorData::default()
         };
-        for (id, data) in [(0, &apt), (1, &reunion)] {
+        for (id, data) in [(0, &apt), (1, &antarctica)] {
             let (color, mesh) = ([0; 3], mesh(data, Projection::WebMercator));
             map.apply(Message::AddLayer { id, color, mesh }, |_| {});
         }
@@ -785,7 +785,7 @@ mod tests {
         let lambert = Projection::Lambert93;
         let meshes = vec![
             (vec![0, 2], mesh(&apt, lambert)),
-            (vec![1], mesh(&reunion, lambert)),
+            (vec![1], mesh(&antarctica, lambert)),
         ];
         let mut uploads = Vec::new();
         let message = Message::SetProjection {

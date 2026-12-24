@@ -143,7 +143,7 @@
   "map_crs_title": "Système de la carte",
   "map_crs_text": "Le fond OpenStreetMap est dessiné pour le Web Mercator. Dans les autres systèmes, il est déformé et un peu moins net.",
   "map_crs_web_mercator": "Celui des cartes en ligne. Le monde entier.",
-  "map_crs_lambert_93": "Le système officiel en métropole. La carte s’arrête à l’équateur et à un quart de Terre autour de la France.",
+  "map_crs_lambert_93": "Le système officiel en métropole. Le monde entier sauf l’Antarctique, agrandi loin de la France.",
   "map_crs_wgs_84": "Longitudes et latitudes. Le monde entier, étiré en largeur loin de l’équateur.",
   "crs_title": "Système de coordonnées",
   "crs_file_text": "« {file} » n’indique pas de système de coordonnées connu. Lequel est-ce ?",

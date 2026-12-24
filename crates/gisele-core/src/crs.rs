@@ -180,8 +180,12 @@ impl Transform for Each<'_> {
 
 static WGS_84: LazyLock<Proj> =
     LazyLock::new(|| table_projection(4326).expect("WGS 84 dans la table"));
-static LAMBERT_93: LazyLock<Proj> =
-    LazyLock::new(|| table_projection(2154).expect("Lambert 93 dans la table"));
+/// `+over` : la carte s'ouvre au 180e méridien, comme les données, et non à l'opposé du 3e.
+static LAMBERT_93: LazyLock<Proj> = LazyLock::new(|| {
+    let definition = crs_definitions::from_code(2154).expect("Lambert 93 dans la table");
+    let text = format!("{} +over", definition.proj4);
+    Proj::from_proj_string(&text).expect("Lambert 93 pris en charge")
+});
 
 fn convert(from: &Proj, to: &Proj, positions: &mut [Position]) {
     let scale = |positions: &mut [Position], factor: f64| {
@@ -258,6 +262,11 @@ impl Placer {
                 .flatten(),
             target,
         }
+    }
+
+    /// Projection de la carte.
+    pub fn target(&self) -> Projection {
+        self.target
     }
 
     /// Les positions qui n'ont pas de sens dans ce système sont abandonnées.
@@ -439,14 +448,14 @@ mod tests {
 
     #[test]
     fn what_is_off_the_map_stays_at_the_edge() {
-        let positions = [[55.5, -21.1], [45.0, -12.0], [5.4, 43.9], [120.0, 30.0]];
+        let positions = [[0.0, -80.0], [90.0, -75.0], [55.5, -21.1], [0.0, 89.0]];
         let placer = Placer::new(Crs::WGS_84, Projection::Lambert93);
-        let [reunion, mayotte, apt, china] = placer.place(&positions)[..] else {
+        let [antarctica, dome_c, reunion, pole] = placer.place(&positions)[..] else {
             panic!("une position a disparu");
         };
-        assert!(apt.is_visible() && !reunion.is_visible() && !china.is_visible());
-        assert!(reunion.both_beyond(mayotte));
-        assert!(!reunion.both_beyond(china) && !reunion.both_beyond(apt));
+        assert!(reunion.is_visible() && !antarctica.is_visible() && !pole.is_visible());
+        assert!(antarctica.both_beyond(dome_c));
+        assert!(!antarctica.both_beyond(pole) && !antarctica.both_beyond(reunion));
         // Des coordonnées absurdes sont abandonnées.
         let placer = Placer::new(crs(32631), Projection::WebMercator);
         assert!(placer.place(&[[f64::NAN, 0.0], [1e300, 1e300]]).is_empty());
