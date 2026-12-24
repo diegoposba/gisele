@@ -48,7 +48,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 - [ ] **M3.2** Tri, filtres et requêtes
 - [ ] **M3.3** Étiquettes avec halo et collisions
 - [ ] **M3.4** WMTS et WMS, catalogue Géoplateforme
-- [ ] **M3.5** Tuiles vectorielles MVT
+- [ ] **M3.5** Tuiles vectorielles MVT, et fonds de carte vectoriels dans le choix du fond (souhait de Diego)
 - [ ] **M3.6** WFS
 - [ ] **M3.7** GeoParquet (Rust 1.95 requis)
 - [ ] **M3.8** Carte affichée en Lambert 93
