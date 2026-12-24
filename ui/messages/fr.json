@@ -20,7 +20,7 @@
   "view_reset": "Vue de départ",
   "basemap_title": "Fond de carte",
   "basemap_none": "Aucun fond",
-  "basemap_none_detail": "Données seules",
+  "basemap_none_detail": "Vide",
   "cursor_lon": "Lon.",
   "cursor_lat": "Lat.",
   "view_3d": "3D",
