@@ -1,6 +1,7 @@
 //! Couche de tuiles raster : textures en mémoire graphique et choix des remplaçantes.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use gisele_core::camera::VisibleTile;
 use gisele_core::tile::{TileId, TileImage};
@@ -9,11 +10,11 @@ use crate::{DEPTH_FORMAT, instance_buffer, view_group};
 
 /// Tuiles gardées en mémoire graphique : environ 100 Mo.
 const MAX_TILES: usize = 400;
-/// Rectangle au sol puis dans la texture, huit nombres de 4 octets.
-const INSTANCE_SIZE: u64 = 32;
+/// Quatre coins au sol puis rectangle dans la texture, douze nombres de 4 octets.
+const INSTANCE_SIZE: u64 = 48;
 /// Débord des tuiles, en pixels, quand plusieurs niveaux de détail se côtoient. Là où une grande
 /// tuile en touche deux petites, les arrondis de la carte graphique laissent sinon des trous.
-const OVERLAP: f32 = 0.25;
+const OVERLAP: f64 = 0.25;
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// Teintes du fond de carte. Les tuiles gardées en mémoire ne changent pas : le réglage
@@ -47,11 +48,13 @@ struct TileTexture {
     last_used: u64,
 }
 
-/// Un rectangle à dessiner, avec la partie de la tuile qui le remplit.
+/// Morceau de tuile à dessiner, avec la partie de l'image qui le remplit.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Quad {
+struct Piece {
     texture: TileId,
-    rect: [f32; 4],
+    /// Rang de la tuile visible, et partie de cette tuile à couvrir : `[x0, y0, x1, y1]`.
+    tile: usize,
+    part: [f32; 4],
     uv: [f32; 4],
 }
 
@@ -63,7 +66,8 @@ pub struct TileLayer {
     filter_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     textures: HashMap<TileId, TileTexture>,
-    quads: Vec<Quad>,
+    /// Image à appliquer, et facettes à dessiner avec elle.
+    draws: Vec<(TileId, Range<u32>)>,
     frame: u64,
 }
 
@@ -87,7 +91,7 @@ impl TileLayer {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: INSTANCE_SIZE,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
                 })],
             },
             primitive: wgpu::PrimitiveState {
@@ -147,7 +151,7 @@ impl TileLayer {
             sampler,
             instances: instance_buffer(device, 128 * INSTANCE_SIZE),
             textures: HashMap::new(),
-            quads: Vec::new(),
+            draws: Vec::new(),
             frame: 0,
         }
     }
@@ -224,43 +228,40 @@ impl TileLayer {
     ) {
         queue.write_buffer(&self.filter, 0, &bytes(filter.values()));
         self.frame += 1;
-        self.quads = choose_quads(visible, |id| self.textures.contains_key(&id));
-        if visible.iter().any(|t| t.id.z != visible[0].id.z) {
-            for quad in &mut self.quads {
-                let [x0, y0, x1, y1] = quad.rect;
-                quad.rect = [x0 - OVERLAP, y0 - OVERLAP, x1 + OVERLAP, y1 + OVERLAP];
-            }
-        }
-        for quad in &self.quads {
-            if let Some(texture) = self.textures.get_mut(&quad.texture) {
+        let pieces = choose_pieces(visible, |id| self.textures.contains_key(&id));
+        let mixed = visible.iter().any(|t| t.id.z != visible[0].id.z);
+        let overlap = if mixed { OVERLAP } else { 0.0 };
+        let mut data: Vec<u8> = Vec::new();
+        self.draws.clear();
+        for piece in &pieces {
+            let first = data.len() as u64 / INSTANCE_SIZE;
+            add_facets(&mut data, &visible[piece.tile], piece, overlap);
+            let end = data.len() as u64 / INSTANCE_SIZE;
+            self.draws.push((piece.texture, first as u32..end as u32));
+            if let Some(texture) = self.textures.get_mut(&piece.texture) {
                 texture.last_used = self.frame;
             }
         }
         self.evict();
 
-        let needed = self.quads.len() as u64 * INSTANCE_SIZE;
+        let needed = data.len() as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(device, needed.next_power_of_two());
         }
-        let data: Vec<u8> = self
-            .quads
-            .iter()
-            .flat_map(|q| [bytes(q.rect), bytes(q.uv)].concat())
-            .collect();
         queue.write_buffer(&self.instances, 0, &data);
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass) {
-        if self.quads.is_empty() {
+        if self.draws.is_empty() {
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.view_group, &[]);
         pass.set_bind_group(2, &self.filter_group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        for (i, quad) in (0u32..).zip(&self.quads) {
-            pass.set_bind_group(1, &self.textures[&quad.texture].bind_group, &[]);
-            pass.draw(0..4, i..i + 1);
+        for (texture, facets) in &self.draws {
+            pass.set_bind_group(1, &self.textures[texture].bind_group, &[]);
+            pass.draw(0..4, facets.clone());
         }
     }
 
@@ -289,72 +290,150 @@ fn bytes(values: [f32; 4]) -> Vec<u8> {
 
 /// Pour chaque tuile visible : elle-même si elle est chargée. Sinon, un morceau agrandi de la
 /// plus proche tuile moins détaillée, puis par-dessus les tuiles plus détaillées disponibles.
-fn choose_quads(visible: &[VisibleTile], loaded: impl Fn(TileId) -> bool) -> Vec<Quad> {
-    let mut quads = Vec::with_capacity(visible.len());
-    for tile in visible {
-        let [x0, y0] = tile.min.map(|v| v as f32);
-        let [x1, y1] = tile.max.map(|v| v as f32);
-        let rect = [x0, y0, x1, y1];
-        if loaded(tile.id) {
-            quads.push(Quad {
-                texture: tile.id,
-                rect,
-                uv: WHOLE,
+fn choose_pieces(visible: &[VisibleTile], loaded: impl Fn(TileId) -> bool) -> Vec<Piece> {
+    let mut pieces = Vec::with_capacity(visible.len());
+    for (tile, VisibleTile { id, .. }) in visible.iter().enumerate() {
+        let mut add = |texture, part, uv| {
+            pieces.push(Piece {
+                texture,
+                tile,
+                part,
+                uv,
             });
+        };
+        if loaded(*id) {
+            add(*id, WHOLE, WHOLE);
             continue;
         }
-        let ancestors = std::iter::successors(tile.id.parent(), |id| id.parent());
-        if let Some(ancestor) = ancestors.into_iter().find(|id| loaded(*id)) {
-            quads.push(Quad {
-                texture: ancestor,
-                rect,
-                uv: tile.id.rect_in(ancestor),
-            });
+        let mut ancestors = std::iter::successors(id.parent(), |id| id.parent());
+        if let Some(ancestor) = ancestors.find(|id| loaded(*id)) {
+            add(ancestor, WHOLE, id.rect_in(ancestor));
         }
-        for child in tile.id.children().into_iter().filter(|id| loaded(*id)) {
-            let [u0, v0, u1, v1] = child.rect_in(tile.id);
-            let (w, h) = (x1 - x0, y1 - y0);
-            quads.push(Quad {
-                texture: child,
-                rect: [x0 + u0 * w, y0 + v0 * h, x0 + u1 * w, y0 + v1 * h],
-                uv: WHOLE,
-            });
+        for child in id.children().into_iter().filter(|id| loaded(*id)) {
+            add(child, child.rect_in(*id), WHOLE);
         }
     }
-    quads
+    pieces
+}
+
+/// Ajoute les facettes d'un morceau de tuile : quatre coins au sol, puis le rectangle d'image.
+/// `overlap` : débord du contour, en pixels.
+fn add_facets(data: &mut Vec<u8>, tile: &VisibleTile, piece: &Piece, overlap: f64) {
+    let [u0, v0, u1, v1] = piece.part.map(f64::from);
+    // Un quart de tuile a deux fois moins de facettes par côté, une au moins.
+    let n = ((tile.cells as f64 * (u1 - u0)).round() as usize).max(1);
+    let step = |i: usize| i as f64 / n as f64;
+    let center = tile.at([(u0 + u1) / 2.0, (v0 + v1) / 2.0]);
+    let corner = |i: usize, j: usize| {
+        let [x, y] = tile.at([u0 + (u1 - u0) * step(i), v0 + (v1 - v0) * step(j)]);
+        let border = i == 0 || j == 0 || i == n || j == n;
+        if overlap == 0.0 || !border {
+            return [x, y].map(|v| v as f32);
+        }
+        // Le contour s'écarte du centre : de `overlap` sur chaque axe pour un coin de carré.
+        let (dx, dy) = (x - center[0], y - center[1]);
+        let push = overlap * std::f64::consts::SQRT_2 / dx.hypot(dy).max(1.0);
+        [x + dx * push, y + dy * push].map(|v| v as f32)
+    };
+    let along = |a: f32, b: f32, i: usize| a + (b - a) * step(i) as f32;
+    let [s0, t0, s1, t1] = piece.uv;
+    for j in 0..n {
+        for i in 0..n {
+            let [nw, ne] = [corner(i, j), corner(i + 1, j)];
+            let [sw, se] = [corner(i, j + 1), corner(i + 1, j + 1)];
+            let uv = [
+                along(s0, s1, i),
+                along(t0, t1, j),
+                along(s0, s1, i + 1),
+                along(t0, t1, j + 1),
+            ];
+            data.extend(bytes([nw[0], nw[1], ne[0], ne[1]]));
+            data.extend(bytes([sw[0], sw[1], se[0], se[1]]));
+            data.extend(bytes(uv));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const TILE: VisibleTile = VisibleTile {
-        id: TileId::new(5, 17, 11),
-        min: [100.0, 200.0],
-        max: [356.0, 456.0],
-    };
+    const ID: TileId = TileId::new(5, 17, 11);
 
-    fn quads(loaded: &[TileId]) -> Vec<Quad> {
-        choose_quads(&[TILE], |id| loaded.contains(&id))
+    fn tile() -> VisibleTile {
+        VisibleTile::flat(ID, [100.0, 200.0], [356.0, 456.0])
+    }
+
+    fn pieces(loaded: &[TileId]) -> Vec<Piece> {
+        choose_pieces(&[tile()], |id| loaded.contains(&id))
+    }
+
+    /// Nombres envoyés à la carte graphique, facette par facette.
+    fn facets(tile: &VisibleTile, piece: &Piece, overlap: f64) -> Vec<Vec<f32>> {
+        let mut data = Vec::new();
+        add_facets(&mut data, tile, piece, overlap);
+        let numbers: Vec<f32> = data
+            .chunks(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        numbers.chunks(12).map(<[f32]>::to_vec).collect()
     }
 
     #[test]
     fn a_loaded_tile_is_drawn_alone() {
-        let result = quads(&[TILE.id, TILE.id.parent().unwrap()]);
+        let result = pieces(&[ID, ID.parent().unwrap()]);
         assert_eq!(result.len(), 1);
-        assert_eq!((result[0].texture, result[0].uv), (TILE.id, WHOLE));
+        assert_eq!((result[0].texture, result[0].uv), (ID, WHOLE));
+        let expected = [
+            100.0, 200.0, 356.0, 200.0, 100.0, 456.0, 356.0, 456.0, 0.0, 0.0, 1.0, 1.0,
+        ];
+        assert_eq!(facets(&tile(), &result[0], 0.0), [expected]);
+        let grown = facets(&tile(), &result[0], 0.25);
+        assert_eq!(grown[0][..4], [99.75, 199.75, 356.25, 199.75]);
     }
 
     #[test]
     fn a_missing_tile_borrows_from_its_neighbours_in_detail() {
-        assert!(quads(&[]).is_empty());
-        let parent = TILE.id.parent().unwrap();
-        let child = TILE.id.children()[3];
-        let result = quads(&[parent, child, TileId::new(0, 0, 0)]);
+        assert!(pieces(&[]).is_empty());
+        let parent = ID.parent().unwrap();
+        let child = ID.children()[3];
+        let result = pieces(&[parent, child, TileId::new(0, 0, 0)]);
         assert_eq!(result.len(), 2);
         // Le parent le plus proche couvre toute la tuile, puis l'enfant couvre son quart.
         assert_eq!(result[0].texture, parent);
         assert_eq!(result[0].uv, [0.5, 0.5, 1.0, 1.0]);
-        assert_eq!(result[1].rect, [228.0, 328.0, 356.0, 456.0]);
+        let quarter = facets(&tile(), &result[1], 0.0);
+        assert_eq!(
+            quarter[0][..8],
+            [228.0, 328.0, 356.0, 328.0, 228.0, 456.0, 356.0, 456.0]
+        );
+    }
+
+    #[test]
+    fn a_bent_tile_is_cut_into_facets() {
+        // Une tuile de quatre facettes, dont le milieu est décalé.
+        let mut bent = VisibleTile {
+            id: ID,
+            cells: 2,
+            points: (0..9)
+                .map(|i| [f64::from(i % 3) * 128.0, f64::from(i / 3) * 128.0])
+                .collect(),
+        };
+        bent.points[4] = [130.0, 125.0];
+        let whole = Piece {
+            texture: ID,
+            tile: 0,
+            part: WHOLE,
+            uv: WHOLE,
+        };
+        let result = facets(&bent, &whole, 0.0);
+        assert_eq!(result.len(), 4);
+        assert_eq!(result[0][6..], [130.0, 125.0, 0.0, 0.0, 0.5, 0.5]);
+        // Un quart de la tuile n'est fait que d'une facette, exactement la même.
+        let quarter = Piece {
+            part: [0.5, 0.5, 1.0, 1.0],
+            ..whole
+        };
+        assert_eq!(facets(&bent, &quarter, 0.0)[0][..8], result[3][..8]);
     }
 }

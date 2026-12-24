@@ -1,0 +1,454 @@
+//! Systèmes de coordonnées des couches : reconnaissance, recherche, et conversion vers la carte.
+
+use std::sync::LazyLock;
+
+use proj4rs::Proj;
+use proj4rs::errors::Result as ProjResult;
+use proj4rs::transform::{Transform, TransformClosure, transform};
+
+use crate::layer::Position;
+use crate::projection::{Projection, lambert_to_world};
+
+/// Dépassement toléré en degrés, dû aux arrondis.
+const TOLERANCE: f64 = 1e-6;
+/// Zone où une position en Lambert 93 va directement sur une carte en Lambert 93, en mètres.
+const LAMBERT_AREA: [[f64; 2]; 2] = [[-1e6, 3e6], [4e6, 9e6]];
+/// Nombre de réponses d'une recherche.
+const MAX_RESULTS: usize = 40;
+
+/// Système de coordonnées, désigné par son code EPSG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Crs(u16);
+
+/// Versions récentes du RGF93, absentes de la table : à quelques centimètres près, les mêmes.
+fn table_code(code: u16) -> (u16, &'static str) {
+    match code {
+        9793 => (2154, "RGF93 v2"),
+        9794 => (2154, "RGF93 v2b"),
+        9822..=9830 => (code - 9822 + 3942, "RGF93 v2"),
+        9842..=9850 => (code - 9842 + 3942, "RGF93 v2b"),
+        9777 | 9779 => (4171, "RGF93 v2"),
+        9782 | 9784 => (4171, "RGF93 v2b"),
+        _ => (code, "RGF93"),
+    }
+}
+
+/// Nom d'un système utilisable sur une carte : ni altitudes, ni coordonnées géocentriques.
+fn table_name(code: u16) -> Option<String> {
+    let (known, realization) = table_code(code);
+    let wkt = crs_definitions::from_code(known)?.wkt;
+    let text = ["PROJCS[\"", "GEOGCS[\""]
+        .iter()
+        .find_map(|start| wkt.strip_prefix(start))?;
+    let name = text.split('"').next()?;
+    Some(if code == known {
+        name.to_owned()
+    } else {
+        name.replacen("RGF93", realization, 1)
+    })
+}
+
+fn table_projection(code: u16) -> Option<Proj> {
+    let definition = crs_definitions::from_code(table_code(code).0)?;
+    Proj::from_proj_string(definition.proj4).ok()
+}
+
+impl Crs {
+    pub const WGS_84: Self = Self(4326);
+    pub const LAMBERT_93: Self = Self(2154);
+
+    /// `None` : code inconnu, ou système que Gisèle ne sait pas convertir.
+    pub fn from_code(code: u16) -> Option<Self> {
+        table_name(code)?;
+        table_projection(code).map(|_| Self(code))
+    }
+
+    /// Lit les écritures courantes : « EPSG:2154 », « urn:ogc:def:crs:EPSG::2154 »,
+    /// « urn:ogc:def:crs:OGC:1.3:CRS84 »…
+    pub fn from_name(name: &str) -> Option<Self> {
+        let code = name.trim().rsplit([':', '/']).next()?;
+        if code.eq_ignore_ascii_case("CRS84") {
+            return Some(Self::WGS_84);
+        }
+        Self::from_code(code.parse().ok()?)
+    }
+
+    pub fn code(self) -> u16 {
+        self.0
+    }
+
+    /// Nom officiel, en anglais.
+    pub fn name(self) -> String {
+        table_name(self.0).unwrap_or_default()
+    }
+
+    /// Degrés confondus avec le WGS 84 : l'écart est inférieur au mètre
+    /// (4171 : RGF93, 4258 : ETRS89).
+    fn is_wgs84(self) -> bool {
+        matches!(table_code(self.0).0, 4326 | 4171 | 4258)
+    }
+
+    fn is_lambert93(self) -> bool {
+        table_code(self.0).0 == Self::LAMBERT_93.0
+    }
+
+    /// Cherche par code ou par mots du nom, sans tenir compte des accents, tirets et majuscules.
+    pub fn search(text: &str) -> Vec<Self> {
+        let words: Vec<String> = simplify(text).split(' ').map(str::to_owned).collect();
+        let mut found: Vec<&(u16, String)> = SEARCHABLE
+            .iter()
+            .filter(|(_, name)| words.iter().all(|word| name.contains(word.as_str())))
+            .collect();
+        // Le code exact d'abord, puis les noms les plus courts : les plus généraux.
+        found.sort_by_key(|(code, name)| (code.to_string() != text.trim(), name.len(), *code));
+        found
+            .into_iter()
+            .filter_map(|(code, _)| Self::from_code(*code))
+            .take(MAX_RESULTS)
+            .collect()
+    }
+
+    /// Systèmes français probables d'après l'étendue des coordonnées, le plus courant d'abord.
+    pub fn suggest(positions: impl Iterator<Item = Position>) -> Vec<Self> {
+        let Some([west, south, east, north]) =
+            positions.map(|[x, y]| [x, y, x, y]).reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
+        else {
+            return Vec::new();
+        };
+        let within =
+            |[x0, y0, x1, y1]: [f64; 4]| x0 <= west && y0 <= south && east <= x1 && north <= y1;
+        let zones = (0..9u16).map(|i| {
+            // Chaque zone conique conforme a sa propre origine, à un million de mètres des autres.
+            let origin = f64::from(i) * 1e6 + 1.2e6;
+            (3942 + i, [1.0e6, origin - 1.7e5, 2.4e6, origin + 1.7e5])
+        });
+        let areas = [
+            (4326, [-180.0, -90.0, 180.0, 90.0]),
+            (2154, [0.0, 6.0e6, 1.3e6, 7.2e6]),
+            (27572, [0.0, 1.6e6, 1.25e6, 2.7e6]),
+            (5490, [4.0e5, 1.55e6, 8.0e5, 2.05e6]),
+            (2972, [1.0e5, 2.0e5, 6.0e5, 7.0e5]),
+            (2975, [3.0e5, 7.6e6, 4.0e5, 7.72e6]),
+            (4471, [4.9e5, 8.5e6, 5.5e5, 8.65e6]),
+        ];
+        let near = areas.into_iter().chain(zones);
+        near.filter(|(_, area)| within(*area))
+            .map(|(code, _)| Self(code))
+            .collect()
+    }
+}
+
+/// Codes et noms simplifiés de toute la table.
+static SEARCHABLE: LazyLock<Vec<(u16, String)>> = LazyLock::new(|| {
+    (1..=u16::MAX)
+        .filter_map(|code| Some((code, format!("{} {code}", simplify(&table_name(code)?)))))
+        .collect()
+});
+
+/// Minuscules et mots séparés par une seule espace : « RGF93 / Lambert-93 » donne « rgf93 lambert 93 ».
+fn simplify(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    words.join(" ")
+}
+
+/// Positions converties une à une. Celles qui n'ont pas de sens deviennent `NaN`,
+/// sans arrêter les autres.
+struct Each<'a>(&'a mut [Position]);
+
+impl Transform for Each<'_> {
+    fn transform_coordinates<F: TransformClosure>(&mut self, f: &mut F) -> ProjResult<()> {
+        for p in self.0.iter_mut() {
+            *p = match f(p[0], p[1], 0.0) {
+                Ok((x, y, _)) if x.is_finite() && y.is_finite() => [x, y],
+                _ => [f64::NAN; 2],
+            };
+        }
+        Ok(())
+    }
+}
+
+static WGS_84: LazyLock<Proj> =
+    LazyLock::new(|| table_projection(4326).expect("WGS 84 dans la table"));
+static LAMBERT_93: LazyLock<Proj> =
+    LazyLock::new(|| table_projection(2154).expect("Lambert 93 dans la table"));
+
+fn convert(from: &Proj, to: &Proj, positions: &mut [Position]) {
+    let scale = |positions: &mut [Position], factor: f64| {
+        for p in positions {
+            *p = p.map(|v| v * factor);
+        }
+    };
+    // Les degrés s'échangent en radians.
+    if from.is_latlong() {
+        scale(positions, 1f64.to_radians());
+    }
+    if transform(from, to, &mut Each(positions)).is_err() {
+        positions.fill([f64::NAN; 2]);
+    }
+    if to.is_latlong() {
+        scale(positions, 1f64.to_degrees());
+    }
+}
+
+/// Vers des longitudes et latitudes en degrés (WGS 84). `NaN` si la position n'a pas de sens.
+pub fn to_degrees(crs: Crs, positions: &mut [Position]) {
+    if crs == Crs::LAMBERT_93 {
+        convert(&LAMBERT_93, &WGS_84, positions);
+    } else if !crs.is_wgs84() {
+        match table_projection(crs.0) {
+            Some(source) => convert(&source, &WGS_84, positions),
+            None => positions.fill([f64::NAN; 2]),
+        }
+    }
+}
+
+/// Inverse de [`to_degrees`].
+pub(crate) fn from_degrees(crs: Crs, positions: &mut [Position]) {
+    if crs == Crs::LAMBERT_93 {
+        convert(&WGS_84, &LAMBERT_93, positions);
+    } else if let (false, Some(target)) = (crs.is_wgs84(), table_projection(crs.0)) {
+        convert(&WGS_84, &target, positions);
+    }
+}
+
+/// Position placée dans le monde de la carte.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub world: [f64; 2],
+    /// Côtés de la carte dépassés, un bit pour chacun. La position est alors ramenée au bord.
+    beyond: u8,
+}
+
+impl Placed {
+    pub fn is_visible(self) -> bool {
+        self.beyond == 0
+    }
+
+    /// Le trait entre deux positions longerait le bord de la carte : il ne représente rien.
+    pub fn both_beyond(self, other: Self) -> bool {
+        self.beyond & other.beyond != 0
+    }
+}
+
+/// Place les positions d'une couche sur la carte.
+pub struct Placer {
+    source: Crs,
+    projection: Option<Proj>,
+    target: Projection,
+}
+
+impl Placer {
+    pub fn new(source: Crs, target: Projection) -> Self {
+        Self {
+            source,
+            // Préparée une fois pour toutes les positions de la couche.
+            projection: (!source.is_wgs84())
+                .then(|| table_projection(source.0))
+                .flatten(),
+            target,
+        }
+    }
+
+    /// Les positions qui n'ont pas de sens dans ce système sont abandonnées.
+    pub fn place(&self, positions: &[Position]) -> Vec<Placed> {
+        if self.is_direct(positions) {
+            let placed = |p: &Position| Placed {
+                world: lambert_to_world(*p),
+                beyond: 0,
+            };
+            return positions.iter().map(placed).collect();
+        }
+        let mut degrees = positions.to_vec();
+        if let Some(source) = &self.projection {
+            convert(source, &WGS_84, &mut degrees);
+        }
+        degrees.retain(|p| p.iter().all(|v| v.is_finite()));
+        let [west, south, east, north] = self.target.domain();
+        let beyond: Vec<u8> = degrees
+            .iter_mut()
+            .map(|p| {
+                let [lon, lat] = *p;
+                *p = [lon.clamp(west, east), lat.clamp(south, north)];
+                u8::from(lon < west - TOLERANCE)
+                    | u8::from(lon > east + TOLERANCE) << 1
+                    | u8::from(lat < south - TOLERANCE) << 2
+                    | u8::from(lat > north + TOLERANCE) << 3
+            })
+            .collect();
+        self.target.place(&mut degrees);
+        degrees
+            .into_iter()
+            .zip(beyond)
+            .map(|(world, beyond)| Placed { world, beyond })
+            .collect()
+    }
+
+    /// Du Lambert 93 sur une carte en Lambert 93 : rien à convertir.
+    fn is_direct(&self, positions: &[Position]) -> bool {
+        let [xs, ys] = LAMBERT_AREA;
+        self.target == Projection::Lambert93
+            && self.source.is_lambert93()
+            && positions
+                .iter()
+                .all(|[x, y]| (xs[0]..xs[1]).contains(x) && (ys[0]..ys[1]).contains(y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crs(code: u16) -> Crs {
+        Crs::from_code(code).unwrap_or_else(|| panic!("{code} inconnu"))
+    }
+
+    /// Positions de référence calculées avec PROJ 9 (`cs2cs`), indépendant de proj4rs.
+    #[test]
+    fn agrees_with_proj() {
+        let references = [
+            (2154, [3.0, 46.5], [700_000.0, 6_600_000.0]),
+            (2154, [5.4, 43.9], [892_802.901_3, 6_314_151.861_0]),
+            (9794, [2.2945, 48.8584], [648_237.301_5, 6_862_271.681_6]),
+            (2154, [9.45, 42.7], [1_228_546.045_3, 6_199_420.644_0]),
+            (2154, [-4.5, 48.4], [145_709.788_9, 6_837_422.082_6]),
+            (3942, [9.45, 42.7], [2_227_985.225_0, 1_297_646.976_8]),
+            (3944, [5.4, 43.9], [1_892_774.512_8, 3_191_694.750_6]),
+            (9844, [5.4, 43.9], [1_892_774.512_8, 3_191_694.750_6]),
+            (3950, [2.2945, 48.8584], [1_648_226.108_0, 9_073_280.151_2]),
+            (3035, [5.4, 43.9], [3_950_828.711_7, 2_321_409.045_2]),
+            (32631, [5.4, 43.9], [692_743.004_6, 4_863_566.122_9]),
+            (5490, [-61.5, 16.2], [660_342.312_4, 1_791_644.131_5]),
+            (2972, [-52.3, 4.9], [355_855.438_4, 541_750.163_6]),
+            (2975, [55.5, -21.1], [344_197.575_4, 7_666_050.711_0]),
+            (4471, [45.2, -12.8], [521_705.548_0, 8_584_972.962_5]),
+        ];
+        for (code, degrees, projected) in references {
+            let mut position = [projected];
+            to_degrees(crs(code), &mut position);
+            let error = position[0].map(|v| v);
+            let meters = (error[0] - degrees[0]).hypot(error[1] - degrees[1]) * 111_320.0;
+            assert!(meters < 0.001, "{code} : {meters} m");
+        }
+    }
+
+    /// Sans la grille de l'IGN, l'ancien système français reste à quelques mètres.
+    #[test]
+    fn the_old_french_system_is_a_few_meters_off() {
+        for (degrees, projected) in [
+            ([2.2945, 48.8584], [596_916.022_6, 2_428_896.926_1]),
+            ([5.4, 43.9], [846_336.675_9, 1_882_404.806_1]),
+        ] {
+            let mut position = [projected];
+            to_degrees(crs(27572), &mut position);
+            let [lon, lat] = position[0];
+            let meters = (lon - degrees[0]).hypot(lat - degrees[1]) * 111_320.0;
+            assert!(meters < 8.0, "{meters} m");
+        }
+    }
+
+    #[test]
+    fn reads_the_usual_names() {
+        for name in [
+            "EPSG:2154",
+            "epsg:2154",
+            "urn:ogc:def:crs:EPSG::2154",
+            "http://www.opengis.net/def/crs/EPSG/0/2154",
+        ] {
+            assert_eq!(Crs::from_name(name), Some(Crs::LAMBERT_93), "{name}");
+        }
+        let crs84 = "urn:ogc:def:crs:OGC:1.3:CRS84";
+        assert_eq!(Crs::from_name(crs84), Some(Crs::WGS_84));
+        // Inconnu, trop grand, altitudes seules (IGN69) et coordonnées géocentriques.
+        for name in [
+            "",
+            "Lambert 93",
+            "EPSG:1",
+            "ESRI:102110",
+            "EPSG:5720",
+            "EPSG:4978",
+        ] {
+            assert_eq!(Crs::from_name(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn finds_a_system_by_name_or_code() {
+        let codes = |text| -> Vec<u16> { Crs::search(text).iter().map(|c| c.code()).collect() };
+        assert_eq!(codes("2154")[0], 2154);
+        assert_eq!(codes(" lambert-93")[0], 2154);
+        assert!(codes("Lambert 93").contains(&9794));
+        assert_eq!(codes("rgf93 cc44")[0], 3944);
+        assert!(codes("utm 20n").contains(&5490));
+        assert!(codes("zzz").is_empty());
+        assert!(codes("utm").len() <= MAX_RESULTS);
+        assert_eq!(crs(9844).name(), "RGF93 v2b / CC44");
+        assert_eq!(crs(4326).name(), "WGS 84");
+    }
+
+    #[test]
+    fn suggests_from_the_coordinates() {
+        let first = |position| {
+            Crs::suggest([position].into_iter())
+                .first()
+                .map(|c| c.code())
+        };
+        assert_eq!(first([5.4, 43.9]), Some(4326));
+        assert_eq!(first([892_390.2, 6_313_510.1]), Some(2154));
+        assert_eq!(first([1_892_774.5, 3_191_694.7]), Some(3944));
+        assert_eq!(first([846_336.6, 1_882_404.8]), Some(27572));
+        assert_eq!(first([344_197.5, 7_666_050.7]), Some(2975));
+        assert_eq!(first([1e9, 1e9]), None);
+        assert!(Crs::suggest(std::iter::empty()).is_empty());
+    }
+
+    #[test]
+    fn the_same_place_from_any_system() {
+        let place = |code, position, target| {
+            let placed = Placer::new(crs(code), target).place(&[position]);
+            assert!(placed[0].is_visible());
+            placed[0].world
+        };
+        for target in [
+            Projection::WebMercator,
+            Projection::Wgs84,
+            Projection::Lambert93,
+        ] {
+            let expected = target.to_world(5.4, 43.9);
+            for (code, position) in [
+                (4326, [5.4, 43.9]),
+                (2154, [892_802.901_3, 6_314_151.861_0]),
+                (3944, [1_892_774.512_8, 3_191_694.750_6]),
+            ] {
+                let [x, y] = place(code, position, target);
+                let error = (x - expected[0]).hypot(y - expected[1]) * 4e7;
+                assert!(error < 0.01, "{code} vers {target:?} : {error} m");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_off_the_map_stays_at_the_edge() {
+        let positions = [[55.5, -21.1], [45.0, -12.0], [5.4, 43.9], [120.0, 30.0]];
+        let placer = Placer::new(Crs::WGS_84, Projection::Lambert93);
+        let [reunion, mayotte, apt, china] = placer.place(&positions)[..] else {
+            panic!("une position a disparu");
+        };
+        assert!(apt.is_visible() && !reunion.is_visible() && !china.is_visible());
+        assert!(reunion.both_beyond(mayotte));
+        assert!(!reunion.both_beyond(china) && !reunion.both_beyond(apt));
+        // Des coordonnées absurdes sont abandonnées.
+        let placer = Placer::new(crs(32631), Projection::WebMercator);
+        assert!(placer.place(&[[f64::NAN, 0.0], [1e300, 1e300]]).is_empty());
+    }
+}

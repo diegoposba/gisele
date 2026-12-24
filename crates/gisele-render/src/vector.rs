@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use earcut::Earcut;
 use gisele_core::camera::{GroundView, to_fixed};
-use gisele_core::layer::{Position, VectorData, to_world};
+use gisele_core::crs::{Placed, Placer};
+use gisele_core::layer::{VectorData, WorldBounds};
 
 use crate::{DEPTH_FORMAT, srgb_to_linear};
 
@@ -34,12 +35,15 @@ pub struct LayerMesh {
     outlines: Vec<u8>,
     lines: Vec<u8>,
     points: Vec<u8>,
+    /// Emprise dans le monde de la carte. `None` : toute la couche est hors de la carte.
+    pub bounds: Option<WorldBounds>,
 }
 
 impl LayerMesh {
     /// `None` si la couche dépasse ce qu'une carte graphique accepte en un bloc.
-    pub fn new(data: &VectorData) -> Option<Self> {
+    pub fn new(data: &VectorData, placer: &Placer) -> Option<Self> {
         let mut mesh = Self {
+            bounds: None,
             vertices: Vec::new(),
             indices: Vec::new(),
             outlines: Vec::new(),
@@ -52,7 +56,8 @@ impl LayerMesh {
             let mut corners: Vec<[f64; 2]> = Vec::new();
             let mut holes: Vec<u32> = Vec::new();
             for (i, ring) in rings.iter().enumerate() {
-                add_segments(&mut mesh.outlines, ring, true);
+                let ring = mesh.place(placer, ring);
+                add_segments(&mut mesh.outlines, &ring, true);
                 // Le dernier sommet répète le premier : inutile pour les triangles.
                 let ring = match ring.as_slice() {
                     [start @ .., last] if start.first() == Some(last) => start,
@@ -64,7 +69,7 @@ impl LayerMesh {
                     }
                     holes.push(corners.len() as u32);
                 }
-                corners.extend(ring.iter().map(|p| to_world(*p)));
+                corners.extend(ring.iter().map(|p| p.world));
             }
             earcut.earcut(corners.iter().copied(), &holes, &mut triangles);
             let first = (mesh.vertices.len() / 8) as u32;
@@ -79,12 +84,28 @@ impl LayerMesh {
             }
         }
         for line in &data.lines {
-            add_segments(&mut mesh.lines, line, false);
+            let line = mesh.place(placer, line);
+            add_segments(&mut mesh.lines, &line, false);
         }
-        for point in &data.points {
-            push(&mut mesh.points, to_fixed(to_world(*point)));
+        let points = mesh.place(placer, &data.points);
+        for point in points.into_iter().filter(|p| p.is_visible()) {
+            push(&mut mesh.points, to_fixed(point.world));
         }
         (!mesh.is_too_large()).then_some(mesh)
+    }
+
+    /// Place des positions sur la carte et agrandit l'emprise si l'une d'elles s'y voit.
+    fn place(&mut self, placer: &Placer, positions: &[[f64; 2]]) -> Vec<Placed> {
+        let placed = placer.place(positions);
+        if placed.iter().any(|p| p.is_visible()) {
+            let bounds = placed.iter().map(|p| WorldBounds::point(p.world));
+            self.bounds = self
+                .bounds
+                .into_iter()
+                .chain(bounds)
+                .reduce(WorldBounds::union);
+        }
+        placed
     }
 
     fn is_too_large(&self) -> bool {
@@ -104,16 +125,20 @@ fn push<const N: usize>(bytes: &mut Vec<u8>, values: [u32; N]) {
     bytes.extend(values.into_iter().flat_map(u32::to_le_bytes));
 }
 
-fn add_segments(bytes: &mut Vec<u8>, line: &[Position], closed: bool) {
-    let fixed: Vec<[u32; 2]> = line.iter().map(|p| to_fixed(to_world(*p))).collect();
-    for pair in fixed.windows(2) {
-        let ([ax, ay], [bx, by]) = (pair[0], pair[1]);
-        push(bytes, [ax, ay, bx, by]);
+fn add_segments(bytes: &mut Vec<u8>, line: &[Placed], closed: bool) {
+    let mut add = |a: Placed, b: Placed| {
+        if !a.both_beyond(b) {
+            let ([ax, ay], [bx, by]) = (to_fixed(a.world), to_fixed(b.world));
+            push(bytes, [ax, ay, bx, by]);
+        }
+    };
+    for pair in line.windows(2) {
+        add(pair[0], pair[1]);
     }
-    if let (true, Some([ax, ay]), Some([bx, by])) = (closed, fixed.last(), fixed.first())
-        && (ax, ay) != (bx, by)
+    if let (true, Some(last), Some(first)) = (closed, line.last(), line.first())
+        && to_fixed(last.world) != to_fixed(first.world)
     {
-        push(bytes, [*ax, *ay, *bx, *by]);
+        add(*last, *first);
     }
 }
 

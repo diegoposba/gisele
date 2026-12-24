@@ -1,5 +1,11 @@
 //! Tuiles du découpage web standard (z/x/y, origine en haut à gauche).
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::layer::WorldBounds;
+use crate::projection::{Projection, mercator_to_lon_lat};
+
 /// Côté d'une tuile, en pixels logiques.
 pub const TILE_SIZE: f64 = 256.0;
 
@@ -32,6 +38,75 @@ impl TileId {
         let x = f64::from(self.x) / n - f64::from(ancestor.x);
         let y = f64::from(self.y) / n - f64::from(ancestor.y);
         [x, y, x + 1.0 / n, y + 1.0 / n].map(|v| v as f32)
+    }
+}
+
+/// Forme d'une tuile sur la carte. Les tuiles sont faites pour le Web Mercator : dans une autre
+/// projection, elles sont découpées en facettes, chacune replacée au bon endroit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TileShape {
+    /// Nombre de facettes par côté : 1 ou un nombre pair, pour pouvoir couper une tuile en quatre.
+    pub cells: usize,
+    /// Coins des facettes dans le monde, ligne par ligne depuis le nord-ouest.
+    pub points: Vec<[f64; 2]>,
+    pub bounds: WorldBounds,
+}
+
+impl TileShape {
+    pub fn new(projection: Projection, id: TileId) -> Self {
+        // Assez de facettes pour que l'écart reste bien inférieur au pixel.
+        let cells = match (projection, id.z) {
+            (Projection::WebMercator, _) => 1,
+            (_, 0..4) => 16,
+            (_, 4..7) => 8,
+            (_, 7..10) => 4,
+            _ => 2,
+        };
+        // Un même bord donne toujours le même nombre : les tuiles voisines se touchent exactement.
+        let n = f64::from(id.z).exp2();
+        let along = |start: u32, i: usize| (f64::from(start) + i as f64 / cells as f64) / n;
+        let mut points: Vec<[f64; 2]> = (0..=cells)
+            .flat_map(|j| (0..=cells).map(move |i| [i, j]))
+            .map(|[i, j]| [along(id.x, i), along(id.y, j)])
+            .collect();
+        if projection != Projection::WebMercator {
+            for p in &mut points {
+                let (lon, lat) = mercator_to_lon_lat(*p);
+                *p = [lon, lat];
+            }
+            projection.place(&mut points);
+        }
+        let bounds = points.iter().map(|p| WorldBounds::point(*p));
+        Self {
+            cells,
+            bounds: bounds
+                .reduce(WorldBounds::union)
+                .expect("quatre coins au moins"),
+            points,
+        }
+    }
+}
+
+/// Formes déjà calculées, pour la projection en cours.
+#[derive(Debug, Default)]
+pub struct TileShapes {
+    projection: Projection,
+    shapes: HashMap<TileId, Arc<TileShape>>,
+}
+
+impl TileShapes {
+    /// Au-delà, on repart de zéro : les recalculer prend quelques millisecondes.
+    const LIMIT: usize = 4000;
+
+    pub fn get(&mut self, projection: Projection, id: TileId) -> Arc<TileShape> {
+        if self.projection != projection || self.shapes.len() >= Self::LIMIT {
+            self.projection = projection;
+            self.shapes.clear();
+        }
+        let shape = self.shapes.entry(id);
+        shape
+            .or_insert_with(|| Arc::new(TileShape::new(projection, id)))
+            .clone()
     }
 }
 

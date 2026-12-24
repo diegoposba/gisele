@@ -1,12 +1,14 @@
 //! Couches ouvertes par l'utilisateur : lecture hors du fil de rendu, et liste pour l'interface.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
-use gisele_core::layer::{GeometryKind, WorldBounds};
+use gisele_core::crs::{Crs, Placer};
+use gisele_core::layer::{GeometryKind, VectorData};
+use gisele_core::projection::Projection;
 use gisele_io::{EXTENSIONS, read_file};
 use gisele_render::LayerMesh;
 use serde::Serialize;
@@ -29,6 +31,7 @@ const COLORS: [[u8; 3]; 8] = [
 
 /// Ce que l'interface sait d'une couche.
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LayerInfo {
     pub id: u32,
     pub name: String,
@@ -36,6 +39,47 @@ pub struct LayerInfo {
     pub kind: GeometryKind,
     pub features: usize,
     pub visible: bool,
+    /// Code EPSG de ses coordonnées.
+    pub crs: u16,
+    /// Rien de la couche ne tient sur la carte, dans la projection en cours.
+    pub off_map: bool,
+    /// Géométries dans leur système d'origine, partagées avec les copies de la couche.
+    #[serde(skip)]
+    data: Arc<VectorData>,
+}
+
+/// Fichier lu, dont il faut demander le système de coordonnées.
+#[derive(Debug, Clone, Serialize)]
+pub struct UnplacedFile {
+    pub id: u32,
+    pub file: String,
+    #[serde(skip)]
+    name: String,
+    #[serde(skip)]
+    data: Arc<VectorData>,
+}
+
+/// Système de coordonnées proposé par l'interface.
+#[derive(Debug, Clone, Serialize)]
+pub struct CrsInfo {
+    pub code: u16,
+    pub name: String,
+}
+
+impl From<Crs> for CrsInfo {
+    fn from(crs: Crs) -> Self {
+        Self {
+            code: crs.code(),
+            name: crs.name(),
+        }
+    }
+}
+
+/// Ce que l'on sait du système d'une couche, ou d'un fichier en attente.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CrsHints {
+    current: Option<CrsInfo>,
+    suggested: Vec<CrsInfo>,
 }
 
 /// Liste envoyée à l'interface à chaque changement.
@@ -43,8 +87,10 @@ pub struct LayerInfo {
 pub struct LayerList {
     /// De bas en haut, comme elles sont dessinées.
     pub layers: Vec<LayerInfo>,
-    /// Fichiers en attente ou en cours de lecture.
+    /// Fichiers à lire et couches à replacer, en attente ou en cours.
     pub loading: usize,
+    /// Fichiers dont il faut demander le système de coordonnées.
+    pub unplaced: Vec<UnplacedFile>,
 }
 
 /// Déplace un élément à un rang, compté une fois l'élément retiré. Au-delà de la fin : en dernier.
@@ -86,8 +132,11 @@ pub struct Layers {
     list: Mutex<LayerList>,
     /// Prochain identifiant. Celui d'une couche retirée ne sert plus jamais.
     next_id: AtomicU32,
-    /// Une seule lecture à la fois : l'ordre des couches et la mémoire restent maîtrisés.
-    reading: Mutex<()>,
+    /// Un seul travail à la fois : l'ordre des couches et la mémoire restent maîtrisés.
+    /// Contient la projection dans laquelle les couches sont placées.
+    work: Mutex<Projection>,
+    /// Dernière projection demandée, pour ignorer celles qu'elle remplace.
+    wanted: Mutex<Projection>,
 }
 
 /// Fichier qui n'a pas pu être ouvert. L'interface traduit le code.
@@ -97,22 +146,15 @@ struct LayerError {
     code: &'static str,
 }
 
-struct Loaded {
-    kind: GeometryKind,
-    features: usize,
-    bounds: WorldBounds,
-    mesh: LayerMesh,
+/// Prépare les géométries d'une couche pour la carte. Des données très abîmées ne doivent pas
+/// laisser l'attente affichée pour toujours.
+fn prepare(data: &VectorData, crs: Crs, map: Projection) -> Result<LayerMesh, &'static str> {
+    let work = || LayerMesh::new(data, &Placer::new(crs, map)).ok_or("too_large");
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err("content"))
 }
 
-fn load(path: &Path) -> Result<Loaded, &'static str> {
-    let data = read_file(path).map_err(|e| e.code())?;
-    let (kind, bounds) = data.kind().zip(data.world_bounds()).ok_or("empty")?;
-    Ok(Loaded {
-        kind,
-        features: data.features,
-        bounds,
-        mesh: LayerMesh::new(&data).ok_or("too_large")?,
-    })
+fn report(app: &AppHandle, file: String, code: &'static str) {
+    let _ = app.emit("layer-error", LayerError { file, code });
 }
 
 impl Layers {
@@ -128,6 +170,22 @@ impl Layers {
         };
         let _ = app.emit("layers-changed", list);
         result
+    }
+
+    /// Système actuel d'une couche, et systèmes probables d'après ses coordonnées.
+    pub fn crs_hints(&self, id: u32) -> CrsHints {
+        let LayerList {
+            layers, unplaced, ..
+        } = self.list();
+        let layer = layers.into_iter().find(|l| l.id == id);
+        let current = layer.as_ref().and_then(|l| Crs::from_code(l.crs));
+        let waiting = unplaced.into_iter().find(|f| f.id == id);
+        let data = layer.map(|l| l.data).or(waiting.map(|f| f.data));
+        let suggested = data.map(|data| Crs::suggest(data.positions()));
+        CrsHints {
+            current: current.map(CrsInfo::from),
+            suggested: suggested.into_iter().flatten().map(CrsInfo::from).collect(),
+        }
     }
 
     fn new_id(&self) -> u32 {
@@ -179,59 +237,174 @@ impl Layers {
     }
 }
 
-/// Lit des fichiers en arrière-plan et les ajoute à la carte.
+/// Travail long, à l'écart du fil principal et de celui du rendu. `work` reçoit la projection
+/// des couches, qu'il peut changer.
+fn in_background(
+    app: AppHandle,
+    steps: usize,
+    work: impl FnOnce(&AppHandle, &Layers, &mut Projection) + Send + 'static,
+) {
+    thread::spawn(move || {
+        let layers = app.state::<Layers>();
+        layers.change(&app, |list| list.loading += steps);
+        let mut projection = layers.work.lock().unwrap();
+        work(&app, &layers, &mut projection);
+    });
+}
+
+/// Lit des fichiers et les ajoute à la carte.
 pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
-    thread::spawn(move || {
-        let layers = app.state::<Layers>();
-        layers.change(&app, |list| list.loading += paths.len());
-        let _one_at_a_time = layers.reading.lock().unwrap();
+    in_background(app, paths.len(), move |app, layers, projection| {
         let mut added = Vec::new();
         for path in &paths {
-            // Un fichier très abîmé ne doit pas laisser l'attente affichée pour toujours.
-            let loaded = catch_unwind(AssertUnwindSafe(|| load(path))).unwrap_or(Err("content"));
-            match loaded {
-                Ok(loaded) => added.push(add(&app, &layers, path, loaded)),
-                Err(code) => {
-                    let file = path.file_name().unwrap_or_default().to_string_lossy();
-                    let error = LayerError {
-                        file: file.into_owned(),
-                        code,
-                    };
-                    let _ = app.emit("layer-error", error);
-                }
+            let read = catch_unwind(AssertUnwindSafe(|| read_file(path)));
+            let dataset = read.map_or(Err("content"), |read| read.map_err(|e| e.code()));
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            let unplaced = |data| UnplacedFile {
+                id: layers.new_id(),
+                file: file.clone().into_owned(),
+                name: name.into_owned(),
+                data: Arc::new(data),
+            };
+            match dataset.map(|d| (d.crs, unplaced(d.data))) {
+                Ok((Some(crs), file)) => added.extend(add(app, layers, file, crs, *projection)),
+                Ok((None, file)) => layers.change(app, |list| list.unplaced.push(file)),
+                Err(code) => report(app, file.into_owned(), code),
             }
-            layers.change(&app, |list| list.loading -= 1);
+            layers.change(app, |list| list.loading -= 1);
         }
-        // L'interface connaît la place prise par ses panneaux : c'est elle qui demande le cadrage.
-        if !added.is_empty() {
-            let _ = app.emit("layers-added", added);
-        }
+        show(app, added);
     });
 }
 
-fn add(app: &AppHandle, layers: &Layers, path: &Path, loaded: Loaded) -> u32 {
-    let name = path.file_stem().unwrap_or_default().to_string_lossy();
-    layers.change(app, |list| {
-        let id = layers.new_id();
-        let color = COLORS[id as usize % COLORS.len()];
-        app.state::<MapView>().send(Message::AddLayer {
-            id,
-            color,
-            bounds: loaded.bounds,
-            mesh: loaded.mesh,
+/// Réponse à la question posée pour un fichier sans système connu. `None` : on l'abandonne.
+pub fn place_file(app: AppHandle, id: u32, crs: Option<Crs>) {
+    let layers = app.state::<Layers>();
+    let file = layers.change(&app, |list| {
+        let rank = list.unplaced.iter().position(|f| f.id == id)?;
+        Some(list.unplaced.remove(rank))
+    });
+    if let Some((file, crs)) = file.zip(crs) {
+        in_background(app.clone(), 1, move |app, layers, projection| {
+            let added = add(app, layers, file, crs, *projection);
+            layers.change(app, |list| list.loading -= 1);
+            show(app, added.into_iter().collect());
         });
+    }
+}
+
+/// Corrige le système d'une couche mal placée. Le fichier n'est pas modifié.
+pub fn set_crs(app: AppHandle, id: u32, crs: Crs) {
+    in_background(app, 1, move |app, layers, projection| {
+        let layer = layers.list().layers.into_iter().find(|l| l.id == id);
+        if let Some(layer) = layer {
+            match prepare(&layer.data, crs, *projection) {
+                Ok(mesh) => layers.change(app, |list| {
+                    if let Some(rank) = list.rank(id) {
+                        list.layers[rank].crs = crs.code();
+                        list.layers[rank].off_map = mesh.bounds.is_none();
+                        let message = Message::ReplaceLayer { id, mesh };
+                        app.state::<MapView>().send(message);
+                    }
+                }),
+                Err(code) => report(app, layer.name, code),
+            }
+        }
+        layers.change(app, |list| list.loading -= 1);
+        show(app, vec![id]);
+    });
+}
+
+/// Change la projection de la carte : toutes les couches sont replacées, puis montrées d'un coup.
+pub fn set_projection(app: AppHandle, projection: Projection) {
+    *app.state::<Layers>().wanted.lock().unwrap() = projection;
+    in_background(app, 1, |app, layers, current| {
+        let projection = *layers.wanted.lock().unwrap();
+        if projection != *current {
+            match reproject(app, layers, projection) {
+                Ok(()) => *current = projection,
+                Err((name, code)) => report(app, name, code),
+            }
+        }
+        layers.change(app, |list| list.loading -= 1);
+    });
+}
+
+fn reproject(
+    app: &AppHandle,
+    layers: &Layers,
+    projection: Projection,
+) -> Result<(), (String, &'static str)> {
+    // Une couche et ses copies partagent leurs géométries : un seul calcul suffit.
+    let same = |a: &LayerInfo, b: &LayerInfo| Arc::ptr_eq(&a.data, &b.data) && a.crs == b.crs;
+    let mut models: Vec<LayerInfo> = Vec::new();
+    for layer in layers.list().layers {
+        if !models.iter().any(|model| same(model, &layer)) {
+            models.push(layer);
+        }
+    }
+    let mut meshes: Vec<(Vec<u32>, LayerMesh)> = Vec::new();
+    for model in &models {
+        let crs = Crs::from_code(model.crs).ok_or((model.name.clone(), "content"))?;
+        let mesh = prepare(&model.data, crs, projection);
+        meshes.push((Vec::new(), mesh.map_err(|code| (model.name.clone(), code))?));
+    }
+    layers.change(app, |list| {
+        // Des couches ont pu être copiées ou retirées pendant le calcul.
+        for layer in &mut list.layers {
+            if let Some(rank) = models.iter().position(|model| same(model, layer)) {
+                meshes[rank].0.push(layer.id);
+                layer.off_map = meshes[rank].1.bounds.is_none();
+            }
+        }
+        app.state::<MapView>()
+            .send(Message::SetProjection { projection, meshes });
+    });
+    Ok(())
+}
+
+/// L'interface connaît la place prise par ses panneaux : c'est elle qui demande le cadrage.
+fn show(app: &AppHandle, ids: Vec<u32>) {
+    if !ids.is_empty() {
+        let _ = app.emit("layers-added", ids);
+    }
+}
+
+fn add(
+    app: &AppHandle,
+    layers: &Layers,
+    file: UnplacedFile,
+    crs: Crs,
+    projection: Projection,
+) -> Option<u32> {
+    let mesh = match prepare(&file.data, crs, projection) {
+        Ok(mesh) => mesh,
+        Err(code) => {
+            report(app, file.file, code);
+            return None;
+        }
+    };
+    let UnplacedFile { id, name, data, .. } = file;
+    let color = COLORS[id as usize % COLORS.len()];
+    layers.change(app, |list| {
         list.layers.push(LayerInfo {
             id,
-            name: name.into_owned(),
+            name,
             color,
-            kind: loaded.kind,
-            features: loaded.features,
+            kind: data.kind()?,
+            features: data.features,
             visible: true,
+            crs: crs.code(),
+            off_map: mesh.bounds.is_none(),
+            data,
         });
-        id
+        app.state::<MapView>()
+            .send(Message::AddLayer { id, color, mesh });
+        Some(id)
     })
 }
 
@@ -257,6 +430,9 @@ mod tests {
             kind: GeometryKind::Polygons,
             features: 151,
             visible: true,
+            crs: 2154,
+            off_map: false,
+            data: Arc::default(),
         }
     }
 
@@ -264,7 +440,7 @@ mod tests {
         let layers = names.iter().zip(0..).map(|(name, id)| layer(id, name));
         LayerList {
             layers: layers.collect(),
-            loading: 0,
+            ..LayerList::default()
         }
     }
 
@@ -312,8 +488,14 @@ mod tests {
         let list = LayerList {
             layers: vec![layer(0, "communes")],
             loading: 1,
+            unplaced: vec![UnplacedFile {
+                id: 1,
+                file: "cc44.geojson".into(),
+                name: "cc44".into(),
+                data: Arc::default(),
+            }],
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true}],"loading":1}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true,"crs":2154,"offMap":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}]}"#;
         assert_eq!(serde_json::to_string(&list).unwrap(), expected);
     }
 }
