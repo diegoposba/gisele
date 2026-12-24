@@ -175,6 +175,12 @@ impl Layers {
         self.list.lock().unwrap().clone()
     }
 
+    /// La carte ne se cadre que sur les premières couches ouvertes : ensuite, la vue de
+    /// l'utilisateur ne bouge plus toute seule.
+    fn none_yet(&self) -> bool {
+        self.list.lock().unwrap().layers.is_empty()
+    }
+
     /// Modifie la liste, puis prévient l'interface.
     fn change<T>(&self, app: &AppHandle, change: impl FnOnce(&mut LayerList) -> T) -> T {
         let (result, list) = {
@@ -277,6 +283,7 @@ pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
         return;
     }
     in_background(app, paths.len(), move |app, layers, projection| {
+        let zoom = layers.none_yet();
         let mut added = Vec::new();
         for path in paths {
             let text = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into();
@@ -299,7 +306,7 @@ pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
             }
             layers.change(app, |list| list.loading -= 1);
         }
-        show(app, added);
+        show(app, added, zoom);
     });
 }
 
@@ -322,6 +329,7 @@ pub fn open_tables(app: AppHandle, id: u32, ranks: &[usize]) {
         return;
     }
     in_background(app.clone(), chosen.len(), move |app, layers, projection| {
+        let zoom = layers.none_yet();
         let mut added = Vec::new();
         for table in chosen {
             let label = format!("{file}, {}", table.name);
@@ -334,7 +342,7 @@ pub fn open_tables(app: AppHandle, id: u32, ranks: &[usize]) {
             }
             layers.change(app, |list| list.loading -= 1);
         }
-        show(app, added);
+        show(app, added, zoom);
     });
 }
 
@@ -388,9 +396,10 @@ pub fn place_file(app: AppHandle, id: u32, crs: Option<Crs>) {
     });
     if let Some((file, crs)) = file.zip(crs) {
         in_background(app.clone(), 1, move |app, layers, projection| {
+            let zoom = layers.none_yet();
             let added = add(app, layers, file, crs, *projection);
             layers.change(app, |list| list.loading -= 1);
-            show(app, added.into_iter().collect());
+            show(app, added.into_iter().collect(), zoom);
         });
     }
 }
@@ -413,7 +422,7 @@ pub fn set_crs(app: AppHandle, id: u32, crs: Crs) {
             }
         }
         layers.change(app, |list| list.loading -= 1);
-        show(app, vec![id]);
+        show(app, vec![id], true);
     });
 }
 
@@ -465,10 +474,17 @@ fn reproject(
     Ok(())
 }
 
-/// L'interface connaît la place prise par ses panneaux : c'est elle qui demande le cadrage.
-fn show(app: &AppHandle, ids: Vec<u32>) {
+/// Couches ajoutées ou replacées : l'interface choisit la dernière et, avec `zoom`, cadre la carte.
+/// Elle connaît la place prise par ses panneaux.
+#[derive(Debug, Clone, Serialize)]
+struct Added {
+    ids: Vec<u32>,
+    zoom: bool,
+}
+
+fn show(app: &AppHandle, ids: Vec<u32>, zoom: bool) {
     if !ids.is_empty() {
-        let _ = app.emit("layers-added", ids);
+        let _ = app.emit("layers-added", Added { ids, zoom });
     }
 }
 
