@@ -6,6 +6,7 @@
   let { selected }: { selected: BasemapId } = $props();
 
   let open = $state(false);
+  let picker = $state<HTMLElement>();
   let trigger = $state<HTMLButtonElement>();
   const current = $derived(basemaps.find(({ id }) => id === selected) ?? basemaps[0]);
 
@@ -17,6 +18,11 @@
   function choose(id: BasemapId) {
     showBasemap(id !== 'none');
     close();
+  }
+
+  /** Un clic ailleurs, sur la carte par exemple, referme le choix. */
+  function pointerdown(event: PointerEvent) {
+    if (open && !picker?.contains(event.target as Node)) open = false;
   }
 
   function keydown(event: KeyboardEvent) {
@@ -33,8 +39,10 @@
   </span>
 {/snippet}
 
+<svelte:window onpointerdown={pointerdown} />
+
 <!-- svelte-ignore a11y_no_static_element_interactions (Échap seulement, les boutons font le reste) -->
-<div class="picker" onkeydown={keydown}>
+<div bind:this={picker} class="picker" onkeydown={keydown}>
   <button
     bind:this={trigger}
     class="current"
@@ -51,7 +59,7 @@
   </button>
 
   {#if open}
-    <div id="basemap-choices" class="choices" role="group" aria-label={m.basemap_title()}>
+    <div id="basemap-choices" class="panel choices" role="group" aria-label={m.basemap_title()}>
       {#each basemaps as basemap (basemap.id)}
         <button aria-pressed={basemap.id === selected} onclick={() => choose(basemap.id)}>
           {@render thumbnail(basemap)}
@@ -65,6 +73,7 @@
 
 <style>
   .picker {
+    position: relative;
     flex: none;
     border-top: 1px solid var(--couleur-filet);
   }
@@ -100,11 +109,11 @@
     height: 8px;
     border: solid var(--couleur-texte-2);
     border-width: 0 2px 2px 0;
-    transform: translateY(-2px) rotate(45deg);
+    transform: rotate(-45deg);
   }
 
   [aria-expanded='true'] .chevron {
-    transform: translateY(2px) rotate(225deg);
+    transform: rotate(135deg);
   }
 
   /* Double contour : un vide de la couleur du panneau, puis un trait.
@@ -135,11 +144,20 @@
     width: 1024%;
   }
 
+  /* À droite du panneau, aligné sur le bas du bouton : rien ne bouge à l'ouverture.
+     La hauteur s'arrête sous la barre, même quand le panneau est court. */
   .choices {
+    position: absolute;
+    bottom: 0;
+    left: calc(100% + 8px);
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 14px 8px;
-    padding: 6px 14px 16px;
+    width: 320px;
+    max-height: 230px;
+    padding: 14px;
+    overflow: auto;
+    scrollbar-width: thin;
   }
 
   .choices button {
