@@ -108,7 +108,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Barre de raccourcis : on peut l'épingler pour la garder ouverte.
   - Petite fenêtre : le dernier emplacement devient un bouton à trois points, qui déroule vers le bas les icônes qui ne tiennent pas.
   - Panneaux de droite : les actions d'une couche passent par le clic droit, seule la symbologie ouvre un panneau. Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
-  - Mention d'OpenStreetMap : complète sous les choix de fond de carte, et non dans la barre du bas. Ses règles interdisent de la cacher derrière un clic : la forme courte « © OpenStreetMap », qu'elles acceptent, reste dans le coin de la carte.
+  - Mention d'OpenStreetMap : seulement sous les choix de fond de carte, choix de Diego. Ses règles demandent qu'elle soit visible sans clic : à régler avant la première version publique, par exemple en l'affichant quelques secondes au lancement.
   - Symbologie : panneau réduit, toujours ouvert en bas à droite, avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
 - **Contenu choisi par Diego en M2.2** (même jour). Liste exacte dans `ui/src/menus.ts`.
   - Quatre menus : Projet, Vue, Couche, Panneau. Panneau remplace Sélection : la sélection passe par la barre de raccourcis.
