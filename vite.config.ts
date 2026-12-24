@@ -14,15 +14,7 @@ export default defineConfig({
     }),
     svelte(),
   ],
-  server: {
-    port: 5173,
-    strictPort: true,
-    // Les tokens et les polices sont dans design/, à côté de ui/.
-    fs: { allow: ['..'] },
-    // La webview garde son cache d'un lancement à l'autre : une page périmée resterait vide.
-    headers: { 'Cache-Control': 'no-store' },
-    // Les erreurs de l'interface s'affichent dans le terminal.
-    forwardConsole: true,
-  },
+  // Les tokens et les polices sont dans design/, à côté de ui/.
+  server: { port: 5173, strictPort: true, fs: { allow: ['..'] } },
   build: { outDir: '../dist', emptyOutDir: true },
 });
