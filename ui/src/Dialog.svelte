@@ -9,8 +9,10 @@
     dismissable?: boolean;
     onclose: () => void;
     children: Snippet;
+    /** Bouton qui valide, à droite d'« Annuler ». */
+    action?: Snippet;
   };
-  let { title, dismissable = true, onclose, children }: Props = $props();
+  let { title, dismissable = true, onclose, children, action }: Props = $props();
   const id = $props.id();
 
   function show(dialog: HTMLDialogElement) {
@@ -46,6 +48,7 @@
     {@render children()}
     <footer>
       <button class="button" onclick={onclose}>{m.cancel()}</button>
+      {@render action?.()}
     </footer>
   </div>
 </dialog>
@@ -79,6 +82,7 @@
 
   footer {
     display: flex;
+    gap: 10px;
     justify-content: end;
     padding: 12px 22px 16px;
     border-top: 1px solid var(--couleur-filet);

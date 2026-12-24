@@ -19,6 +19,7 @@
   import Preferences from './Preferences.svelte';
   import type { CursorPlace, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
+  import TablesDialog from './TablesDialog.svelte';
   import Toolbar from './Toolbar.svelte';
   import TopBar from './TopBar.svelte';
   import ZoomControls from './ZoomControls.svelte';
@@ -38,7 +39,7 @@
   let renderError = $state<string | null>(null);
   let backendError = $state(false);
   let linkError = $state(false);
-  let layerList = $state<LayerList>({ layers: [], loading: 0, unplaced: [] });
+  let layerList = $state<LayerList>({ layers: [], loading: 0, unplaced: [], choices: [] });
   let layerErrors = $state<LayerError[]>([]);
   /** Des fichiers sont tenus au-dessus de la fenêtre. */
   let filesHovering = $state(false);
@@ -70,8 +71,10 @@
   });
   const clicked = $derived(findLayer(layerClick?.id));
   const layerCrs = $derived(findLayer(layerCrsId));
-  /** Fichiers sans système connu : une question à la fois. */
-  const unplaced = $derived(layerList.unplaced[0]);
+  /** Questions sur les fichiers ouverts : une à la fois, dans l'ordre où elles sont arrivées. */
+  const question = $derived(
+    [...layerList.unplaced, ...layerList.choices].sort((a, b) => a.id - b.id).at(0),
+  );
 
   function findLayer(id: number | null | undefined): Layer | undefined {
     return layerList.layers.find((layer) => layer.id === id);
@@ -226,15 +229,19 @@
       onclose={closeLayerMenu}
     />
   {/if}
-  {#if unplaced}
-    {#key unplaced.id}
-      <LayerCrsDialog
-        id={unplaced.id}
-        text={m.crs_file_text({ file: unplaced.file })}
-        dismissable={false}
-        onpick={(code) => placeFile(unplaced.id, code)}
-        onclose={() => placeFile(unplaced.id, null)}
-      />
+  {#if question}
+    {#key question.id}
+      {#if question.tables}
+        <TablesDialog choice={question} />
+      {:else}
+        <LayerCrsDialog
+          id={question.id}
+          text={m.crs_file_text({ file: question.file })}
+          dismissable={false}
+          onpick={(code) => placeFile(question.id, code)}
+          onclose={() => placeFile(question.id, null)}
+        />
+      {/if}
     {/key}
   {:else if layerCrs}
     <LayerCrsDialog
