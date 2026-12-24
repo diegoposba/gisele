@@ -80,7 +80,7 @@
     {preferencesOpen}
     onpreferences={() => (preferencesOpen = !preferencesOpen)}
   />
-  <LayersPanel basemap={stats?.basemap ?? true} />
+  <LayersPanel basemap={stats?.basemap ?? 'osm'} />
   <ZoomControls />
   {#if preferencesOpen}
     <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />

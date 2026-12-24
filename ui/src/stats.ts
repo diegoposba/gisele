@@ -1,3 +1,5 @@
+import type { BasemapId } from './basemaps';
+
 /** État de la carte, envoyé par Rust après chaque mouvement. */
 export type RenderStats = {
   adapter: string;
@@ -10,7 +12,7 @@ export type RenderStats = {
   metersPerPixel: number;
   pendingTiles: number;
   networkError: boolean;
-  basemap: boolean;
+  basemap: BasemapId;
   pitch: number;
   is3d: boolean;
 };

@@ -86,3 +86,9 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Options** : Herbier (sauge, proche de Felt), Affleurement (ocre, inspirée des cartes géologiques), Futaie (séquoia).
 - **Décision** : base Affleurement, avec les panneaux flottants et les palettes Sauge et Racine d'Herbier. Détail dans `docs/DA.md`.
 - **Conséquences** : les couleurs sont définies une seule fois, dans `design/source/directions.mjs`, d'où viennent les tokens et la planche. Les polices sont livrées avec l'application (SIL OFL). Le moteur devra savoir adoucir et assombrir le fond OSM, ce que la planche ne fait que simuler.
+
+## D014. Teintes du fond de carte (proposée, 2026-12-24)
+- **Contexte** : le fond OSM, très vert, prend le pas sur les données et reste clair en thème sombre.
+- **Options** : retoucher les tuiles à leur arrivée, ou régler les teintes au moment de dessiner.
+- **Décision** : au moment de dessiner, dans le programme de la carte graphique. Trois nombres suffisent (saturation, facteur, décalage) pour reproduire les filtres de la planche.
+- **Conséquences** : changer de thème ou de fond est immédiat, sans recharger ni garder deux versions des tuiles. Le cache contient les images d'origine. Ce réglage vaut pour les images ; les fonds vectoriels auront leurs propres styles clair et sombre.

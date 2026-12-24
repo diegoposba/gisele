@@ -16,6 +16,32 @@ const INSTANCE_SIZE: u64 = 32;
 const OVERLAP: f32 = 0.25;
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
+/// Teintes du fond de carte. Les tuiles gardées en mémoire ne changent pas : le réglage
+/// s'applique au moment de dessiner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TileFilter {
+    /// Couleurs d'origine.
+    #[default]
+    None,
+    /// Couleurs atténuées, pour laisser la place aux données.
+    Soft,
+    /// Couleurs atténuées et clarté inversée, pour le thème sombre.
+    SoftDark,
+}
+
+impl TileFilter {
+    /// Saturation, facteur et décalage, appliqués aux couleurs sRGB. Ce sont les filtres de
+    /// la planche (`design/source/planche.css`) réunis en un seul calcul. Une saturation
+    /// négative fait tourner les teintes d'un demi-tour : elle compense l'inversion.
+    fn values(self) -> [f32; 4] {
+        match self {
+            Self::None => [1.0, 1.0, 0.0, 0.0],
+            Self::Soft => [0.38, 0.975, 0.04, 0.0],
+            Self::SoftDark => [-0.3, -0.648, 0.789, 0.0],
+        }
+    }
+}
+
 struct TileTexture {
     bind_group: wgpu::BindGroup,
     last_used: u64,
@@ -33,6 +59,8 @@ pub struct TileLayer {
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     view_group: wgpu::BindGroup,
+    filter: wgpu::Buffer,
+    filter_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     textures: HashMap<TileId, TileTexture>,
     quads: Vec<Quad>,
@@ -97,8 +125,24 @@ impl TileLayer {
             anisotropy_clamp: 16,
             ..Default::default()
         });
+        let filter = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("teintes"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let filter_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("teintes"),
+            layout: &pipeline.get_bind_group_layout(2),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: filter.as_entire_binding(),
+            }],
+        });
         Self {
             view_group: view_group(device, &pipeline, view),
+            filter,
+            filter_group,
             pipeline,
             sampler,
             instances: instance_buffer(device, 128 * INSTANCE_SIZE),
@@ -171,7 +215,14 @@ impl TileLayer {
     }
 
     /// Choisit ce qui sera dessiné et l'envoie à la carte graphique.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, visible: &[VisibleTile]) {
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        visible: &[VisibleTile],
+        filter: TileFilter,
+    ) {
+        queue.write_buffer(&self.filter, 0, &bytes(filter.values()));
         self.frame += 1;
         self.quads = choose_quads(visible, |id| self.textures.contains_key(&id));
         if visible.iter().any(|t| t.id.z != visible[0].id.z) {
@@ -205,6 +256,7 @@ impl TileLayer {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.view_group, &[]);
+        pass.set_bind_group(2, &self.filter_group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         for (i, quad) in (0u32..).zip(&self.quads) {
             pass.set_bind_group(1, &self.textures[&quad.texture].bind_group, &[]);

@@ -16,6 +16,7 @@ function paint() {
   const theme = getTheme();
   const dark = theme === 'dark' || (theme === 'system' && systemDark.matches);
   document.documentElement.dataset.theme = dark ? 'sombre' : 'clair';
+  void invoke('set_map_dark', { dark });
 }
 
 /** Applique le thème à la page, puis à la barre de titre. */
