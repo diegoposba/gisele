@@ -1,22 +1,95 @@
 <script lang="ts">
   import { describeLayer, type Layer } from './layers';
+  import { m } from './paraglide/messages.js';
 
-  let { layer }: { layer: Layer } = $props();
+  type Props = {
+    layer: Layer;
+    selected: boolean;
+    renaming: boolean;
+    onselect: () => void;
+    /** Clic droit, ou touche Menu du clavier, à cet endroit de la fenêtre. */
+    onmenu: (x: number, y: number) => void;
+    onrename: () => void;
+    /** Fin de la saisie. `null` : abandonnée. `refocus` : rendre le clavier à la couche. */
+    onrenamed: (name: string | null, refocus: boolean) => void;
+  };
+  let { layer, selected, renaming, onselect, onmenu, onrename, onrenamed }: Props = $props();
+
+  function contextmenu(event: MouseEvent) {
+    // Dans le champ de saisie, le menu du système reste utile pour coller.
+    if (renaming) return;
+    event.preventDefault();
+    onmenu(event.clientX, event.clientY);
+  }
+
+  function field(input: HTMLInputElement) {
+    input.focus();
+    input.select();
+  }
+
+  function keydown(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    if (event.key === 'Enter') onrenamed(event.currentTarget.value, true);
+    if (event.key !== 'Escape') return;
+    // Échap abandonne la saisie, sans fermer aussi les Préférences.
+    event.stopPropagation();
+    onrenamed(null, true);
+  }
 </script>
 
-<li>
+<li class={{ selected, concealed: !layer.visible }} oncontextmenu={contextmenu}>
   <span class={['stratum', layer.kind]} style:--layer="rgb({layer.color.join(' ')})"></span>
-  <!-- Un nom long est coupé : l'infobulle le donne en entier. -->
-  <strong title={layer.name}>{layer.name}</strong>
-  <span class="detail">{describeLayer(layer)}</span>
+  {#if renaming}
+    <div class="content">
+      <input
+        value={layer.name}
+        aria-label={m.layer_name_label()}
+        spellcheck="false"
+        onkeydown={keydown}
+        onblur={(event) => onrenamed(event.currentTarget.value, false)}
+        {@attach field}
+      />
+      <span class="detail">{describeLayer(layer)}</span>
+    </div>
+  {:else}
+    <button
+      id="layer-{layer.id}"
+      class="content"
+      aria-pressed={selected}
+      onclick={onselect}
+      onkeydown={(event) => event.key === 'F2' && onrename()}
+    >
+      <!-- Un nom long est coupé : l'infobulle le donne en entier. -->
+      <strong title={layer.name}>{layer.name}</strong>
+      <span class="detail">
+        {layer.visible ? '' : `${m.layer_hidden()}. `}{describeLayer(layer)}
+      </span>
+    </button>
+  {/if}
 </li>
 
 <style>
   li {
     position: relative;
-    display: grid;
-    padding: 9px 18px 11px 44px;
     border-top: 1px solid var(--couleur-filet);
+  }
+
+  .content {
+    display: grid;
+    width: 100%;
+    padding: 9px 18px 11px 44px;
+    text-align: left;
+  }
+
+  button:hover {
+    background: var(--couleur-retrait);
+  }
+
+  button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .selected .content {
+    background: var(--couleur-selection-fond);
   }
 
   strong {
@@ -26,6 +99,28 @@
     white-space: nowrap;
   }
 
+  /* Le champ prend exactement la place du nom : la ligne ne bouge pas. */
+  input {
+    width: calc(100% + 6px);
+    height: 18px;
+    margin-left: -6px;
+    padding: 0 5px;
+    border: 0;
+    outline: 1px solid var(--couleur-filet-fort);
+    background: var(--couleur-surface);
+    color: inherit;
+    font: 600 var(--texte-interface) var(--police-texte);
+  }
+
+  .concealed strong {
+    color: var(--couleur-texte-2);
+    font-weight: 400;
+  }
+
+  .concealed .stratum {
+    opacity: 0.3;
+  }
+
   /* Colonne de couleur : les couches s'empilent comme des strates (docs/DA.md). */
   .stratum {
     position: absolute;
@@ -33,6 +128,7 @@
     width: var(--strate-largeur);
     border-right: 1px solid var(--couleur-filet);
     background: var(--layer);
+    pointer-events: none;
   }
 
   .lines {

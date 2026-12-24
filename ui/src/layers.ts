@@ -10,6 +10,7 @@ export type Layer = {
   color: [number, number, number];
   kind: 'points' | 'lines' | 'polygons' | 'mixed';
   features: number;
+  visible: boolean;
 };
 
 export type LayerList = {
@@ -23,6 +24,24 @@ export type LayerError = { file: string; code: string };
 
 export function chooseLayers() {
   void invoke('choose_layers', { title: m.layers_add(), filter: m.layers_file_type() });
+}
+
+export function renameLayer(id: number, name: string) {
+  void invoke('rename_layer', { id, name });
+}
+
+/** Renvoie l'identifiant de la copie, ou rien si la couche vient d'être retirée. */
+export function duplicateLayer({ id, name }: Layer): Promise<number | null> {
+  return invoke('duplicate_layer', { id, name: m.layer_copy_name({ name }) });
+}
+
+export function showLayer({ id }: Layer, visible: boolean) {
+  void invoke('set_layer_visible', { id, visible });
+}
+
+/** Le fichier n'est pas touché : il suffit de le rouvrir. */
+export function removeLayer({ id }: Layer) {
+  void invoke('remove_layer', { id });
 }
 
 export function describeLayer({ kind, features }: Layer): string {

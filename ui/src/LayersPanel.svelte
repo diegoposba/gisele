@@ -1,15 +1,34 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import BasemapPicker from './BasemapPicker.svelte';
   import type { BasemapId } from './basemaps';
   import LayerRow from './LayerRow.svelte';
-  import { chooseLayers, type LayerList } from './layers';
+  import { chooseLayers, renameLayer, type LayerList } from './layers';
   import { PANEL_TOP } from './map';
   import { m } from './paraglide/messages.js';
 
-  let { basemap, list }: { basemap: BasemapId; list: LayerList } = $props();
+  type Props = {
+    basemap: BasemapId;
+    list: LayerList;
+    selected: number | null;
+    /** Couche dont on saisit le nom. */
+    renaming: number | null;
+    onmenu: (id: number, x: number, y: number) => void;
+  };
+  let { basemap, list, selected = $bindable(), renaming = $bindable(), onmenu }: Props = $props();
 
   // La couche du dessus en premier, comme on les voit sur la carte.
   const layers = $derived([...list.layers].reverse());
+
+  async function renamed(id: number, name: string | null, refocus: boolean) {
+    // Retirer le champ lui fait perdre le clavier, ce qui rappelle cette fonction.
+    if (renaming !== id) return;
+    renaming = null;
+    if (name !== null) renameLayer(id, name);
+    if (!refocus) return;
+    await tick();
+    document.getElementById(`layer-${id}`)?.focus();
+  }
 </script>
 
 <section class="panel" style:top="{PANEL_TOP}px" aria-labelledby="layers-title">
@@ -22,7 +41,15 @@
     {#if layers.length}
       <ul>
         {#each layers as layer (layer.id)}
-          <LayerRow {layer} />
+          <LayerRow
+            {layer}
+            selected={layer.id === selected}
+            renaming={layer.id === renaming}
+            onselect={() => (selected = layer.id)}
+            onmenu={(x, y) => onmenu(layer.id, x, y)}
+            onrename={() => (renaming = layer.id)}
+            onrenamed={(name, refocus) => renamed(layer.id, name, refocus)}
+          />
         {/each}
       </ul>
     {:else if !list.loading}

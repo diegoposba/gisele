@@ -3,20 +3,28 @@
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
-  import type { LayerError, LayerList } from './layers';
+  import ContextMenu from './ContextMenu.svelte';
+  import { duplicateLayer, type Layer, type LayerError, type LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
-  import { showLayers } from './map';
+  import { setLayersPanel, showLayers } from './map';
   import MapSurface from './MapSurface.svelte';
+  import { layerMenu, mainMenus, shortcuts, type Context } from './menus';
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
   import Preferences from './Preferences.svelte';
   import type { LonLat, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
+  import Toolbar from './Toolbar.svelte';
   import TopBar from './TopBar.svelte';
   import ZoomControls from './ZoomControls.svelte';
 
   type AppInfo = { name: string; version: string };
+
+  const PIN_KEY = 'gisele.raccourcis';
+  /** Place prise par un panneau, marges comprises, ou par la marge seule. */
+  const PANEL = 352;
+  const MARGIN = 16;
 
   let locale = $state(getLocale());
   let stats = $state<RenderStats | null>(null);
@@ -30,6 +38,53 @@
   let layerErrors = $state<LayerError[]>([]);
   /** Des fichiers sont tenus au-dessus de la fenêtre. */
   let filesHovering = $state(false);
+  let layersOpen = $state(true);
+  /** Barre de raccourcis gardée ouverte, d'une session à l'autre. */
+  let shortcutsPinned = $state(localStorage.getItem(PIN_KEY) === 'oui');
+  let selectedId = $state<number | null>(null);
+  let renamingId = $state<number | null>(null);
+  /** Clic droit sur une couche. */
+  let layerClick = $state<{ id: number; x: number; y: number } | null>(null);
+
+  const context = $derived<Context>({
+    layers: layerList.layers,
+    selected: findLayer(selectedId),
+    is3d: stats?.is3d ?? false,
+    layersOpen,
+    preferencesOpen,
+    shortcutsPinned,
+    toggleLayers: () => (layersOpen = !layersOpen),
+    togglePreferences: () => (preferencesOpen = !preferencesOpen),
+    togglePin,
+    duplicate,
+    rename: (layer) => (renamingId = layer.id),
+  });
+  const clicked = $derived(findLayer(layerClick?.id));
+
+  function findLayer(id: number | null | undefined): Layer | undefined {
+    return layerList.layers.find((layer) => layer.id === id);
+  }
+
+  async function duplicate(layer: Layer) {
+    selectedId = (await duplicateLayer(layer)) ?? selectedId;
+  }
+
+  function togglePin() {
+    shortcutsPinned = !shortcutsPinned;
+    localStorage.setItem(PIN_KEY, shortcutsPinned ? 'oui' : 'non');
+  }
+
+  function openLayerMenu(id: number, x: number, y: number) {
+    selectedId = id;
+    layerClick = { id, x, y };
+  }
+
+  function closeLayerMenu(refocus: boolean) {
+    if (refocus && layerClick) document.getElementById(`layer-${layerClick.id}`)?.focus();
+    layerClick = null;
+  }
+
+  $effect(() => setLayersPanel(layersOpen));
 
   $effect(() => {
     document.documentElement.lang = locale;
@@ -54,7 +109,10 @@
   $effect(() => {
     const offs = [
       listen<LayerList>('layers-changed', (e) => (layerList = e.payload)),
-      listen<number[]>('layers-added', (e) => showLayers(e.payload)),
+      listen<number[]>('layers-added', (e) => {
+        selectedId = e.payload.at(-1) ?? selectedId;
+        showLayers(e.payload);
+      }),
       // Les derniers messages seulement : ils ne doivent pas envahir la carte.
       listen<LayerError>(
         'layer-error',
@@ -105,11 +163,27 @@
     <div class="veil" transition:fade={{ duration: 150 }}></div>
   {/if}
   <TopBar
-    is3d={stats?.is3d ?? false}
+    menus={mainMenus(context)}
+    is3d={context.is3d}
     {preferencesOpen}
-    onpreferences={() => (preferencesOpen = !preferencesOpen)}
+    onpreferences={context.togglePreferences}
   />
-  <LayersPanel basemap={stats?.basemap ?? 'osm-original'} list={layerList} />
+  <Toolbar
+    shortcuts={shortcuts()}
+    pinned={shortcutsPinned}
+    onpin={togglePin}
+    left={layersOpen ? PANEL : MARGIN}
+    right={preferencesOpen ? PANEL : MARGIN}
+  />
+  {#if layersOpen}
+    <LayersPanel
+      basemap={stats?.basemap ?? 'osm-original'}
+      list={layerList}
+      bind:selected={selectedId}
+      bind:renaming={renamingId}
+      onmenu={openLayerMenu}
+    />
+  {/if}
   <ZoomControls />
   {#if preferencesOpen}
     <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
@@ -128,6 +202,15 @@
     <p class="drop" transition:fade={{ duration: 150 }}>{m.layers_drop()}</p>
   {/if}
   <StatusBar {stats} {cursor} oncopyright={openCopyright} />
+  {#if layerClick && clicked}
+    <ContextMenu
+      label={m.layer_menu_label({ name: clicked.name })}
+      groups={layerMenu(clicked, context)}
+      x={layerClick.x}
+      y={layerClick.y}
+      onclose={closeLayerMenu}
+    />
+  {/if}
 {/key}
 
 <style>
