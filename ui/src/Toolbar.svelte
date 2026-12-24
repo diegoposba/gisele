@@ -16,8 +16,8 @@
   let { shortcuts, pinned, onpin, left, right }: Props = $props();
 
   /** Largeur d'un emplacement, puis celle des marges et de l'épingle, en pixels. */
-  const SLOT = 36;
-  const EDGES = 49;
+  const SLOT = 46;
+  const EDGES = 59;
   /** Largeur maximale d'un choix, voir Menu.svelte. */
   const MENU_WIDTH = 340;
   const OPEN_DELAY = 100;
@@ -121,7 +121,7 @@
         {#if slot.icon === MORE}
           <span class="dots" aria-hidden="true"></span>
         {:else}
-          <Icon name={slot.icon} />
+          <Icon name={slot.icon} size={24} />
           {#if slot.groups}<span class="corner" aria-hidden="true"></span>{/if}
         {/if}
       </button>
@@ -144,7 +144,7 @@
   {/each}
   <div class="slot pin">
     <button aria-label={m.shortcuts_pin()} aria-pressed={pinned} onclick={onpin}>
-      <Icon name="epingler" />
+      <Icon name="epingler" size={24} />
     </button>
     <span class="tip" aria-hidden="true">{m.shortcuts_pin()}</span>
   </div>
@@ -158,11 +158,11 @@
     z-index: 1;
     display: flex;
     align-items: center;
-    height: 44px;
+    height: 52px;
     padding: 0 6px;
     background: var(--couleur-retrait);
     box-shadow: var(--ombre-panneau);
-    transform: translateY(-36px);
+    transform: translateY(-44px);
     transition: transform 160ms ease-out;
   }
 
@@ -200,8 +200,8 @@
     position: relative;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 46px;
+    height: 46px;
   }
 
   button:hover,
@@ -228,21 +228,21 @@
   .corner {
     position: absolute;
     right: 4px;
-    bottom: 6px;
-    width: 5px;
-    height: 5px;
+    bottom: 5px;
+    width: 6px;
+    height: 6px;
     border: solid currentColor;
     border-width: 0 1.5px 1.5px 0;
     transform: rotate(45deg);
   }
 
   .dots {
-    width: 3px;
-    height: 3px;
+    width: 4px;
+    height: 4px;
     background: currentColor;
     box-shadow:
-      -6px 0 currentColor,
-      6px 0 currentColor;
+      -8px 0 currentColor,
+      8px 0 currentColor;
   }
 
   .pin {
@@ -261,19 +261,9 @@
     left: auto;
   }
 
-  /* Sans icônes dessinées, c'est l'infobulle qui dit à quoi sert l'emplacement. */
   .tip {
-    position: absolute;
     top: calc(100% + 8px);
     left: 50%;
-    padding: 4px 9px;
-    background: var(--couleur-texte);
-    color: var(--couleur-surface);
-    font: 400 var(--texte-legende) var(--police-texte);
-    text-align: center;
-    white-space: nowrap;
-    visibility: hidden;
-    pointer-events: none;
     transform: translateX(-50%);
   }
 
