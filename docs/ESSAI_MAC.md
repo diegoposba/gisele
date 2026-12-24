@@ -22,7 +22,7 @@ Gisèle n'a pas de certificat Apple (payant) : macOS refuse donc de l'ouvrir la 
 - [ ] La carte apparaît derrière les panneaux, nette, sans zone noire ni clignotement
 - [ ] Redimensionner la fenêtre : la carte suit sans se déformer
 - [ ] Déplacer et zoomer, à la souris puis au pavé tactile (deux doigts, pincement)
-- [ ] Les boutons, la case du fond, les flèches et les touches + et − répondent
+- [ ] Les boutons, le choix du fond de carte, les flèches et les touches + et − répondent
 - [ ] « Passer en 3D » puis « Passer en 2D » : pas de saut
 - [ ] « Voir des volumes », puis tourner au clic droit et avec Ctrl + clic : les blocs de devant cachent ceux de derrière
 - [ ] Fermer, couper internet, rouvrir : les zones déjà vues s'affichent
