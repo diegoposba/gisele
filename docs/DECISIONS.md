@@ -146,7 +146,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Les codes récents du RGF93 (v2 et v2b), absents de la table, sont ramenés à leur équivalent v1 : l'écart est de l'ordre du centimètre.
   - Gisèle garde en mémoire les coordonnées d'origine des couches, pour pouvoir les replacer. Le système de la carte n'est pas retenu d'une session à l'autre avant les projets (M2.11).
 
-## D019. Lecture du GeoPackage (proposée, 2026-12-24)
+## D019. Lecture du GeoPackage (validée, 2026-12-24)
 - **Contexte** : un GeoPackage est une base SQLite, qui peut contenir plusieurs couches. Essayé sur 50 fichiers réels de Diego.
 - **Options** : la crate `gpkg`, abandonnée ; `geozero` pour les géométries ; `rusqlite` seul, avec notre propre lecture du WKB.
 - **Décision** :
