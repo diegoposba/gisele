@@ -41,6 +41,14 @@ impl VectorData {
         }
     }
 
+    /// Ajoute la suite d'une couche lue en plusieurs parts.
+    pub fn append(&mut self, mut next: Self) {
+        self.features += next.features;
+        self.points.append(&mut next.points);
+        self.lines.append(&mut next.lines);
+        self.polygons.append(&mut next.polygons);
+    }
+
     pub fn positions(&self) -> impl Iterator<Item = Position> {
         let lines = self.lines.iter().flatten();
         let polygons = self.polygons.iter().flatten().flatten();

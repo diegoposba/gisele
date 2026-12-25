@@ -3,8 +3,12 @@
 //! premier est indispensable ; les attributs ne sont pas encore lus.
 
 use std::fs::{self, File};
-use std::io::{BufReader, Cursor, Read, Seek};
+use std::io::{BufReader, Cursor, Read};
+use std::num::NonZero;
+use std::ops::Range;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use gisele_core::crs::Crs;
 use gisele_core::layer::{Position, VectorData};
@@ -16,6 +20,9 @@ use crate::vector::{Dataset, ReadError};
 const COMPANIONS: [&str; 13] = [
     "shx", "dbf", "prj", "qpj", "cpg", "cst", "sbn", "sbx", "qix", "qmd", "qml", "fix", "xml",
 ];
+
+/// Nombre d'objets qui justifie de partager la lecture.
+const SHARE: usize = 1000;
 
 /// Retire les fichiers qui accompagnent un `.shp` de la même liste : on les choisit souvent
 /// ensemble, et ils s'ouvrent avec lui.
@@ -46,17 +53,10 @@ pub fn read(path: &Path) -> Result<Dataset, ReadError> {
     // En mémoire : l'index fait sauter d'un objet à l'autre, ce que le disque rend très lent.
     let bytes = fs::read(path).map_err(|_| ReadError::File)?;
     let deleted = deleted(path);
-    let index = fs::read(path.with_extension("shx")).ok();
+    let index = fs::read(path.with_extension("shx")).unwrap_or_default();
     // Un index abîmé, ou resté d'une ancienne version, n'empêche pas de lire la suite des objets.
-    let data = index
-        .and_then(|index| {
-            let reader = ShapeReader::with_shx(Cursor::new(&bytes), Cursor::new(index)).ok()?;
-            collect(reader, &deleted).ok()
-        })
-        .map_or_else(
-            || collect(ShapeReader::new(Cursor::new(&bytes))?, &deleted),
-            Ok,
-        )
+    let data = read_indexed(&bytes, &index, &deleted)
+        .or_else(|_| read_in_order(&bytes, &deleted))
         .map_err(|_| ReadError::Content)?;
     Dataset::new(data, find_crs(path))
 }
@@ -94,15 +94,46 @@ fn deleted(path: &Path) -> Vec<bool> {
     read().unwrap_or_default()
 }
 
-fn collect<T: Read + Seek>(
-    mut reader: ShapeReader<T>,
-    deleted: &[bool],
-) -> Result<VectorData, Error> {
+/// L'index donne la place de chaque objet : tous les cœurs lisent le fichier en même temps.
+fn read_indexed(bytes: &[u8], index: &[u8], deleted: &[bool]) -> Result<VectorData, Error> {
+    let open = || ShapeReader::with_shx(Cursor::new(bytes), index);
+    let count = open()?.shape_count()?;
+    let cores = thread::available_parallelism().map_or(1, NonZero::get);
+    let share = count.div_ceil(cores).max(SHARE);
+    let read = |ranks: Range<usize>| -> Result<VectorData, Error> {
+        let mut reader = open()?;
+        let mut data = VectorData::default();
+        for rank in ranks {
+            // Un par un : le parcours de la crate suppose les objets rangés dans l'ordre.
+            let shape = reader
+                .read_nth_shape(rank)
+                .ok_or(Error::MissingIndexFile)??;
+            if deleted.get(rank) != Some(&true) {
+                add(&mut data, shape);
+            }
+        }
+        Ok(data)
+    };
+    thread::scope(|scope| {
+        let starts = (0..count).step_by(share);
+        let parts: Vec<_> = starts
+            .map(|start| scope.spawn(move || read(start..count.min(start + share))))
+            .collect();
+        let mut data = VectorData::default();
+        for part in parts {
+            data.append(part.join().unwrap_or_else(|panic| resume_unwind(panic))?);
+        }
+        Ok(data)
+    })
+}
+
+/// Sans index : les objets se suivent dans le fichier.
+fn read_in_order(bytes: &[u8], deleted: &[bool]) -> Result<VectorData, Error> {
     let mut data = VectorData::default();
+    let mut reader = ShapeReader::new(Cursor::new(bytes))?;
     for (rank, shape) in reader.iter_shapes().enumerate() {
         let shape = shape?;
         if deleted.get(rank) != Some(&true) {
-            data.features += 1;
             add(&mut data, shape);
         }
     }
@@ -110,6 +141,7 @@ fn collect<T: Read + Seek>(
 }
 
 fn add(data: &mut VectorData, shape: Shape) {
+    data.features += 1;
     match shape {
         // Objet sans géométrie.
         Shape::NullShape => {}
@@ -431,6 +463,26 @@ mod tests {
                 "index coupé à {end}"
             );
         }
+    }
+
+    #[test]
+    fn a_shared_reading_keeps_the_order() {
+        let points: Vec<_> = (0..SHARE * 3 + 7)
+            .map(|x| Point::new(x as f64, 0.0))
+            .collect();
+        let (_folder, path) = write(&points);
+        let expected: Vec<_> = points.iter().map(Place::place).collect();
+        assert_eq!(super::read(&path).unwrap().data.points, expected);
+
+        // Index à l'envers : le premier objet est le dernier du fichier.
+        let index = fs::read(path.with_extension("shx")).unwrap();
+        let (header, records) = index.split_at(100);
+        let records: Vec<_> = records.chunks(8).rev().collect();
+        let backwards = [header, &records.concat()].concat();
+        fs::write(path.with_extension("shx"), backwards).unwrap();
+        let data = super::read(&path).unwrap().data;
+        assert_eq!(data.features, expected.len());
+        assert!(data.points.iter().eq(expected.iter().rev()));
     }
 
     #[test]
