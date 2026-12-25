@@ -168,6 +168,15 @@ pub struct CursorPlace {
     pub meters: Option<[f64; 2]>,
 }
 
+/// Orientation de la carte, en degrés.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Orientation {
+    /// Direction du haut de l'écran depuis le nord, dans le sens des aiguilles.
+    pub bearing: f64,
+    /// Inclinaison, 0 vue du dessus.
+    pub pitch: f64,
+}
+
 /// Mesures envoyées à l'interface.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -186,10 +195,8 @@ pub struct RenderStats {
     pub basemap: Basemap,
     /// Code EPSG de la projection de la carte.
     pub crs: u16,
-    /// Direction du haut de l'écran, en degrés depuis le nord, dans le sens des aiguilles.
-    pub bearing: f64,
-    /// Inclinaison, en degrés.
-    pub pitch: f64,
+    #[serde(flatten)]
+    pub orientation: Orientation,
     /// Vrai en 3D ou en chemin vers la 3D.
     pub is_3d: bool,
 }
@@ -335,6 +342,13 @@ impl MapState {
 
     fn is_animating(&self) -> bool {
         self.zoom.is_active() || self.turn.is_some()
+    }
+
+    fn orientation(&self) -> Orientation {
+        Orientation {
+            bearing: self.camera.bearing.to_degrees(),
+            pitch: self.camera.pitch.to_degrees(),
+        }
     }
 
     fn is_3d(&self) -> bool {
@@ -567,7 +581,7 @@ fn run(
     let mut last_step = Instant::now();
     let mut last_stats: Option<Instant> = None;
     let mut last_cursor: Option<CursorPlace> = None;
-    let mut last_bearing = map.camera.bearing;
+    let mut last_orientation = map.orientation();
     let mut shapes = TileShapes::default();
     loop {
         let mut messages = Vec::new();
@@ -609,11 +623,11 @@ fn run(
             last_cursor = cursor;
             let _ = app.emit("cursor", cursor);
         }
-        // À chaque image, et non avec les mesures : la boussole tourne en même temps que la carte.
-        let bearing = map.camera.bearing;
-        if bearing != last_bearing {
-            last_bearing = bearing;
-            let _ = app.emit("bearing", bearing.to_degrees());
+        // À chaque image, et non avec les mesures : la boussole suit la carte sans retard.
+        let orientation = map.orientation();
+        if orientation != last_orientation {
+            last_orientation = orientation;
+            let _ = app.emit("orientation", orientation);
         }
         if !map.dirty {
             continue;
@@ -685,8 +699,7 @@ fn run(
             s.network_error = map.network_error && !missing.is_empty();
             s.basemap = map.basemap();
             s.crs = map.camera.projection.code();
-            s.bearing = map.camera.bearing.to_degrees();
-            s.pitch = map.camera.pitch.to_degrees();
+            s.orientation = orientation;
             s.is_3d = map.is_3d();
             s.clone()
         };
