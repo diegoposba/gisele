@@ -199,7 +199,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Essayé aussi hors écran avec 700 000 points et 200 000 lignes de 40 sommets : 15 ms par image au plus.
   - Les sommets et les traits étant partagés entre entités, la carte graphique ne sait pas à quelle entité appartient un triangle. Il faudra l'ajouter pour les cartes thématiques.
 
-## D022. Opacité et groupes de couches (proposée, 2026-12-25)
+## D022. Opacité et groupes de couches (validée, 2026-12-25)
 - **Contexte** : une couche transparente dont les formes se chevauchent se fonce par endroits si chaque forme est rendue transparente. Et une liste de couches qui s'allonge doit se ranger.
 - **Options** : pour l'opacité, multiplier celle de chaque forme, ou dessiner la couche à part puis la poser d'un bloc. Pour les groupes, un arbre de couches, ou une liste plate où chaque couche porte le numéro de son groupe.
 - **Décision** :
