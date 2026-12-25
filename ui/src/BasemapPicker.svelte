@@ -1,5 +1,6 @@
 <script lang="ts">
   import { basemaps, type Basemap, type BasemapId } from './basemaps';
+  import Icon from './Icon.svelte';
   import { showBasemap } from './map';
   import { m } from './paraglide/messages.js';
 
@@ -58,7 +59,7 @@
         {#if current.image}<span class="detail">{current.detail()}</span>{/if}
       </span>
     </span>
-    <span class="chevron" aria-hidden="true"></span>
+    <span class="chevron"><Icon name="chevron-bas" /></span>
   </button>
 
   {#if open}
@@ -108,15 +109,12 @@
   }
 
   .chevron {
-    width: 8px;
-    height: 8px;
-    border: solid var(--couleur-texte-2);
-    border-width: 0 2px 2px 0;
-    transform: rotate(-45deg);
+    color: var(--couleur-texte-2);
+    transform: rotate(-90deg);
   }
 
   [aria-expanded='true'] .chevron {
-    transform: rotate(135deg);
+    transform: rotate(90deg);
   }
 
   /* Double contour : un vide de la couleur du panneau, puis un trait.

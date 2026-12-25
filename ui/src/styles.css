@@ -72,7 +72,7 @@ h3 {
   font: 400 var(--texte-legende) var(--police-texte);
 }
 
-/* Infobulle immédiate, à placer dans un bouton : sans icônes dessinées, c'est elle qui dit à quoi il sert. */
+/* Infobulle immédiate, à placer dans un bouton : elle dit à quoi sert son icône. */
 .tip {
   position: absolute;
   z-index: 1;
