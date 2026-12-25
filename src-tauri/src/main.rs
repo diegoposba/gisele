@@ -1,6 +1,7 @@
 // Pas de console derrière la fenêtre dans la version livrée sous Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod groups;
 mod layers;
 mod map_view;
 mod measure;
@@ -94,9 +95,21 @@ fn show_layers(ids: Vec<u32>, area: [f64; 4], view: tauri::State<'_, MapView>) {
     view.send(Message::ShowLayers { ids, area });
 }
 
+// Les commandes qui suivent, jusqu'à `set_layer_visible`, valent aussi pour un groupe de couches.
+
 #[tauri::command]
 fn rename_layer(id: u32, name: String, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.rename(&app, id, &name);
+}
+
+#[tauri::command]
+fn remove_layer(id: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.remove(&app, id);
+}
+
+#[tauri::command]
+fn set_layer_visible(id: u32, visible: bool, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_visible(&app, id, visible);
 }
 
 #[tauri::command]
@@ -110,18 +123,52 @@ fn duplicate_layer(
 }
 
 #[tauri::command]
-fn remove_layer(id: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
-    layers.remove(&app, id);
+fn set_layer_opacity(id: u32, opacity: u8, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_opacity(&app, id, opacity);
+}
+
+/// Change une couche de place, et de groupe. `to` : rang dans l'ordre de dessin, 0 tout en bas.
+#[tauri::command]
+fn move_layer(
+    id: u32,
+    group: Option<u32>,
+    to: usize,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.move_layer(&app, id, group, to);
+}
+
+/// Déplace un groupe entier. `to` : rang de sa couche du bas, les autres couches seules comptées.
+#[tauri::command]
+fn move_group(id: u32, to: usize, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.move_group(&app, id, to);
 }
 
 #[tauri::command]
-fn move_layer(id: u32, to: usize, app: AppHandle, layers: tauri::State<'_, Layers>) {
-    layers.reorder(&app, id, to);
+fn join_group(id: u32, group: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.join(&app, id, group);
+}
+
+/// Crée un groupe autour d'une couche, et renvoie son identifiant.
+#[tauri::command]
+fn new_group(
+    id: u32,
+    name: String,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) -> Option<u32> {
+    layers.wrap(&app, id, name)
 }
 
 #[tauri::command]
-fn set_layer_visible(id: u32, visible: bool, app: AppHandle, layers: tauri::State<'_, Layers>) {
-    layers.set_visible(&app, id, visible);
+fn ungroup(id: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.ungroup(&app, id);
+}
+
+#[tauri::command]
+fn open_group(id: u32, open: bool, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_open(&app, id, open);
 }
 
 /// Projection de la carte, par son code EPSG. Les autres codes que ceux proposés sont ignorés.
@@ -276,7 +323,13 @@ fn main() {
             duplicate_layer,
             remove_layer,
             set_layer_visible,
+            set_layer_opacity,
             move_layer,
+            move_group,
+            join_group,
+            new_group,
+            ungroup,
+            open_group,
             set_map_crs,
             set_layer_crs,
             place_file,

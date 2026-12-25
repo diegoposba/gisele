@@ -1,6 +1,15 @@
 // Contenu des menus et de la barre de raccourcis, choisi par Diego (docs/DECISIONS.md, D015).
 // Une fonction qui n'existe pas encore est grisée : on voit déjà où elle sera.
-import { chooseLayers, removeLayer, showLayer, type Layer } from './layers';
+import {
+  chooseLayers,
+  joinGroup,
+  moveLayer,
+  removeLayer,
+  showLayer,
+  ungroup,
+  type Layer,
+  type LayerGroup,
+} from './layers';
 import { show3d, showLayers, zoomCenter } from './map';
 import { m } from './paraglide/messages.js';
 
@@ -9,6 +18,8 @@ export type Item = {
   icon?: string;
   /** Absent : l'entrée est grisée. */
   run?: () => void;
+  /** Remplace la liste par ces choix, au lieu d'agir. */
+  choices?: Group[];
   /** L'entrée est un état, coché ou non. */
   checked?: boolean;
   /** Fonction pas encore écrite. */
@@ -23,6 +34,7 @@ export type Shortcut = Item & { icon: string; groups?: Group[] };
 /** Ce dont dépendent les menus. */
 export type Context = {
   layers: Layer[];
+  groups: LayerGroup[];
   selected: Layer | undefined;
   is3d: boolean;
   layersOpen: boolean;
@@ -32,7 +44,9 @@ export type Context = {
   togglePreferences: () => void;
   togglePin: () => void;
   duplicate: (layer: Layer) => void;
-  rename: (layer: Layer) => void;
+  rename: (id: number) => void;
+  /** Crée un groupe autour d'une couche, et demande son nom. */
+  wrap: (layer: Layer) => void;
   chooseMapCrs: () => void;
   chooseLayerCrs: (layer: Layer) => void;
 };
@@ -121,16 +135,62 @@ export function mainMenus(context: Context): MenuContent[] {
   ];
 }
 
+function visibility({ id, visible }: Layer | LayerGroup): Item {
+  return {
+    text: visible ? m.layer_hide() : m.layer_show(),
+    run: () => showLayer(id, !visible),
+  };
+}
+
+/** Mettre une couche dans un groupe : un choix, sauf s'il n'y a encore aucun autre groupe. */
+function grouping(layer: Layer, { layers, groups, wrap }: Context): Item[] {
+  const others = groups.filter(({ id }) => id !== layer.group);
+  const join = {
+    items: others.map(({ id, name }) => ({ text: name, run: () => joinGroup(layer.id, id) })),
+  };
+  const create = { items: [{ text: m.group_new(), run: () => wrap(layer) }] };
+  const rank = layers.indexOf(layer);
+  const leave = { text: m.layer_leave_group(), run: () => moveLayer(layer.id, null, rank) };
+  return [
+    others.length
+      ? { text: m.layer_group(), choices: [join, create] }
+      : { text: m.layer_group_new(), run: () => wrap(layer) },
+    ...(layer.group === null ? [] : [leave]),
+  ];
+}
+
+/** Menu du clic droit sur un groupe. */
+export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group[] {
+  const inside = layers.filter((layer) => layer.group === group.id);
+  const placed = inside.some(({ offMap }) => !offMap);
+  return [
+    {
+      items: [
+        {
+          text: m.group_zoom(),
+          run: placed ? () => showLayers(inside.map(({ id }) => id)) : undefined,
+        },
+        visibility(group),
+      ],
+    },
+    {
+      items: [
+        { text: m.layer_rename(), run: () => rename(group.id) },
+        { text: m.group_ungroup(), run: () => ungroup(group.id) },
+      ],
+    },
+    { items: [{ text: m.group_remove(), run: () => removeLayer(group.id) }] },
+  ];
+}
+
 /** Menu du clic droit sur une couche. */
-export function layerMenu(layer: Layer, { duplicate, rename, chooseLayerCrs }: Context): Group[] {
+export function layerMenu(layer: Layer, context: Context): Group[] {
+  const { duplicate, rename, chooseLayerCrs } = context;
   return [
     {
       items: [
         { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
-        {
-          text: layer.visible ? m.layer_hide() : m.layer_show(),
-          run: () => showLayer(layer, !layer.visible),
-        },
+        visibility(layer),
       ],
     },
     {
@@ -142,14 +202,14 @@ export function layerMenu(layer: Layer, { duplicate, rename, chooseLayerCrs }: C
     },
     {
       items: [
-        { text: m.layer_rename(), run: () => rename(layer) },
+        { text: m.layer_rename(), run: () => rename(layer.id) },
         later(m.layer_copy()),
         { text: m.layer_duplicate(), run: () => duplicate(layer) },
-        later(m.layer_group()),
         later(m.layer_export_this()),
       ],
     },
-    { items: [{ text: m.layer_remove(), run: () => removeLayer(layer) }] },
+    { items: grouping(layer, context) },
+    { items: [{ text: m.layer_remove(), run: () => removeLayer(layer.id) }] },
   ];
 }
 

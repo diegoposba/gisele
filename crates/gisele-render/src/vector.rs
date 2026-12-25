@@ -33,11 +33,14 @@ const RING_COLOR: [u8; 3] = [252, 249, 240];
 /// Le contour reprend la couleur de la couche, assombrie.
 const OUTLINE_SHADE: f64 = 0.35;
 
-/// Couche à dessiner, avec sa couleur en sRGB.
+/// Couche à dessiner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrawnLayer {
     pub id: u32,
+    /// En sRGB.
     pub color: [u8; 3],
+    /// En pour cent, pour la couche entière. À 100, elle garde ses propres transparences.
+    pub opacity: u8,
 }
 
 /// Ce que chaque réglage de couleur sert à peindre, dans l'ordre du dessin.
@@ -369,7 +372,7 @@ pub struct VectorLayers {
     geometries: HashMap<u32, Geometry>,
     next_geometry: u32,
     /// Couches à dessiner, de bas en haut, et leurs maillages à l'écran.
-    order: Vec<(u32, Vec<Shown>)>,
+    order: Vec<(DrawnLayer, Vec<Shown>)>,
 }
 
 impl VectorLayers {
@@ -534,17 +537,18 @@ impl VectorLayers {
         layers: &[DrawnLayer],
     ) {
         for tolerance in TOLERANCES {
-            let known = layers.iter().filter_map(|DrawnLayer { id, .. }| {
-                let geometry = &self.geometries[&self.layers.get(id)?.geometry];
-                Some((*id, geometry.shown(ground, tolerance)))
+            let known = layers.iter().filter_map(|layer| {
+                let geometry = &self.geometries[&self.layers.get(&layer.id)?.geometry];
+                Some((*layer, geometry.shown(ground, tolerance)))
             });
-            self.order = known.collect();
+            // Une couche hors de l'écran ne coûte rien, même transparente.
+            self.order = known.filter(|(_, shown)| !shown.is_empty()).collect();
             let shown = self.order.iter().flat_map(|(_, shown)| shown);
             if shown.map(Shown::work).sum::<usize>() <= MAX_WORK {
                 break;
             }
         }
-        for DrawnLayer { id, color } in layers {
+        for DrawnLayer { id, color, .. } in layers {
             let Some(layer) = self.layers.get(id) else {
                 continue;
             };
@@ -576,9 +580,16 @@ impl VectorLayers {
         }
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass) {
-        for (id, shown) in &self.order {
-            let layer = &self.layers[id];
+    /// Opacité des couches à dessiner, de bas en haut.
+    pub fn opacities(&self) -> Vec<u8> {
+        self.order.iter().map(|(layer, _)| layer.opacity).collect()
+    }
+
+    /// Dessine des couches, désignées par leur rang dans [`Self::opacities`], sans tenir compte
+    /// de leur opacité.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass, ranks: Range<usize>) {
+        for (layer, shown) in &self.order[ranks] {
+            let layer = &self.layers[&layer.id];
             let packets = &self.geometries[&layer.geometry].packets;
             for (i, part) in PARTS.iter().enumerate() {
                 let mut shown = shown

@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::layers::move_to;
 use crate::measure::{Recorder, now_ms};
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, unique_ids};
@@ -102,21 +101,22 @@ pub enum Message {
         copy: u32,
     },
     RemoveLayer(u32),
-    /// Change l'ordre de dessin. `to` : rang voulu, 0 tout en bas.
-    MoveLayer {
-        id: u32,
-        to: usize,
-    },
-    /// Montre ou cache une couche.
-    SetLayerVisible {
-        id: u32,
-        visible: bool,
-    },
+    /// Ordre, visibilité et opacité de toutes les couches, de bas en haut.
+    ArrangeLayers(Vec<Placed>),
     /// Cadre la carte sur des couches, dans une zone de l'écran : gauche, haut, droite, bas.
     ShowLayers {
         ids: Vec<u32>,
         area: [f64; 4],
     },
+}
+
+/// Façon de montrer une couche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    pub id: u32,
+    pub visible: bool,
+    /// En pour cent.
+    pub opacity: u8,
 }
 
 /// Ce qui doit partir vers la carte graphique.
@@ -311,7 +311,8 @@ impl MapState {
 
     /// Couches à dessiner, de bas en haut.
     fn drawn_layers(&self) -> Vec<DrawnLayer> {
-        let visible = self.layers.iter().filter(|layer| layer.visible);
+        let layers = self.layers.iter();
+        let visible = layers.filter(|layer| layer.visible && layer.drawn.opacity > 0);
         visible.map(|layer| layer.drawn).collect()
     }
 
@@ -391,8 +392,8 @@ impl MapState {
     }
 
     fn apply(&mut self, message: Message, mut upload: impl FnMut(Upload)) {
-        // Le curseur seul ne change pas la carte.
-        self.dirty |= !matches!(message, Message::Cursor(_));
+        // Le curseur seul ne change pas la carte, et la liste des couches pas toujours.
+        self.dirty |= !matches!(message, Message::Cursor(_) | Message::ArrangeLayers(_));
         match message {
             Message::Cursor(position) => self.cursor = position,
             Message::ResetView => {
@@ -463,7 +464,11 @@ impl MapState {
             }
             Message::AddLayer { id, color, mesh } => {
                 self.layers.push(MapLayer {
-                    drawn: DrawnLayer { id, color },
+                    drawn: DrawnLayer {
+                        id,
+                        color,
+                        opacity: 100,
+                    },
                     bounds: mesh.bounds,
                     visible: true,
                 });
@@ -499,15 +504,17 @@ impl MapState {
                 self.layers.retain(|l| l.drawn.id != id);
                 upload(Upload::RemoveLayer(id));
             }
-            Message::MoveLayer { id, to } => {
-                if let Some(from) = self.layers.iter().position(|l| l.drawn.id == id) {
-                    move_to(&mut self.layers, from, to);
+            Message::ArrangeLayers(placed) => {
+                let before = self.drawn_layers();
+                let rank = |id| placed.iter().position(|place| place.id == id);
+                self.layers.sort_by_key(|layer| rank(layer.drawn.id));
+                for layer in &mut self.layers {
+                    if let Some(rank) = rank(layer.drawn.id) {
+                        layer.visible = placed[rank].visible;
+                        layer.drawn.opacity = placed[rank].opacity;
+                    }
                 }
-            }
-            Message::SetLayerVisible { id, visible } => {
-                for layer in self.layers.iter_mut().filter(|l| l.drawn.id == id) {
-                    layer.visible = visible;
-                }
+                self.dirty |= self.drawn_layers() != before;
             }
             Message::ShowLayers { ids, area } => {
                 let shown = self.layers.iter();
@@ -781,24 +788,37 @@ mod tests {
             "copie sur l'original"
         );
 
-        let (id, visible) = (0, false);
-        map.dirty = false;
-        map.apply(Message::SetLayerVisible { id, visible }, |_| {
-            panic!("cacher une couche n'envoie rien à la carte graphique")
-        });
-        assert!(map.dirty, "la carte doit être redessinée");
-        assert_eq!(drawn(&map), [(2, 0), (1, 1)]);
-        map.apply(Message::SetLayerVisible { id, visible: true }, |_| {});
-        assert_eq!(drawn(&map).len(), 3, "l'ordre et les couches sont gardés");
-
-        map.apply(Message::MoveLayer { id: 0, to: 2 }, |_| {
-            panic!("changer l'ordre n'envoie rien à la carte graphique")
-        });
-        assert_eq!(
-            drawn(&map),
-            [(2, 0), (1, 1), (0, 0)],
-            "tout en haut, comme dans la liste"
-        );
+        // Vrai si la carte doit être redessinée.
+        let arrange = |map: &mut MapState, places: [(u32, bool, u8); 3]| {
+            map.dirty = false;
+            let placed = places.map(|(id, visible, opacity)| Placed {
+                id,
+                visible,
+                opacity,
+            });
+            map.apply(Message::ArrangeLayers(placed.into()), |_| {
+                panic!("ranger les couches n'envoie rien à la carte graphique")
+            });
+            map.dirty
+        };
+        let all = [(0, true, 100), (2, true, 100), (1, true, 100)];
+        assert!(!arrange(&mut map, all), "rien n'a changé");
+        assert!(arrange(
+            &mut map,
+            [(0, false, 100), (2, true, 100), (1, true, 100)]
+        ));
+        assert_eq!(drawn(&map), [(2, 0), (1, 1)], "cachée");
+        assert!(arrange(
+            &mut map,
+            [(0, true, 0), (2, true, 40), (1, true, 100)]
+        ));
+        assert_eq!(drawn(&map), [(2, 0), (1, 1)], "invisible à 0 %");
+        assert_eq!(map.drawn_layers()[0].opacity, 40);
+        assert!(arrange(
+            &mut map,
+            [(2, true, 100), (1, true, 100), (0, true, 100)]
+        ));
+        assert_eq!(drawn(&map), [(2, 0), (1, 1), (0, 0)], "tout en haut");
 
         map.apply(Message::RemoveLayer(0), |upload| uploads.push(upload));
         assert_eq!(drawn(&map), [(2, 0), (1, 1)]);

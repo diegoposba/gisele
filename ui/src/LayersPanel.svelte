@@ -11,7 +11,7 @@
     basemap: BasemapId;
     list: LayerList;
     selected: number | null;
-    /** Couche dont on saisit le nom. */
+    /** Couche ou groupe dont on saisit le nom. */
     renaming: number | null;
     onmenu: (id: number, x: number, y: number) => void;
   };
@@ -28,7 +28,7 @@
   </header>
   <!-- Seule cette partie défile : le fond de carte reste toujours en bas du panneau. -->
   {#if list.layers.length}
-    <LayerStack layers={list.layers} bind:selected bind:renaming {onmenu} />
+    <LayerStack {list} bind:selected bind:renaming {onmenu} />
   {:else if !list.loading}
     <div class="empty">
       <p class="empty-title">{m.layers_empty_title()}</p>

@@ -7,6 +7,7 @@ mod blocks;
 mod mesh;
 mod tiles;
 mod vector;
+mod veil;
 
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use gisele_core::camera::{GroundView, VisibleTile};
 use gisele_core::tile::{TileId, TileImage};
 use tiles::TileLayer;
 use vector::VectorLayers;
+use veil::Veil;
 
 pub use mesh::LayerMesh;
 pub use tiles::TileFilter;
@@ -80,10 +82,43 @@ fn view_group(
     })
 }
 
+/// Commence à dessiner dans `view`. La profondeur, qui ne sert qu'aux volumes, repart de zéro.
+fn begin_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("scène"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Discard,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
+}
+
 pub struct Renderer {
     matrix: wgpu::Buffer,
     tiles: TileLayer,
     vectors: VectorLayers,
+    veil: Veil,
     blocks: BlockLayer,
     /// Tampon de profondeur, à la taille de la dernière image.
     depth: Option<wgpu::Texture>,
@@ -101,6 +136,7 @@ impl Renderer {
         Self {
             tiles: TileLayer::new(device, target_format, &matrix),
             vectors: VectorLayers::new(device, target_format),
+            veil: Veil::new(device, target_format),
             blocks: BlockLayer::new(device, target_format, &matrix),
             matrix,
             depth: None,
@@ -188,36 +224,47 @@ impl Renderer {
         self.vectors
             .prepare(device, queue, &matrix, scene.ground, scene.layers);
         self.blocks.prepare(device, queue, scene.blocks);
-        let depth = self.depth_view(device, view.texture().size());
+        let size = view.texture().size();
+        let depth = self.depth_view(device, size);
         let [r, g, b] = srgb_to_linear(scene.background);
+        let background = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
+        let opacities = self.vectors.opacities();
+        let faded: Vec<usize> = (0..opacities.len())
+            .filter(|rank| opacities[*rank] < 100)
+            .collect();
+        if faded.is_empty() {
+            self.veil.forget();
+        }
         let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scène"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            self.tiles.draw(&mut pass);
-            self.vectors.draw(&mut pass);
-            self.blocks.draw(&mut pass);
+        // La carte se dessine d'un trait, sauf si plusieurs couches sont transparentes : chacune
+        // passe par la même image à part, juste avant d'être posée.
+        let mut next = 0;
+        for step in 0..faded.len().max(1) {
+            let rank = faded.get(step).copied();
+            if let Some(rank) = rank {
+                let sheet = self.veil.sheet(device, size);
+                let empty = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+                let mut pass = begin_pass(&mut encoder, &sheet, &depth, empty);
+                self.vectors.draw(&mut pass, rank..rank + 1);
+            }
+            let load = if step == 0 {
+                background
+            } else {
+                wgpu::LoadOp::Load
+            };
+            let mut pass = begin_pass(&mut encoder, view, &depth, load);
+            if step == 0 {
+                self.tiles.draw(&mut pass);
+            }
+            if let Some(rank) = rank {
+                self.vectors.draw(&mut pass, next..rank);
+                self.veil.draw(&mut pass, opacities[rank]);
+                next = rank + 1;
+            }
+            if step + 1 >= faded.len() {
+                self.vectors.draw(&mut pass, next..opacities.len());
+                self.blocks.draw(&mut pass);
+            }
         }
         queue.submit([encoder.finish()]);
     }

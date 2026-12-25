@@ -17,6 +17,7 @@ use gisele_render::LayerMesh;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+use crate::groups::LayerGroup;
 use crate::map_view::{MapView, Message};
 
 /// Couleurs données aux couches à leur ouverture, dans l'ordre : les catégories de
@@ -42,6 +43,10 @@ pub struct LayerInfo {
     pub kind: GeometryKind,
     pub features: usize,
     pub visible: bool,
+    /// En pour cent.
+    pub opacity: u8,
+    /// Groupe dont elle fait partie.
+    pub group: Option<u32>,
     /// Code EPSG de ses coordonnées.
     pub crs: u16,
     /// Rien de la couche ne tient sur la carte, dans la projection en cours.
@@ -100,46 +105,14 @@ pub struct CrsHints {
 pub struct LayerList {
     /// De bas en haut, comme elles sont dessinées.
     pub layers: Vec<LayerInfo>,
+    /// Sans ordre : c'est celui de leurs couches qui compte.
+    pub groups: Vec<LayerGroup>,
     /// Fichiers à lire et couches à replacer, en attente ou en cours.
     pub loading: usize,
     /// Fichiers dont il faut demander le système de coordonnées.
     pub unplaced: Vec<UnplacedFile>,
     /// Fichiers dont il faut demander quelles couches ouvrir.
     pub choices: Vec<FileChoice>,
-}
-
-/// Déplace un élément à un rang, compté une fois l'élément retiré. Au-delà de la fin : en dernier.
-pub fn move_to<T>(items: &mut Vec<T>, from: usize, to: usize) {
-    let item = items.remove(from);
-    items.insert(to.min(items.len()), item);
-}
-
-impl LayerList {
-    fn rank(&self, id: u32) -> Option<usize> {
-        self.layers.iter().position(|layer| layer.id == id)
-    }
-
-    /// Un nom vide est ignoré : la couche garde le sien.
-    fn rename(&mut self, id: u32, name: &str) {
-        let name = name.trim();
-        if let Some(rank) = self.rank(id)
-            && !name.is_empty()
-        {
-            self.layers[rank].name = name.to_owned();
-        }
-    }
-
-    /// Place la copie juste au-dessus de l'original. Faux si la couche n'existe plus.
-    fn duplicate(&mut self, id: u32, copy: u32, name: String) -> bool {
-        let Some(rank) = self.rank(id) else {
-            return false;
-        };
-        let mut layer = self.layers[rank].clone();
-        layer.id = copy;
-        layer.name = name;
-        self.layers.insert(rank + 1, layer);
-        true
-    }
 }
 
 #[derive(Default)]
@@ -183,11 +156,14 @@ impl Layers {
         self.list.lock().unwrap().layers.is_empty()
     }
 
-    /// Modifie la liste, puis prévient l'interface.
+    /// Modifie la liste, puis prévient la carte et l'interface.
     fn change<T>(&self, app: &AppHandle, change: impl FnOnce(&mut LayerList) -> T) -> T {
         let (result, list) = {
             let mut list = self.list.lock().unwrap();
-            (change(&mut list), list.clone())
+            let result = change(&mut list);
+            let placed = list.placed();
+            app.state::<MapView>().send(Message::ArrangeLayers(placed));
+            (result, list.clone())
         };
         let _ = app.emit("layers-changed", list);
         result
@@ -213,6 +189,7 @@ impl Layers {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// Renomme une couche ou un groupe.
     pub fn rename(&self, app: &AppHandle, id: u32, name: &str) {
         self.change(app, |list| list.rename(id, name));
     }
@@ -229,32 +206,54 @@ impl Layers {
         })
     }
 
-    /// Retire une couche de la carte. Le fichier n'est pas touché.
+    /// Retire de la carte une couche, ou un groupe avec ses couches. Les fichiers ne sont pas
+    /// touchés.
     pub fn remove(&self, app: &AppHandle, id: u32) {
         self.change(app, |list| {
-            list.layers.retain(|layer| layer.id != id);
-            app.state::<MapView>().send(Message::RemoveLayer(id));
-        });
-    }
-
-    /// Change l'ordre de dessin. `to` : nouveau rang, 0 tout en bas, juste au-dessus du fond de carte.
-    pub fn reorder(&self, app: &AppHandle, id: u32, to: usize) {
-        self.change(app, |list| {
-            if let Some(from) = list.rank(id) {
-                move_to(&mut list.layers, from, to);
-                app.state::<MapView>().send(Message::MoveLayer { id, to });
+            for layer in list.remove(id) {
+                app.state::<MapView>().send(Message::RemoveLayer(layer));
             }
         });
     }
 
+    /// Change l'ordre de dessin d'une couche, et son groupe. `to` : voir [`LayerList::move_layer`].
+    pub fn move_layer(&self, app: &AppHandle, id: u32, group: Option<u32>, to: usize) {
+        self.change(app, |list| list.move_layer(id, group, to));
+    }
+
+    pub fn move_group(&self, app: &AppHandle, id: u32, to: usize) {
+        self.change(app, |list| list.move_group(id, to));
+    }
+
+    /// Montre ou cache une couche ou un groupe.
     pub fn set_visible(&self, app: &AppHandle, id: u32, visible: bool) {
-        self.change(app, |list| {
-            if let Some(rank) = list.rank(id) {
-                list.layers[rank].visible = visible;
-                let message = Message::SetLayerVisible { id, visible };
-                app.state::<MapView>().send(message);
-            }
-        });
+        self.change(app, |list| list.set_visible(id, visible));
+    }
+
+    /// `opacity` : en pour cent.
+    pub fn set_opacity(&self, app: &AppHandle, id: u32, opacity: u8) {
+        self.change(app, |list| list.set_opacity(id, opacity));
+    }
+
+    /// Ajoute une couche à un groupe.
+    pub fn join(&self, app: &AppHandle, id: u32, group: u32) {
+        self.change(app, |list| list.join(id, group));
+    }
+
+    /// Crée un groupe autour d'une couche. `name` : son nom, déjà traduit. Renvoie son
+    /// identifiant.
+    pub fn wrap(&self, app: &AppHandle, id: u32, name: String) -> Option<u32> {
+        let group = self.new_id();
+        self.change(app, |list| list.wrap(id, group, name).then_some(group))
+    }
+
+    pub fn ungroup(&self, app: &AppHandle, id: u32) {
+        self.change(app, |list| list.ungroup(id));
+    }
+
+    /// Déplie ou replie un groupe dans le panneau.
+    pub fn set_open(&self, app: &AppHandle, id: u32, open: bool) {
+        self.change(app, |list| list.set_open(id, open));
     }
 }
 
@@ -515,6 +514,8 @@ fn add(
             kind: data.kind()?,
             features: data.features,
             visible: true,
+            opacity: 100,
+            group: None,
             crs: crs.code(),
             off_map: mesh.bounds.is_none(),
             data,
@@ -536,7 +537,7 @@ pub fn choose(window: &WebviewWindow, title: String, filter: String) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn layer(id: u32, name: &str) -> LayerInfo {
@@ -547,13 +548,15 @@ mod tests {
             kind: GeometryKind::Polygons,
             features: 151,
             visible: true,
+            opacity: 100,
+            group: None,
             crs: 2154,
             off_map: false,
             data: Arc::default(),
         }
     }
 
-    fn list(names: &[&str]) -> LayerList {
+    pub fn list(names: &[&str]) -> LayerList {
         let layers = names.iter().zip(0..).map(|(name, id)| layer(id, name));
         LayerList {
             layers: layers.collect(),
@@ -567,35 +570,6 @@ mod tests {
             kind,
             features: 3,
         }
-    }
-
-    fn names(list: &LayerList) -> Vec<&str> {
-        list.layers.iter().map(|l| l.name.as_str()).collect()
-    }
-
-    #[test]
-    fn a_copy_sits_just_above_its_original() {
-        let mut list = list(&["bas", "haut"]);
-        list.layers[0].visible = false;
-        assert!(list.duplicate(0, 7, "copie".into()));
-        assert_eq!(names(&list), ["bas", "copie", "haut"]);
-        assert_eq!(list.layers[1].id, 7);
-        assert!(!list.layers[1].visible, "la copie reprend l'état");
-        assert!(!list.duplicate(42, 8, "absente".into()));
-        assert_eq!(list.layers.len(), 3);
-    }
-
-    #[test]
-    fn a_layer_moves_up_and_down() {
-        let moved = |from, to| {
-            let mut items = vec!['a', 'b', 'c', 'd'];
-            move_to(&mut items, from, to);
-            items.into_iter().collect::<String>()
-        };
-        assert_eq!(moved(0, 2), "bcad", "vers le haut");
-        assert_eq!(moved(3, 1), "adbc", "vers le bas");
-        assert_eq!(moved(1, 1), "abcd", "sur place");
-        assert_eq!(moved(0, 99), "bcda", "trop loin : en dernier");
     }
 
     #[test]
@@ -618,20 +592,20 @@ mod tests {
         assert!(opened(&[]).is_empty());
     }
 
-    #[test]
-    fn a_blank_name_is_ignored() {
-        let mut list = list(&["bas", "haut"]);
-        list.rename(1, "  routes ");
-        list.rename(0, "   ");
-        list.rename(42, "absente");
-        assert_eq!(names(&list), ["bas", "routes"]);
-    }
-
     /// L'interface lit ces champs par leur nom : ce test fige le contrat.
     #[test]
     fn the_list_matches_what_the_interface_reads() {
         let list = LayerList {
-            layers: vec![layer(0, "communes")],
+            layers: vec![LayerInfo {
+                group: Some(3),
+                ..layer(0, "communes")
+            }],
+            groups: vec![LayerGroup {
+                id: 3,
+                name: "limites".into(),
+                visible: true,
+                open: false,
+            }],
             loading: 1,
             unplaced: vec![UnplacedFile {
                 id: 1,
@@ -649,7 +623,7 @@ mod tests {
                 path: PathBuf::new(),
             }],
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true,"crs":2154,"offMap":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}]}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"offMap":false}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}]}"#;
         assert_eq!(serde_json::to_string(&list).unwrap(), expected);
     }
 }

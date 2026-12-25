@@ -11,15 +11,24 @@ export type Layer = {
   kind: 'points' | 'lines' | 'polygons' | 'mixed';
   features: number;
   visible: boolean;
+  /** En pour cent. */
+  opacity: number;
+  /** Groupe dont elle fait partie. */
+  group: number | null;
   /** Code EPSG de ses coordonnées. */
   crs: number;
   /** Rien de la couche ne tient sur la carte, dans la projection en cours. */
   offMap: boolean;
 };
 
+/** Mêmes champs que `LayerGroup`, dans src-tauri/src/groups.rs. Ses couches se suivent toujours. */
+export type LayerGroup = { id: number; name: string; visible: boolean; open: boolean };
+
 export type LayerList = {
   /** De bas en haut, comme elles sont dessinées. */
   layers: Layer[];
+  /** Sans ordre : c'est celui de leurs couches qui compte. */
+  groups: LayerGroup[];
   /** Fichiers à lire et couches à replacer, en attente ou en cours. */
   loading: number;
   /** Fichiers dont il faut demander le système de coordonnées. */
@@ -46,8 +55,19 @@ export function openTables(id: number, ranks: number[]) {
   void invoke('open_tables', { id, ranks });
 }
 
+// Couches et groupes ont des identifiants communs : renommer, montrer et retirer valent pour les deux.
+
 export function renameLayer(id: number, name: string) {
   void invoke('rename_layer', { id, name });
+}
+
+export function showLayer(id: number, visible: boolean) {
+  void invoke('set_layer_visible', { id, visible });
+}
+
+/** Un groupe part avec ses couches. Les fichiers ne sont pas touchés : il suffit de les rouvrir. */
+export function removeLayer(id: number) {
+  void invoke('remove_layer', { id });
 }
 
 /** Renvoie l'identifiant de la copie, ou rien si la couche vient d'être retirée. */
@@ -55,18 +75,36 @@ export function duplicateLayer({ id, name }: Layer): Promise<number | null> {
   return invoke('duplicate_layer', { id, name: m.layer_copy_name({ name }) });
 }
 
-export function showLayer({ id }: Layer, visible: boolean) {
-  void invoke('set_layer_visible', { id, visible });
+/** `opacity` : en pour cent. */
+export function setLayerOpacity(id: number, opacity: number) {
+  void invoke('set_layer_opacity', { id, opacity });
 }
 
-/** `to` : nouveau rang dans l'ordre de dessin, 0 tout en bas. */
-export function moveLayer(id: number, to: number) {
-  void invoke('move_layer', { id, to });
+/** `to` : nombre de couches qui seront dessous. */
+export function moveLayer(id: number, group: number | null, to: number) {
+  void invoke('move_layer', { id, group, to });
 }
 
-/** Le fichier n'est pas touché : il suffit de le rouvrir. */
-export function removeLayer({ id }: Layer) {
-  void invoke('remove_layer', { id });
+/** `to` : nombre de couches qui seront dessous. */
+export function moveGroup(id: number, to: number) {
+  void invoke('move_group', { id, to });
+}
+
+export function joinGroup(id: number, group: number) {
+  void invoke('join_group', { id, group });
+}
+
+/** Crée un groupe autour d'une couche. Renvoie son identifiant, sauf si elle vient d'être retirée. */
+export function newGroup(id: number): Promise<number | null> {
+  return invoke('new_group', { id, name: m.group_new() });
+}
+
+export function ungroup(id: number) {
+  void invoke('ungroup', { id });
+}
+
+export function openGroup(id: number, open: boolean) {
+  void invoke('open_group', { id, open });
 }
 
 /** Sans `kind`, le fichier ne dit pas de quelles géométries il s'agit. */
@@ -87,6 +125,12 @@ export function describeContent(kind: Layer['kind'] | null, features: number): s
 export function describeLayer({ kind, features, visible, offMap }: Layer): string {
   const state = visible ? (offMap ? `${m.layer_off_map()}. ` : '') : `${m.layer_hidden()}. `;
   return state + describeContent(kind, features);
+}
+
+export function describeGroup({ visible }: LayerGroup, layers: number): string {
+  const count = layers.toLocaleString(getLocale());
+  const total = layers === 1 ? m.group_layer({ count }) : m.group_layers({ count });
+  return visible ? total : `${m.group_hidden()}. ${total}`;
 }
 
 export function describeError({ file, code }: LayerError): string {

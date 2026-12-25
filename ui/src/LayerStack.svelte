@@ -1,18 +1,20 @@
 <script lang="ts">
-  // Liste des couches : choisir, renommer, et changer l'ordre en les glissant ou avec Alt et les flèches.
+  // Liste des couches et des groupes : choisir, renommer, et changer l'ordre en les glissant ou
+  // avec Alt et les flèches.
   import { tick } from 'svelte';
+  import GroupRow from './GroupRow.svelte';
   import LayerRow from './LayerRow.svelte';
-  import { moveLayer, renameLayer, type Layer } from './layers';
+  import { renameLayer, type LayerList } from './layers';
+  import { blocksFor, groupAt, linesOf, moveBlock, type Block, type Line } from './stack';
 
   type Props = {
-    /** De bas en haut, comme elles sont dessinées. */
-    layers: Layer[];
+    list: LayerList;
     selected: number | null;
-    /** Couche dont on saisit le nom. */
+    /** Couche ou groupe dont on saisit le nom. */
     renaming: number | null;
     onmenu: (id: number, x: number, y: number) => void;
   };
-  let { layers, selected = $bindable(), renaming = $bindable(), onmenu }: Props = $props();
+  let { list, selected = $bindable(), renaming = $bindable(), onmenu }: Props = $props();
 
   /** En dessous, c'est un clic un peu tremblé, pas un déplacement. */
   const THRESHOLD = 4;
@@ -22,50 +24,55 @@
 
   let box = $state<HTMLElement>();
   let rows = $state<HTMLElement>();
-  /** Ordre demandé, de haut en bas : montré tout de suite, sans attendre Rust. */
-  let wanted = $state<number[] | null>(null);
-  /** Bouton de la souris enfoncé sur une couche. */
+  /** Ordre demandé : montré tout de suite, sans attendre Rust. */
+  let wanted = $state.raw<Line[] | null>(null);
+  /** Bouton de la souris enfoncé sur une ligne. */
   let press: { rank: number; pointer: number; from: number; y: number; scroll: number } | null =
     null;
-  /** Déplacement en cours : rang de départ, rang visé, et décalage de la couche tenue. */
+  /** Déplacement en cours : bloc tenu, rang visé parmi les blocs, et décalage du bloc tenu. */
   let drag = $state<{ from: number; to: number; offset: number } | null>(null);
-  /** Places des couches au début du déplacement. */
+  let blocks: Block[] = [];
+  /** Places des blocs au début du déplacement. */
   let places: { top: number; bottom: number }[] = [];
   /** Heure de l'image précédente, pour défiler à la même vitesse sur tous les écrans. */
   let last = 0;
 
-  // La couche du dessus en premier, comme on les voit sur la carte.
-  const shown = $derived.by(() => {
-    const byId = new Map(layers.map((layer) => [layer.id, layer]));
-    const order = wanted ?? layers.map(({ id }) => id).reverse();
-    return order.flatMap((id) => byId.get(id) ?? []);
-  });
+  const shown = $derived(wanted ?? linesOf(list));
 
   // La liste de Rust fait foi : elle remplace l'ordre demandé, et interrompt un déplacement.
   $effect(() => {
-    if (!layers) return;
+    if (!list) return;
     wanted = null;
     drag = null;
     press = null;
   });
 
-  async function reorder(from: number, to: number) {
-    if (from === to || to < 0 || to >= shown.length) return;
-    const order = shown.map(({ id }) => id);
-    const [id] = order.splice(from, 1);
-    order.splice(to, 0, id);
-    wanted = order;
-    moveLayer(id, order.length - 1 - to);
+  async function reorder(blocks: Block[], from: number, to: number) {
+    if (from === to || to < 0 || to >= blocks.length) return;
+    const { id } = shown[blocks[from].start];
+    wanted = moveBlock(shown, blocks, from, to);
     // Déplacer la ligne dans la page lui fait perdre le clavier.
     await tick();
     document.getElementById(`layer-${id}`)?.focus();
   }
 
+  function shortcut(event: KeyboardEvent, rank: number) {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (event.key === 'F2') renaming = shown[rank].id;
+    else if (event.altKey && step) {
+      const { blocks, from } = blocksFor(shown, rank);
+      void reorder(blocks, from, from + step);
+    } else return;
+    event.preventDefault();
+  }
+
   function pointerdown(event: PointerEvent) {
-    const row = (event.target as HTMLElement).closest('li');
-    if (event.button !== 0 || !row || !rows || !box) return;
+    const target = event.target as HTMLElement;
+    const row = target.closest('li');
+    // Les champs d'une ligne, nom et opacité, gardent la souris pour eux.
+    if (event.button !== 0 || !row || !rows || !box || target.closest('input')) return;
     const rank = [...rows.children].indexOf(row);
-    if (shown[rank].id === renaming) return;
+    if (shown[rank].type === 'end') return;
     const y = event.clientY;
     press = { rank, pointer: event.pointerId, from: y, y, scroll: box.scrollTop };
   }
@@ -74,19 +81,21 @@
     if (press?.pointer !== event.pointerId) return;
     press.y = event.clientY;
     if (drag || !rows || Math.abs(press.y - press.from) < THRESHOLD) return;
-    places = [...rows.children].map((row) => {
-      const { top, bottom } = row.getBoundingClientRect();
-      return { top, bottom };
-    });
+    const around = blocksFor(shown, press.rank);
+    const { children } = rows;
+    blocks = around.blocks;
+    places = blocks.map(({ start, count }) => ({
+      top: children[start].getBoundingClientRect().top,
+      bottom: children[start + count - 1].getBoundingClientRect().bottom,
+    }));
     // Le déplacement continue même si la souris sort du panneau ou de la fenêtre.
     rows.setPointerCapture(event.pointerId);
-    selected = shown[press.rank].id;
-    drag = { from: press.rank, to: press.rank, offset: 0 };
+    drag = { from: around.from, to: around.from, offset: 0 };
     last = performance.now();
     requestAnimationFrame(follow);
   }
 
-  /** À chaque image : la couche tenue suit la souris, les autres lui font une place. */
+  /** À chaque image : le bloc tenu suit la souris, les autres lui font une place. */
   function follow(now: number) {
     if (!drag || !press || !box) return;
     const edges = box.getBoundingClientRect();
@@ -98,13 +107,13 @@
     const { from } = drag;
     const held = places[from];
     const scrolled = box.scrollTop - press.scroll;
-    // Elle ne quitte ni la liste, ni la partie visible du panneau.
+    // Il ne quitte ni la liste, ni la partie visible du panneau.
     const highest = Math.max(places[0].top, edges.top + scrolled);
     const lowest = Math.min(places[places.length - 1].bottom, edges.bottom + scrolled);
     const moved = press.y - press.from + scrolled;
     const offset = Math.max(highest - held.top, Math.min(moved, lowest - held.bottom));
     const middle = ({ top, bottom }: { top: number; bottom: number }) => (top + bottom) / 2;
-    // Une couche cède sa place dès que le bord de l'autre dépasse son milieu.
+    // Un bloc cède sa place dès que le bord de l'autre dépasse son milieu.
     const above = places.findIndex((place) => held.top + offset < middle(place));
     const below = places.findLastIndex((place) => held.bottom + offset > middle(place));
     drag = { from, to: offset < 0 ? Math.min(above, from) : Math.max(below, from), offset };
@@ -116,10 +125,14 @@
     const done = drag;
     drag = null;
     press = null;
-    if (done && event.type === 'pointerup') void reorder(done.from, done.to);
+    if (!done || event.type !== 'pointerup') return;
+    // Choisie une fois posée : son curseur d'opacité aurait décalé la liste en route.
+    const { type, id } = shown[blocks[done.from].start];
+    if (type === 'layer') selected = id;
+    void reorder(blocks, done.from, done.to);
   }
 
-  /** Échap remet la couche à sa place, sans rien fermer d'autre. */
+  /** Échap remet le bloc à sa place, sans rien fermer d'autre. */
   function escape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !drag) return;
     event.stopPropagation();
@@ -127,14 +140,24 @@
     press = null;
   }
 
+  /** Bloc d'une ligne pendant un déplacement. */
+  function blockOf(rank: number) {
+    return blocks.findIndex(({ start, count }) => rank >= start && rank < start + count);
+  }
+
+  function isHeld(rank: number) {
+    return drag !== null && blockOf(rank) === drag.from;
+  }
+
   /** Décalage d'une ligne pendant un déplacement. */
   function shift(rank: number) {
     if (!drag) return 0;
     const { from, to, offset } = drag;
-    if (rank === from) return offset;
+    const block = blockOf(rank);
+    if (block === from) return offset;
     const height = places[from].bottom - places[from].top;
-    if (rank > from && rank <= to) return -height;
-    if (rank < from && rank >= to) return height;
+    if (block > from && block <= to) return -height;
+    if (block < from && block >= to) return height;
     return 0;
   }
 
@@ -158,19 +181,37 @@
 
 <div class="box" bind:this={box}>
   <ul bind:this={rows} class={{ dragging: drag }} onpointerdown={pointerdown}>
-    {#each shown as layer, rank (layer.id)}
-      <LayerRow
-        {layer}
-        selected={layer.id === selected}
-        renaming={layer.id === renaming}
-        held={drag?.from === rank}
-        shift={shift(rank)}
-        onselect={() => (selected = layer.id)}
-        onmenu={(x, y) => onmenu(layer.id, x, y)}
-        onrename={() => (renaming = layer.id)}
-        onrenamed={(name, refocus) => renamed(layer.id, name, refocus)}
-        onmove={(step) => reorder(rank, rank + step)}
-      />
+    {#each shown as line, rank (`${line.type} ${line.id}`)}
+      {#if line.type === 'layer'}
+        <LayerRow
+          layer={line.layer}
+          group={groupAt(shown, rank)}
+          selected={line.id === selected}
+          renaming={line.id === renaming}
+          held={isHeld(rank)}
+          shift={shift(rank)}
+          onselect={() => (selected = line.id)}
+          onmenu={(x, y) => onmenu(line.id, x, y)}
+          onkeydown={(event) => shortcut(event, rank)}
+          onrenamed={(name, refocus) => renamed(line.id, name, refocus)}
+        />
+      {:else if line.type === 'group'}
+        <GroupRow
+          group={line.group}
+          layers={line.layers}
+          renaming={line.id === renaming}
+          held={isHeld(rank)}
+          shift={shift(rank)}
+          onmenu={(x, y) => onmenu(line.id, x, y)}
+          onkeydown={(event) => shortcut(event, rank)}
+          onrenamed={(name, refocus) => renamed(line.id, name, refocus)}
+        />
+      {:else}
+        <li
+          class={['end', { held: isHeld(rank) }]}
+          style:transform="translateY({shift(rank)}px)"
+        ></li>
+      {/if}
     {/each}
   </ul>
 </div>
@@ -181,6 +222,17 @@
     overflow: auto;
     font: 400 var(--texte-interface) var(--police-texte);
     scrollbar-width: thin;
+  }
+
+  /* Ferme le cadre d'un groupe : au-dessus on est dedans, en dessous on est dehors. */
+  .end {
+    height: 9px;
+    border-top: 1px solid var(--couleur-filet);
+    background: var(--couleur-retrait);
+  }
+
+  .end.held {
+    z-index: 1;
   }
 
   .dragging,

@@ -83,7 +83,11 @@ impl Gpu {
         self.renderer.add_layer(&self.device, id, mesh);
         self.renderer
             .upload_layers(&self.device, &self.queue, Duration::MAX);
-        self.layers.push(DrawnLayer { id, color });
+        self.layers.push(DrawnLayer {
+            id,
+            color,
+            opacity: 100,
+        });
     }
 
     fn draw(&mut self, pixels: (u32, u32), size: [f64; 2], tiles: &[VisibleTile]) -> Image {
@@ -423,7 +427,11 @@ fn a_layer_shows_at_once_then_sharpens() {
     let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
     let mesh = LayerMesh::new(&parcels(400, 0.01), &placer).unwrap();
     gpu.renderer.add_layer(&gpu.device, 0, mesh);
-    gpu.layers.push(DrawnLayer { id: 0, color: RED });
+    gpu.layers.push(DrawnLayer {
+        id: 0,
+        color: RED,
+        opacity: 100,
+    });
     let send = |gpu: &mut Gpu| {
         gpu.renderer
             .upload_layers(&gpu.device, &gpu.queue, Duration::ZERO)
@@ -467,6 +475,76 @@ fn the_last_layer_covers_the_others() {
     assert!(image.is(240, 160, [30, 30, 220]));
 }
 
+/// Mélange attendu, calculé comme la carte graphique : en valeurs linéaires.
+fn mixed(over: [u8; 3], under: [u8; 3], opacity: f64) -> [u8; 3] {
+    let linear = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [0, 1, 2].map(|i| {
+        let v = linear(over[i]) * opacity + linear(under[i]) * (1.0 - opacity);
+        let v = if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        (v * 255.0).round() as u8
+    })
+}
+
+#[test]
+fn a_faded_layer_is_laid_down_as_one_piece() {
+    const BLUE: [u8; 3] = [30, 30, 220];
+    let Some(mut gpu) = Gpu::new() else { return };
+    // Deux points presque confondus : opaques, le second cache le premier.
+    let data = VectorData {
+        points: vec![[0.0, 0.0], [0.02, 0.0]],
+        lines: vec![vec![[-2.0, 0.0], [2.0, 0.0]]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    let camera = above(0.0, 0.0, 6.0);
+    let solid = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    for opacity in [80u8, 50, 10] {
+        gpu.layers[0].opacity = opacity;
+        let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+        for x in 230..300 {
+            for y in 150..170 {
+                let expected = mixed(solid.at(x, y), BACKGROUND, f64::from(opacity) / 100.0);
+                let found = image.at(x, y);
+                assert!(
+                    image.is(x, y, expected),
+                    "{x}, {y} à {opacity} % : {found:?} au lieu de {expected:?}"
+                );
+            }
+        }
+    }
+
+    // Plusieurs couches transparentes, et une opaque entre elles : l'ordre est gardé.
+    let point = VectorData {
+        points: vec![[0.0, 0.0]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&point, BLUE);
+    gpu.add_layer(&point, RED);
+    gpu.layers[0].opacity = 50;
+    gpu.layers[2].opacity = 50;
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    let expected = mixed(RED, BLUE, 0.5);
+    assert!(image.is(240, 160, expected), "{:?}", image.at(240, 160));
+    let line = mixed(RED, BACKGROUND, 0.5);
+    assert!(image.is(300, 160, line), "{:?}", image.at(300, 160));
+
+    // Une couche opaque tout en haut cache le reste.
+    gpu.layers[2].opacity = 100;
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, RED));
+}
+
 #[test]
 fn in_3d_lines_stay_on_the_ground_even_behind_the_viewer() {
     let Some(mut gpu) = Gpu::new() else { return };
@@ -497,7 +575,11 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
     };
     gpu.add_layer(&data, RED);
     gpu.renderer.duplicate_layer(&gpu.device, 0, 1);
-    let copy = DrawnLayer { id: 1, color: BLUE };
+    let copy = DrawnLayer {
+        id: 1,
+        color: BLUE,
+        opacity: 100,
+    };
     let camera = above(0.0, 0.0, 6.0);
 
     gpu.layers = vec![copy, gpu.layers[0]];
