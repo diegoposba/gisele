@@ -38,6 +38,8 @@ const DEMO_ZOOM: f64 = 16.5;
 const DEMO_BEARING: f64 = -0.4;
 /// Tant qu'il manque des tuiles, on les redemande à cet intervalle.
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+/// Temps passé à envoyer des couches à la carte graphique, sur chaque image.
+const UPLOAD_BUDGET: Duration = Duration::from_millis(6);
 /// Intervalle minimal entre deux envois de mesures à l'interface.
 const STATS_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -519,8 +521,14 @@ fn run(
         ..Default::default()
     }))
     .map_err(|_| "no_adapter")?;
+    let descriptor = wgpu::DeviceDescriptor {
+        // La mémoire graphique se réserve par petits blocs, de 8 à 64 Mo. Ceux de 128 Mo et plus,
+        // pris par défaut, figeaient la carte 0,4 s en pleine ouverture d'une couche.
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..Default::default()
+    };
     let (device, queue) =
-        pollster::block_on(adapter.request_device(&Default::default())).map_err(|_| "no_device")?;
+        pollster::block_on(adapter.request_device(&descriptor)).map_err(|_| "no_device")?;
 
     let mut config = surface
         .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -572,7 +580,7 @@ fn run(
                     renderer.add_tile(&device, &queue, id, &image);
                 }
                 Upload::Tile(_) => {}
-                Upload::Layer(id, mesh) => renderer.add_layer(&device, &queue, id, &mesh),
+                Upload::Layer(id, mesh) => renderer.add_layer(&device, id, mesh),
                 Upload::DuplicateLayer { id, copy } => renderer.duplicate_layer(&device, id, copy),
                 Upload::RemoveLayer(id) => renderer.remove_layer(id),
             });
@@ -621,6 +629,8 @@ fn run(
             continue;
         };
         let started = Instant::now();
+        // Une grosse couche part en plusieurs images : la carte reste fluide pendant ce temps.
+        map.dirty = renderer.upload_layers(&device, &queue, UPLOAD_BUDGET);
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(view_format),
             ..Default::default()
@@ -661,7 +671,9 @@ fn run(
             s.clone()
         };
         // La dernière image d'un mouvement est toujours signalée ; les autres, dix fois par seconde.
-        if !map.is_animating() || last_stats.is_none_or(|t| t.elapsed() >= STATS_INTERVAL) {
+        if !(map.dirty || map.is_animating())
+            || last_stats.is_none_or(|t| t.elapsed() >= STATS_INTERVAL)
+        {
             last_stats = Some(Instant::now());
             let _ = app.emit("render-stats", snapshot);
         }

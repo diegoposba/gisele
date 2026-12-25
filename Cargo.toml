@@ -61,3 +61,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.shapefile]
 opt-level = 3
+[profile.dev.package.wgpu]
+opt-level = 3
+[profile.dev.package.wgpu-core]
+opt-level = 3
+[profile.dev.package.wgpu-hal]
+opt-level = 3

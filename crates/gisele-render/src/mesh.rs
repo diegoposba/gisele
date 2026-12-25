@@ -1,0 +1,789 @@
+//! Préparation d'une couche vecteur pour la carte graphique, hors du fil de rendu.
+//!
+//! La couche est découpée en groupes d'entités voisines, pour ne dessiner que ceux qui sont à
+//! l'écran. Chaque groupe existe en plusieurs versions, de plus en plus simples : un seul sommet
+//! est gardé par case d'une grille, à sa vraie place. Il vaut pour toutes les entités du groupe :
+//! leurs limites communes le restent. Les données de la couche ne changent pas.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
+use std::thread;
+
+use earcut::Earcut;
+use gisele_core::camera::FixedArea;
+use gisele_core::crs::{Placed, Placer};
+use gisele_core::layer::{Position, VectorData, WorldBounds};
+
+/// Mémoire maximale d'une couche sur la carte graphique, toutes versions comprises : 1 Go.
+const MAX_SIZE: usize = 1 << 30;
+/// Nombre de positions d'un groupe d'entités.
+const GROUP: usize = 1 << 15;
+/// Un maillage numérote ses sommets sur 16 bits, et reste assez petit pour partir d'un coup.
+pub const MAX_CORNERS: usize = 1 << 16;
+const MAX_ITEMS: usize = 1 << 16;
+/// Grille la plus grossière : le monde y tient en 256 cases de côté.
+const MAX_GRID: u32 = 24;
+/// Un groupe plus petit n'a pas besoin de version plus simple.
+const SMALL: usize = 500;
+/// Au-delà, le partage du travail entre les cœurs en vaut la peine.
+const MANY: usize = 50_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Polygons,
+    Lines,
+    Points,
+}
+
+/// Géométries prêtes pour la carte graphique.
+#[derive(Debug, Default, PartialEq)]
+pub struct LayerMesh {
+    pub(crate) groups: Vec<Group>,
+    /// Emprise dans le monde de la carte. `None` : toute la couche est hors de la carte.
+    pub bounds: Option<WorldBounds>,
+}
+
+/// Entités voisines, d'un même type.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Group {
+    pub kind: Kind,
+    pub area: FixedArea,
+    /// De la version exacte à la plus simple. Chacune a au plus 60 % des traits de la précédente.
+    pub levels: Vec<Level>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Level {
+    /// Côté d'une case de la grille : 2 puissance `grid` unités entières. 0 : version exacte.
+    pub grid: u32,
+    /// Plusieurs seulement pour une très grande entité.
+    pub meshes: Vec<Mesh>,
+}
+
+/// Sommets et ce qui les relie, dans le format de la carte graphique.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Mesh {
+    pub area: FixedArea,
+    /// Deux entiers de 32 bits par sommet.
+    pub corners: Vec<u8>,
+    /// Trois numéros de sommet par triangle, sur 16 bits.
+    pub triangles: Vec<u8>,
+    /// Deux numéros de sommet par trait. Les mêmes, le trait est un point.
+    pub strokes: Vec<u8>,
+}
+
+impl Mesh {
+    /// Décale les numéros de sommets, pour dessiner ce maillage à la suite d'un autre.
+    pub fn shift(&mut self, by: u16) {
+        for list in [&mut self.triangles, &mut self.strokes] {
+            for bytes in list.as_chunks_mut().0 {
+                *bytes = (u16::from_le_bytes(*bytes) + by).to_le_bytes();
+            }
+        }
+    }
+
+    pub fn size(&self) -> usize {
+        self.corners.len() + self.triangles.len() + self.strokes.len()
+    }
+}
+
+impl LayerMesh {
+    /// Travaille sur tous les cœurs sauf un, laissé à l'affichage.
+    /// `None` si la couche demande trop de mémoire à la carte graphique.
+    pub fn new(data: &VectorData, placer: &Placer) -> Option<Self> {
+        let groups = split_layer(data);
+        let cores = thread::available_parallelism().map_or(1, |cores| cores.get() - 1);
+        let next = AtomicUsize::new(0);
+        let mut prepared: Vec<Option<Group>> = groups.iter().map(|_| None).collect();
+        let mut bounds = None;
+        let mut size = 0;
+        thread::scope(|scope| {
+            let (sender, receiver) = channel();
+            for _ in 0..cores.clamp(1, groups.len().max(1)) {
+                let sender = sender.clone();
+                let (next, groups) = (&next, &groups);
+                scope.spawn(move || {
+                    loop {
+                        let rank = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((kind, members)) = groups.get(rank) else {
+                            break;
+                        };
+                        let (shapes, seen) = Shapes::new(data, *kind, members, placer);
+                        if sender.send((rank, seen, shapes.group())).is_err() {
+                            break; // couche trop lourde : inutile de continuer
+                        }
+                    }
+                });
+            }
+            drop(sender);
+            for (rank, seen, group) in receiver {
+                bounds = unite(bounds, seen, WorldBounds::union);
+                let meshes = group.iter().flat_map(|g| &g.levels).flat_map(|l| &l.meshes);
+                size += meshes.map(Mesh::size).sum::<usize>();
+                if size > MAX_SIZE {
+                    return None;
+                }
+                prepared[rank] = group;
+            }
+            Some(())
+        })?;
+        Some(Self {
+            groups: prepared.into_iter().flatten().collect(),
+            bounds,
+        })
+    }
+}
+
+/// Mélange rapide pour ranger des positions, déjà réunies en un seul nombre. Celui de Rust protège
+/// de données choisies pour le ralentir : inutile ici, et cinq fois plus long.
+#[derive(Default)]
+struct Mix(u64);
+
+impl Hasher for Mix {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u64(u64::from(*byte));
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        let mixed = (self.0.rotate_left(32) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = mixed ^ mixed >> 32;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
+type FastSet<K> = HashSet<K, BuildHasherDefault<Mix>>;
+
+fn key([x, y]: [u32; 2]) -> u64 {
+    u64::from(x) << 32 | u64::from(y)
+}
+
+fn unite<T>(a: Option<T>, b: Option<T>, union: impl Fn(T, T) -> T) -> Option<T> {
+    a.into_iter().chain(b).reduce(union)
+}
+
+/// Entité à ranger dans un groupe.
+#[derive(Debug, Clone, Copy)]
+struct Item {
+    rank: u32,
+    positions: u32,
+    /// Une de ses positions, dans le système de la couche.
+    place: [f32; 2],
+}
+
+impl Item {
+    fn new(rank: usize, positions: usize, place: Option<&Position>) -> Option<Self> {
+        Some(Self {
+            rank: rank as u32,
+            positions: positions as u32,
+            place: place?.map(|v| v as f32),
+        })
+    }
+}
+
+/// Groupes d'entités voisines, avec leurs rangs dans la couche.
+fn split_layer(data: &VectorData) -> Vec<(Kind, Vec<u32>)> {
+    let polygons = data
+        .polygons
+        .iter()
+        .enumerate()
+        .filter_map(|(rank, rings)| {
+            let positions = rings.iter().map(Vec::len).sum();
+            Item::new(rank, positions, rings.iter().flatten().next())
+        });
+    let lines = data.lines.iter().enumerate();
+    let lines = lines.filter_map(|(rank, line)| Item::new(rank, line.len(), line.first()));
+    let points = data.points.iter().enumerate();
+    let points = points.filter_map(|(rank, point)| Item::new(rank, 1, Some(point)));
+    let mut groups = Vec::new();
+    for (kind, mut items) in [
+        (Kind::Polygons, polygons.collect::<Vec<_>>()),
+        (Kind::Lines, lines.collect()),
+        (Kind::Points, points.collect()),
+    ] {
+        groups.extend(split(&mut items).into_iter().map(|ranks| (kind, ranks)));
+    }
+    groups
+}
+
+/// Coupe en deux dans le sens le plus long, jusqu'à obtenir des groupes assez petits.
+fn split(items: &mut [Item]) -> Vec<Vec<u32>> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let positions: usize = items.iter().map(|item| item.positions as usize).sum();
+    if items.len() == 1 || positions <= GROUP {
+        let mut ranks: Vec<u32> = items.iter().map(|item| item.rank).collect();
+        // L'ordre du fichier est celui du dessin.
+        ranks.sort_unstable();
+        return vec![ranks];
+    }
+    let extent = |k: usize| {
+        let values = items.iter().map(|item| item.place[k]);
+        let ends = values.fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), v| {
+            (min.min(v), max.max(v))
+        });
+        ends.1 - ends.0
+    };
+    let axis = usize::from(extent(1) > extent(0));
+    let middle = items.len() / 2;
+    items.select_nth_unstable_by(middle, |a, b| a.place[axis].total_cmp(&b.place[axis]));
+    let (before, after) = items.split_at_mut(middle);
+    let (mut groups, rest) = if before.len() > MANY {
+        thread::scope(|scope| {
+            let before = scope.spawn(|| split(before));
+            let after = split(after);
+            (before.join().expect("découpage interrompu"), after)
+        })
+    } else {
+        (split(before), split(after))
+    };
+    groups.extend(rest);
+    groups
+}
+
+/// Position en entiers, et côtés de la carte qu'elle dépasse : voir [`gisele_core::crs::Placed`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Corner {
+    at: [u32; 2],
+    beyond: u8,
+}
+
+/// Géométries d'un groupe, placées sur la carte. Un sommet commun à plusieurs entités n'y figure
+/// qu'une fois.
+struct Shapes {
+    kind: Kind,
+    corners: Vec<Corner>,
+    /// Anneaux, lignes ou points, mis bout à bout : numéros de leurs sommets.
+    route: Vec<u32>,
+    /// Pour chaque anneau, ligne ou point, sa part de `route`.
+    paths: Vec<Range<usize>>,
+    /// Pour chaque polygone, sa part de `paths`.
+    polygons: Vec<Range<usize>>,
+}
+
+impl Shapes {
+    /// Place des entités, et donne l'emprise de celles qui se voient.
+    fn new(
+        data: &VectorData,
+        kind: Kind,
+        members: &[u32],
+        placer: &Placer,
+    ) -> (Self, Option<WorldBounds>) {
+        let mut shapes = Self::empty(kind);
+        let mut positions: Vec<Position> = Vec::new();
+        let mut known: FastMap<(u64, u64), u32> = FastMap::default();
+        let mut add = |shapes: &mut Self, path: &[Position]| {
+            shapes.add_path(path.iter().map(|position| {
+                let [x, y] = position.map(f64::to_bits);
+                *known.entry((x, y)).or_insert_with(|| {
+                    positions.push(*position);
+                    positions.len() as u32 - 1
+                })
+            }));
+        };
+        for &rank in members {
+            let rank = rank as usize;
+            match kind {
+                Kind::Polygons => {
+                    let first = shapes.paths.len();
+                    for ring in &data.polygons[rank] {
+                        add(&mut shapes, ring);
+                    }
+                    shapes.polygons.push(first..shapes.paths.len());
+                }
+                Kind::Lines => add(&mut shapes, &data.lines[rank]),
+                Kind::Points => add(&mut shapes, &data.points[rank..=rank]),
+            }
+        }
+        // Projeter est le plus long : une seule fois par sommet.
+        let placed = placer.place(&positions);
+        let mut bounds = None;
+        let worlds = |path: &Range<usize>| {
+            let corners = shapes.route[path.clone()].iter();
+            corners.filter_map(|corner| placed[*corner as usize])
+        };
+        for path in &shapes.paths {
+            if worlds(path).any(|p| p.is_visible()) {
+                let seen = worlds(path).map(|p| WorldBounds::point(p.world));
+                bounds = unite(bounds, seen.reduce(WorldBounds::union), WorldBounds::union);
+            }
+        }
+        let map = placer.target();
+        if placed.iter().any(Option::is_none) {
+            // Des positions n'ont pas de sens : les tracés s'en passent.
+            shapes = shapes.rebuilt(|corner| placed[corner as usize].map(|_| corner));
+        }
+        let corner = |placed: &Option<Placed>| {
+            placed.map_or(
+                Corner {
+                    at: [0; 2],
+                    beyond: u8::MAX,
+                },
+                |p| Corner {
+                    at: map.to_fixed(p.world),
+                    beyond: p.beyond,
+                },
+            )
+        };
+        shapes.corners = placed.iter().map(corner).collect();
+        (shapes, bounds)
+    }
+
+    fn empty(kind: Kind) -> Self {
+        Self {
+            kind,
+            corners: Vec::new(),
+            route: Vec::new(),
+            paths: Vec::new(),
+            polygons: Vec::new(),
+        }
+    }
+
+    fn add_path(&mut self, corners: impl Iterator<Item = u32>) {
+        let first = self.route.len();
+        for corner in corners {
+            // Deux fois de suite le même sommet : rien à dessiner.
+            if self.route.len() == first || self.route.last() != Some(&corner) {
+                self.route.push(corner);
+            }
+        }
+        self.paths.push(first..self.route.len());
+    }
+
+    /// Mêmes tracés, dont chaque sommet est remplacé, ou abandonné. Les sommets restent à fournir.
+    fn rebuilt(&self, replace: impl Fn(u32) -> Option<u32>) -> Self {
+        let mut shapes = Self::empty(self.kind);
+        for path in &self.paths {
+            let corners = self.route[path.clone()].iter();
+            shapes.add_path(corners.filter_map(|corner| replace(*corner)));
+        }
+        shapes.polygons.clone_from(&self.polygons);
+        shapes
+    }
+
+    /// Le groupe et ses versions simplifiées. `None` : rien ne s'y dessine.
+    fn group(mut self) -> Option<Group> {
+        let mut levels = vec![self.level(0)];
+        let areas = levels[0].meshes.iter().map(|mesh| mesh.area);
+        let area = areas.reduce(FixedArea::union)?;
+        let mut last = self.weight(0);
+        for grid in 1..=MAX_GRID {
+            if last <= SMALL {
+                break;
+            }
+            let weight = self.weight(grid);
+            if weight * 10 <= last * 6 {
+                self = self.simplified(grid);
+                levels.push(self.level(grid));
+                last = weight;
+            }
+        }
+        Some(Group {
+            kind: self.kind,
+            area,
+            levels,
+        })
+    }
+
+    /// Nombre de traits et de points à dessiner sur une grille, limites communes comptées deux fois.
+    fn weight(&self, grid: u32) -> usize {
+        let cells = self.corners.iter().map(|c| key(c.at.map(|v| v >> grid)));
+        let cells: Vec<u64> = cells.collect();
+        let mut strokes = 0;
+        let mut dots = Vec::new();
+        for path in &self.paths {
+            let route = &self.route[path.clone()];
+            let changed = |pair: &&[u32]| cells[pair[0] as usize] != cells[pair[1] as usize];
+            let changes = route.windows(2).filter(changed).count();
+            strokes += changes;
+            if let (0, Some(first)) = (changes, route.first()) {
+                dots.push(cells[*first as usize]);
+            }
+        }
+        dots.sort_unstable();
+        dots.dedup();
+        strokes + dots.len()
+    }
+
+    /// Garde un sommet par case de la grille, à sa vraie place. Il vaut pour toutes les entités du
+    /// groupe : leurs limites communes le restent.
+    fn simplified(&self, grid: u32) -> Self {
+        let mut kept: FastMap<u64, u32> = FastMap::default();
+        let mut corners: Vec<Corner> = Vec::new();
+        let moved: Vec<u32> = (self.corners.iter())
+            .map(|corner| {
+                let next = corners.len() as u32;
+                let cell = key(corner.at.map(|v| v >> grid));
+                let place = *kept.entry(cell).or_insert(next);
+                match corners.get_mut(place as usize) {
+                    Some(same) => same.beyond &= corner.beyond,
+                    None => corners.push(*corner),
+                }
+                place
+            })
+            .collect();
+        let mut shapes = self.rebuilt(|corner| Some(moved[corner as usize]));
+        shapes.corners = corners;
+        if self.kind == Kind::Points {
+            // Le dernier de chaque case : c'est lui qui cache les autres.
+            let mut seen = vec![false; shapes.corners.len()];
+            shapes.paths.reverse();
+            (shapes.paths).retain(|path| {
+                let corner = shapes.route[path.clone()].first();
+                corner.is_some_and(|c| !std::mem::replace(&mut seen[*c as usize], true))
+            });
+            shapes.paths.reverse();
+        }
+        shapes
+    }
+
+    fn level(&self, grid: u32) -> Level {
+        let mut builder = Builder::new(&self.corners);
+        match self.kind {
+            Kind::Polygons => {
+                let mut earcut = Earcut::new();
+                let mut triangles: Vec<u32> = Vec::new();
+                for rings in &self.polygons {
+                    let mut corners: Vec<u32> = Vec::new();
+                    let mut holes: Vec<u32> = Vec::new();
+                    for rank in rings.clone() {
+                        let ring = &self.route[self.paths[rank].clone()];
+                        builder.path(ring, true);
+                        // Le dernier sommet répète le premier : inutile pour les triangles.
+                        let ring = match ring {
+                            [start @ .., last] if start.first() == Some(last) => start,
+                            all => all,
+                        };
+                        if ring.len() < 3 {
+                            if rank == rings.start {
+                                break; // polygone sans surface : son contour suffit
+                            }
+                            continue;
+                        }
+                        if rank > rings.start {
+                            holes.push(corners.len() as u32);
+                        }
+                        corners.extend(ring);
+                    }
+                    let place = |corner: &u32| self.corners[*corner as usize].at.map(f64::from);
+                    earcut.earcut(corners.iter().map(place), &holes, &mut triangles);
+                    let (triangles, _) = triangles.as_chunks();
+                    for triangle in triangles {
+                        builder.triangle(triangle.map(|i| corners[i as usize]));
+                    }
+                }
+            }
+            Kind::Lines => {
+                for path in &self.paths {
+                    builder.path(&self.route[path.clone()], false);
+                }
+            }
+            Kind::Points => {
+                for path in &self.paths {
+                    for corner in &self.route[path.clone()] {
+                        builder.point(*corner);
+                    }
+                }
+            }
+        }
+        Level {
+            grid,
+            meshes: builder.finish(),
+        }
+    }
+}
+
+/// Assemble des maillages. Chaque trait n'y figure qu'une fois.
+struct Builder<'a> {
+    source: &'a [Corner],
+    /// Pour chaque sommet : le dernier maillage qui le contient, et son numéro dedans.
+    ranks: Vec<(u32, u16)>,
+    meshes: Vec<Mesh>,
+    corners: Vec<u8>,
+    triangles: Vec<u8>,
+    strokes: Vec<u8>,
+    area: Option<FixedArea>,
+    drawn: FastSet<u64>,
+}
+
+impl<'a> Builder<'a> {
+    fn new(source: &'a [Corner]) -> Self {
+        Self {
+            source,
+            ranks: vec![(u32::MAX, 0); source.len()],
+            meshes: Vec::new(),
+            corners: Vec::new(),
+            triangles: Vec::new(),
+            strokes: Vec::new(),
+            area: None,
+            drawn: FastSet::default(),
+        }
+    }
+
+    /// Commence un nouveau maillage s'il ne reste plus de place pour trois sommets.
+    fn make_room(&mut self) {
+        if self.corners.len() / 8 + 3 > MAX_CORNERS
+            || self.triangles.len() / 6 >= MAX_ITEMS
+            || self.strokes.len() / 4 >= MAX_ITEMS
+        {
+            self.close();
+        }
+    }
+
+    fn close(&mut self) {
+        self.drawn.clear();
+        if let Some(area) = self.area.take() {
+            self.meshes.push(Mesh {
+                area,
+                corners: std::mem::take(&mut self.corners),
+                triangles: std::mem::take(&mut self.triangles),
+                strokes: std::mem::take(&mut self.strokes),
+            });
+        }
+    }
+
+    fn finish(mut self) -> Vec<Mesh> {
+        self.close();
+        self.meshes
+    }
+
+    fn add_corner(&mut self, corner: u32) -> u16 {
+        let at = self.source[corner as usize].at;
+        let rank = (self.corners.len() / 8) as u16;
+        self.corners
+            .extend(at.into_iter().flat_map(u32::to_le_bytes));
+        let place = Some(FixedArea::point(at));
+        self.area = unite(self.area, place, FixedArea::union);
+        rank
+    }
+
+    fn rank(&mut self, corner: u32) -> u16 {
+        let mesh = self.meshes.len() as u32;
+        let (last, rank) = self.ranks[corner as usize];
+        if last == mesh {
+            return rank;
+        }
+        let rank = self.add_corner(corner);
+        self.ranks[corner as usize] = (mesh, rank);
+        rank
+    }
+
+    fn triangle(&mut self, corners: [u32; 3]) {
+        self.make_room();
+        let ranks = corners.map(|corner| self.rank(corner));
+        push(&mut self.triangles, ranks);
+    }
+
+    fn path(&mut self, path: &[u32], closed: bool) {
+        let (Some(first), Some(last)) = (path.first(), path.last()) else {
+            return;
+        };
+        for pair in path.windows(2) {
+            self.stroke(pair[0], pair[1]);
+        }
+        if path.len() == 1 || closed && first != last {
+            self.stroke(*last, *first);
+        }
+    }
+
+    fn stroke(&mut self, a: u32, b: u32) {
+        let beyond = |corner: u32| self.source[corner as usize].beyond;
+        if beyond(a) & beyond(b) != 0 {
+            return;
+        }
+        self.make_room();
+        if self.drawn.insert(key([a.min(b), a.max(b)])) {
+            let ends = [self.rank(a), self.rank(b)];
+            push(&mut self.strokes, ends);
+        }
+    }
+
+    fn point(&mut self, corner: u32) {
+        if self.source[corner as usize].beyond == 0 {
+            self.make_room();
+            self.add_corner(corner);
+        }
+    }
+}
+
+fn push<const N: usize>(bytes: &mut Vec<u8>, values: [u16; N]) {
+    bytes.extend(values.into_iter().flat_map(u16::to_le_bytes));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use gisele_core::crs::Crs;
+    use gisele_core::projection::Projection;
+
+    use super::*;
+
+    fn mesh(data: &VectorData) -> LayerMesh {
+        LayerMesh::new(data, &Placer::new(Crs::WGS_84, Projection::WebMercator)).unwrap()
+    }
+
+    fn polygons(polygons: Vec<Vec<Vec<Position>>>) -> VectorData {
+        VectorData {
+            features: polygons.len(),
+            polygons,
+            ..VectorData::default()
+        }
+    }
+
+    /// Parcelles carrées et jointives, `side` par côté.
+    fn parcels(side: usize) -> VectorData {
+        let place = |i: usize, j: usize| [2.0 + i as f64 * 1e-3, 47.0 + j as f64 * 1e-3];
+        let parcel = |rank: usize| {
+            let (i, j) = (rank % side, rank / side);
+            let ring = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)];
+            vec![ring.map(|(x, y)| place(i + x, j + y)).to_vec()]
+        };
+        polygons((0..side * side).map(parcel).collect())
+    }
+
+    fn corners(mesh: &Mesh) -> Vec<[u32; 2]> {
+        let (values, _) = mesh.corners.as_chunks();
+        let values: Vec<u32> = values.iter().map(|v| u32::from_le_bytes(*v)).collect();
+        values.as_chunks().0.to_vec()
+    }
+
+    fn strokes(level: &Level) -> usize {
+        level.meshes.iter().map(|mesh| mesh.strokes.len() / 4).sum()
+    }
+
+    /// Surface couverte par les triangles, en unités entières.
+    fn surface(level: &Level) -> f64 {
+        let mut total = 0.0;
+        for mesh in &level.meshes {
+            let corners = corners(mesh);
+            let (ranks, _) = mesh.triangles.as_chunks();
+            let ranks: Vec<u16> = ranks.iter().map(|v| u16::from_le_bytes(*v)).collect();
+            for triangle in ranks.as_chunks().0 {
+                let [a, b, c]: [[f64; 2]; 3] =
+                    triangle.map(|rank| corners[usize::from(rank)].map(f64::from));
+                total +=
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+            }
+        }
+        total
+    }
+
+    #[test]
+    fn groups_hold_every_feature_once_in_file_order() {
+        let mut data = parcels(200);
+        data.points = (0..GROUP * 2 + 1)
+            .map(|i| [(i % 360) as f64, (i % 90) as f64])
+            .collect();
+        data.lines = vec![vec![[0.0, 0.0]; GROUP * 3], vec![], vec![[1.0, 1.0]; 2]];
+        let groups = split_layer(&data);
+        for (kind, expected) in [
+            (Kind::Polygons, (0..40_000).collect::<Vec<u32>>()),
+            (Kind::Lines, vec![0, 2]),
+            (Kind::Points, (0..GROUP as u32 * 2 + 1).collect()),
+        ] {
+            let mut all: Vec<u32> = Vec::new();
+            for (_, ranks) in groups.iter().filter(|(k, _)| *k == kind) {
+                assert!(ranks.is_sorted(), "{kind:?}");
+                all.extend(ranks);
+            }
+            all.sort_unstable();
+            assert_eq!(all, expected, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_common_border_is_drawn_once() {
+        let mesh = mesh(&parcels(2));
+        let [group] = &mesh.groups[..] else {
+            panic!("un seul groupe attendu");
+        };
+        assert_eq!(group.levels.len(), 1, "trop petit pour être simplifié");
+        assert_eq!(corners(&group.levels[0].meshes[0]).len(), 9);
+        assert_eq!(strokes(&group.levels[0]), 12);
+        assert_eq!(group.levels[0].meshes[0].triangles.len(), 4 * 2 * 6);
+    }
+
+    #[test]
+    fn far_away_versions_are_lighter_and_stay_on_real_corners() {
+        let mesh = mesh(&parcels(150));
+        assert!(mesh.groups.len() > 1);
+        for group in &mesh.groups {
+            assert!(group.levels.len() > 3, "{} versions", group.levels.len());
+            let exact = group.levels[0].meshes.iter().flat_map(corners);
+            let exact: HashSet<[u32; 2]> = exact.collect();
+            let whole = surface(&group.levels[0]);
+            for pair in group.levels.windows(2) {
+                assert!(pair[0].grid < pair[1].grid);
+                assert!(strokes(&pair[1]) < strokes(&pair[0]));
+                assert!(strokes(&pair[1]) > 0, "le groupe ne disparaît jamais");
+                let mut simple = pair[1].meshes.iter().flat_map(corners);
+                assert!(simple.all(|corner| exact.contains(&corner)));
+            }
+            // Des parcelles deux fois plus grandes couvrent encore la même surface, à peu près.
+            assert!(surface(&group.levels[1]) > 0.9 * whole);
+            let last = group.levels.last().unwrap();
+            assert!(strokes(last) < strokes(&group.levels[0]) / 20);
+        }
+    }
+
+    #[test]
+    fn a_huge_polygon_is_cut_without_losing_surface() {
+        let ring = |size: f64, count: usize| -> Vec<Position> {
+            let angle = |i: usize| (i % count) as f64 / count as f64 * TAU;
+            let place = |i| [size * angle(i).cos(), size * angle(i).sin()];
+            (0..=count).map(place).collect()
+        };
+        let data = polygons(vec![vec![ring(10.0, 200_000), ring(5.0, 1000)]]);
+        let mesh = mesh(&data);
+        let exact = &mesh.groups[0].levels[0];
+        assert!(exact.meshes.len() > 3);
+        assert!(
+            exact
+                .meshes
+                .iter()
+                .all(|m| m.corners.len() / 8 <= MAX_CORNERS)
+        );
+        assert_eq!(strokes(exact), 201_000);
+        // Près de l'équateur, un degré mesure la même chose dans les deux sens, ou presque.
+        let degree = 32f64.exp2() / 360.0;
+        let expected = TAU / 2.0 * (100.0 - 25.0) * degree * degree;
+        let found = surface(exact) / expected;
+        assert!((found - 1.0).abs() < 0.01, "{found}");
+    }
+
+    #[test]
+    fn positions_without_meaning_are_skipped() {
+        let bad = [f64::NAN, 0.0];
+        let data = VectorData {
+            features: 3,
+            points: vec![bad, [1.0, 1.0]],
+            lines: vec![vec![[0.0, 0.0], bad, [1.0, 0.0]], vec![bad]],
+            ..VectorData::default()
+        };
+        let mesh = mesh(&data);
+        let [lines, points] = &mesh.groups[..] else {
+            panic!("deux groupes attendus");
+        };
+        assert_eq!(strokes(&lines.levels[0]), 1);
+        assert_eq!(corners(&points.levels[0].meshes[0]).len(), 1);
+        assert_eq!(
+            super::tests::mesh(&VectorData::default()),
+            LayerMesh::default()
+        );
+    }
+
+    #[test]
+    fn preparing_twice_gives_the_same_layer() {
+        assert!(mesh(&parcels(120)) == mesh(&parcels(120)));
+    }
+}

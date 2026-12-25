@@ -270,18 +270,14 @@ pub(crate) fn from_degrees(crs: Crs, positions: &mut [Position]) {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placed {
     pub world: [f64; 2],
-    /// Côtés de la carte dépassés, un bit pour chacun. La position est alors ramenée au bord.
-    beyond: u8,
+    /// Côtés de la carte dépassés, un bit pour chacun. La position est alors ramenée au bord :
+    /// un trait entre deux positions qui dépassent du même côté ne représente rien.
+    pub beyond: u8,
 }
 
 impl Placed {
     pub fn is_visible(self) -> bool {
         self.beyond == 0
-    }
-
-    /// Le trait entre deux positions longerait le bord de la carte : il ne représente rien.
-    pub fn both_beyond(self, other: Self) -> bool {
-        self.beyond & other.beyond != 0
     }
 }
 
@@ -309,12 +305,14 @@ impl Placer {
         self.target
     }
 
-    /// Les positions qui n'ont pas de sens dans ce système sont abandonnées.
-    pub fn place(&self, positions: &[Position]) -> Vec<Placed> {
+    /// `None` : la position n'a pas de sens dans ce système.
+    pub fn place(&self, positions: &[Position]) -> Vec<Option<Placed>> {
         if self.is_direct(positions) {
-            let placed = |p: &Position| Placed {
-                world: lambert_to_world(*p),
-                beyond: 0,
+            let placed = |p: &Position| {
+                Some(Placed {
+                    world: lambert_to_world(*p),
+                    beyond: 0,
+                })
             };
             return positions.iter().map(placed).collect();
         }
@@ -322,7 +320,9 @@ impl Placer {
         if let Some(source) = &self.projection {
             convert(source, &WGS_84, &mut degrees);
         }
-        degrees.retain(|p| p.iter().all(|v| v.is_finite()));
+        let known: Vec<bool> = (degrees.iter())
+            .map(|p| p.iter().all(|v| v.is_finite()))
+            .collect();
         let [west, south, east, north] = self.target.domain();
         let beyond: Vec<u8> = degrees
             .iter_mut()
@@ -339,7 +339,8 @@ impl Placer {
         degrees
             .into_iter()
             .zip(beyond)
-            .map(|(world, beyond)| Placed { world, beyond })
+            .zip(known)
+            .map(|((world, beyond), known)| known.then_some(Placed { world, beyond }))
             .collect()
     }
 
@@ -645,8 +646,9 @@ mod tests {
     fn the_same_place_from_any_system() {
         let place = |code, position, target| {
             let placed = Placer::new(crs(code), target).place(&[position]);
-            assert!(placed[0].is_visible());
-            placed[0].world
+            let placed = placed[0].expect("position abandonnée");
+            assert!(placed.is_visible());
+            placed.world
         };
         for target in [
             Projection::WebMercator,
@@ -670,14 +672,19 @@ mod tests {
     fn what_is_off_the_map_stays_at_the_edge() {
         let positions = [[0.0, -80.0], [90.0, -75.0], [55.5, -21.1], [0.0, 89.0]];
         let placer = Placer::new(Crs::WGS_84, Projection::Lambert93);
-        let [antarctica, dome_c, reunion, pole] = placer.place(&positions)[..] else {
+        let placed = placer.place(&positions);
+        let [Some(antarctica), Some(dome_c), Some(reunion), Some(pole)] = placed[..] else {
             panic!("une position a disparu");
         };
         assert!(reunion.is_visible() && !antarctica.is_visible() && !pole.is_visible());
-        assert!(antarctica.both_beyond(dome_c));
-        assert!(!antarctica.both_beyond(pole) && !antarctica.both_beyond(reunion));
+        assert_ne!(antarctica.beyond & dome_c.beyond, 0);
+        assert_eq!(antarctica.beyond & pole.beyond, 0);
+        assert_eq!(antarctica.beyond & reunion.beyond, 0);
         // Des coordonnées absurdes sont abandonnées.
         let placer = Placer::new(crs(32631), Projection::WebMercator);
-        assert!(placer.place(&[[f64::NAN, 0.0], [1e300, 1e300]]).is_empty());
+        let placed = placer.place(&[[f64::NAN, 0.0], [5e5, 5e6], [1e300, 1e300]]);
+        assert!(matches!(placed[..], [None, Some(_), None]));
+        let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
+        assert_eq!(placer.place(&[[f64::INFINITY, 0.0]]), [None]);
     }
 }
