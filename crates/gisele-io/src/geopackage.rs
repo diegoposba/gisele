@@ -161,24 +161,25 @@ pub fn read(path: &Path, table: &Table) -> Result<Dataset, ReadError> {
     Dataset::new(data, find_crs(&base, srs)?)
 }
 
-/// Système déclaré par le fichier : son code EPSG ou, à défaut, son nom.
+/// Système déclaré par le fichier : son code EPSG ou, à défaut, son nom ou sa description.
 fn find_crs(base: &Connection, srs: i64) -> Result<Option<Crs>, ReadError> {
     let declared = base
         .query_row(
-            "SELECT organization, organization_coordsys_id, srs_name
+            "SELECT organization, organization_coordsys_id, srs_name, definition
              FROM gpkg_spatial_ref_sys WHERE srs_id = ?1",
             [srs],
             |row| {
+                let text: Option<String> = row.get(3)?;
                 let name: String = row.get(2)?;
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, name))
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, name, text))
             },
         )
         .optional()?;
-    Ok(declared.and_then(|(organization, code, name)| {
+    Ok(declared.and_then(|(organization, code, name, text)| {
         if organization.eq_ignore_ascii_case("EPSG") {
             Crs::from_code(code.try_into().ok()?)
         } else {
-            Crs::from_name(&name)
+            Crs::from_name(&name).or_else(|| Crs::from_wkt(&text?))
         }
     }))
 }
@@ -337,6 +338,14 @@ mod tests {
         };
         assert_eq!(crs(4326, 5.4, 43.9), Some(4326));
         assert_eq!(crs(100000, 892390.2, 6313510.1), Some(2154), "par son nom");
+        let (_folder, path) = package("a.gpkg", |base| {
+            let utm = r#"PROJCS["unknown",GEOGCS["unknown",DATUM["Unknown based on GRS 1980 ellipsoid",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1]]"#;
+            let system = "INSERT INTO gpkg_spatial_ref_sys VALUES ('unknown', 100001, 'NONE', 100001, ?1, NULL)";
+            base.execute(system, [utm]).unwrap();
+            add(base, "a", 100001, &[Some(point(560000.0, 6300000.0))]);
+        });
+        let described = only_layer(&path).crs.map(Crs::code);
+        assert_eq!(described, Some(25832), "par sa description");
         // À demander : non défini, absent de la table des systèmes, ou annonce fausse.
         assert_eq!(crs(-1, 892390.2, 6313510.1), None);
         assert_eq!(crs(3857, 892390.2, 6313510.1), None);

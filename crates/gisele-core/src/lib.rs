@@ -6,6 +6,7 @@ pub mod crs;
 pub mod layer;
 pub mod projection;
 pub mod tile;
+mod wkt;
 
 use serde::Serialize;
 
