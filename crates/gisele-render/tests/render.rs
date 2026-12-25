@@ -87,7 +87,6 @@ impl Gpu {
             id,
             color,
             opacity: 100,
-            fill: 55,
         });
     }
 
@@ -432,7 +431,6 @@ fn a_layer_shows_at_once_then_sharpens() {
         id: 0,
         color: RED,
         opacity: 100,
-        fill: 55,
     });
     let send = |gpu: &mut Gpu| {
         gpu.renderer
@@ -548,41 +546,6 @@ fn a_faded_layer_is_laid_down_as_one_piece() {
 }
 
 #[test]
-fn a_full_polygon_hides_what_is_behind() {
-    const BLUE: [u8; 3] = [30, 30, 220];
-    let Some(mut gpu) = Gpu::new() else { return };
-    let square = |side: f64| VectorData {
-        polygons: vec![vec![vec![
-            [-side, -side],
-            [side, -side],
-            [side, side],
-            [-side, side],
-            [-side, -side],
-        ]]],
-        ..VectorData::default()
-    };
-    gpu.add_layer(&square(1.0), BLUE);
-    gpu.add_layer(&square(3.0), RED);
-    let camera = above(0.0, 0.0, 6.0);
-    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
-    assert!(!image.is(240, 160, RED), "le dessous se voit à travers");
-    gpu.layers[1].fill = 100;
-    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
-    for x in 180..300 {
-        for y in 110..210 {
-            assert!(image.is(x, y, RED), "{x}, {y} : {:?}", image.at(x, y));
-        }
-    }
-    // Deux parcelles voisines restent distinctes : leur contour est plus foncé.
-    let edge = (300..SIZE.0).find(|x| !image.is(*x, 160, RED)).unwrap();
-    assert!(
-        image.at(edge, 160)[0] < RED[0] - 40,
-        "{:?}",
-        image.at(edge, 160)
-    );
-}
-
-#[test]
 fn in_3d_lines_stay_on_the_ground_even_behind_the_viewer() {
     let Some(mut gpu) = Gpu::new() else { return };
     // Méridien qui traverse toute la vue et passe derrière l'observateur.
@@ -616,7 +579,6 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
         id: 1,
         color: BLUE,
         opacity: 100,
-        fill: 55,
     };
     let camera = above(0.0, 0.0, 6.0);
 

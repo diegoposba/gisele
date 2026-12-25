@@ -203,12 +203,12 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Contexte** : une couche transparente dont les formes se chevauchent se fonce par endroits si chaque forme est rendue transparente. Et une liste de couches qui s'allonge doit se ranger.
 - **Options** : pour l'opacité, multiplier celle de chaque forme, ou dessiner la couche à part puis la poser d'un bloc. Pour les groupes, un arbre de couches, ou une liste plate où chaque couche porte le numéro de son groupe.
 - **Décision** :
-  - Une couche transparente est dessinée dans une image à part, puis posée d'un bloc sur la carte. À 0 %, elle n'est pas dessinée.
-  - Une couche de polygones s'ouvre à 80 % : intérieur transparent (55 %), contour plein, comme avant M2.6. De 80 à 100 %, l'intérieur se remplit jusqu'à cacher tout ce qui est derrière. Demande de Diego. Les points et les traits, déjà pleins, s'ouvrent à 100 %.
+  - Une couche transparente est dessinée dans une image à part, puis posée d'un bloc sur la carte. À 100 %, rien ne change ; à 0 %, elle n'est pas dessinée.
+  - Essayé puis abandonné par Diego : ouvrir les polygones à 80 % avec ce même aspect, et les remplir complètement à 100 %.
   - L'opacité se règle par couche, pas par groupe.
   - La liste reste plate, dans l'ordre du dessin. Les couches d'un groupe s'y suivent toujours, ce que Rust garantit (`src-tauri/src/groups.rs`). Pas de groupe dans un groupe. Un groupe sans couche disparaît.
   - Cacher un groupe cache toutes ses couches, qui gardent leur propre réglage. Dégrouper un groupe caché laisse ses couches cachées.
   - À chaque changement, la carte reçoit l'ordre, la visibilité et l'opacité de toutes les couches d'un coup : un seul message, donc pas d'état qui diverge.
 - **Conséquences** :
-  - Mesuré en version finale, machine de Diego, avec les parcelles et les bâtiments du Cher (1,08 million de polygones) : 60 images par seconde avec les deux couches telles qu'elles s'ouvrent, et 60 aussi avec les deux transparentes. Le délai entre le geste et l'image passe de 24 à 34 ms, sous le seuil de 50 ms.
+  - Mesuré en version finale, machine de Diego, avec les parcelles et les bâtiments du Cher (1,08 million de polygones) : 60 images par seconde avec les deux couches opaques, et 60 aussi avec les deux transparentes. Le délai entre le geste et l'image passe de 24 à 34 ms, sous le seuil de 50 ms.
   - Chaque couche transparente visible ajoute deux passes de dessin et partage une seule image à la taille de l'écran, libérée quand plus aucune couche n'est transparente.

@@ -42,14 +42,10 @@ impl LayerList {
     pub fn placed(&self) -> Vec<Placed> {
         let hidden = |id| self.groups.iter().any(|g| g.id == id && !g.visible);
         let layers = self.layers.iter();
-        let placed = layers.map(|layer| {
-            let (opacity, fill) = layer.look();
-            Placed {
-                id: layer.id,
-                visible: layer.visible && !layer.group.is_some_and(hidden),
-                opacity,
-                fill,
-            }
+        let placed = layers.map(|layer| Placed {
+            id: layer.id,
+            visible: layer.visible && !layer.group.is_some_and(hidden),
+            opacity: layer.opacity,
         });
         placed.collect()
     }

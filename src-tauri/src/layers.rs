@@ -18,7 +18,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::groups::LayerGroup;
-use crate::map_view::{MapView, Message, USUAL_FILL};
+use crate::map_view::{MapView, Message};
 
 /// Couleurs données aux couches à leur ouverture, dans l'ordre : les catégories de
 /// `design/source/directions.mjs`, les plus soutenues d'abord.
@@ -33,15 +33,6 @@ const COLORS: [[u8; 3]; 8] = [
     [0xe4, 0xdb, 0x87],
 ];
 
-/// Réglage d'opacité d'une couche qu'on vient d'ouvrir, en pour cent. Au-delà, les polygones se
-/// remplissent jusqu'à cacher la carte ; les points et les traits la cachent déjà.
-fn usual_opacity(kind: GeometryKind) -> u8 {
-    match kind {
-        GeometryKind::Points | GeometryKind::Lines => 100,
-        GeometryKind::Polygons | GeometryKind::Mixed => 80,
-    }
-}
-
 /// Ce que l'interface sait d'une couche.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,7 +43,7 @@ pub struct LayerInfo {
     pub kind: GeometryKind,
     pub features: usize,
     pub visible: bool,
-    /// Réglage du panneau, en pour cent. À 100, on ne voit rien derrière.
+    /// En pour cent.
     pub opacity: u8,
     /// Groupe dont elle fait partie.
     pub group: Option<u32>,
@@ -63,22 +54,6 @@ pub struct LayerInfo {
     /// Géométries dans leur système d'origine, partagées avec les copies de la couche.
     #[serde(skip)]
     data: Arc<VectorData>,
-}
-
-impl LayerInfo {
-    /// Opacité de la couche entière, puis de l'intérieur de ses polygones, en pour cent.
-    pub fn look(&self) -> (u8, u8) {
-        let share = |part: u8, whole: u8, of: u8| {
-            let (part, whole, of) = (u32::from(part), u32::from(whole), u32::from(of));
-            ((part * of + whole / 2) / whole) as u8
-        };
-        let usual = usual_opacity(self.kind);
-        if self.opacity <= usual {
-            return (share(self.opacity, usual, 100), USUAL_FILL);
-        }
-        let filled = share(self.opacity - usual, 100 - usual, 100 - USUAL_FILL);
-        (100, USUAL_FILL + filled)
-    }
 }
 
 /// Fichier lu, dont il faut demander le système de coordonnées.
@@ -539,7 +514,7 @@ fn add(
             kind: data.kind()?,
             features: data.features,
             visible: true,
-            opacity: usual_opacity(data.kind()?),
+            opacity: 100,
             group: None,
             crs: crs.code(),
             off_map: mesh.bounds.is_none(),
@@ -615,35 +590,6 @@ pub mod tests {
         assert_eq!(opened(&[0, 1, 2, 3, 4]), all);
         assert_eq!(opened(&[3, 0, 42]), ["routes", "arbres"]);
         assert!(opened(&[]).is_empty());
-    }
-
-    #[test]
-    fn full_opacity_hides_what_is_behind() {
-        let look = |kind, opacity| {
-            LayerInfo {
-                kind,
-                opacity,
-                ..layer(0, "a")
-            }
-            .look()
-        };
-        let polygons = |opacity| look(GeometryKind::Polygons, opacity);
-        assert_eq!(usual_opacity(GeometryKind::Polygons), 80);
-        assert_eq!(polygons(80), (100, USUAL_FILL), "à l'ouverture");
-        assert_eq!(polygons(100), (100, 100), "pleine");
-        assert_eq!(polygons(90), (100, 78));
-        assert_eq!(polygons(40), (50, USUAL_FILL));
-        assert_eq!(polygons(0).0, 0, "invisible");
-        for opacity in 1..=100 {
-            let (before, after) = (polygons(opacity - 1), polygons(opacity));
-            assert!(after > before, "chaque pas se voit : {opacity} %");
-        }
-        // Rien à remplir : pleins dès l'ouverture, et tout le curseur sert.
-        for kind in [GeometryKind::Points, GeometryKind::Lines] {
-            assert_eq!(usual_opacity(kind), 100);
-            assert_eq!(look(kind, 100).0, 100);
-            assert_eq!(look(kind, 80).0, 80);
-        }
     }
 
     /// L'interface lit ces champs par leur nom : ce test fige le contrat.
