@@ -1,56 +1,16 @@
-# Icônes à dessiner
+# Icônes de Gisèle
 
-Cahier des charges pour Illustrator. **À dessiner plus tard** : Diego s'y mettra quand tous les outils de l'interface seront fixés, donc la liste ci-dessous est provisoire. Les 12 raccourcis de la barre repliable (D015) sont choisis. D'ici là, l'application utilise des carrés en pointillés. Le trait suit la direction retenue (`docs/DA.md`).
+Les 80 icônes sont dessinées et l'application les utilise. Ce document garde la liste et le rôle de chacune. Pour le reste, dans `design/icones/` :
 
-## Plan de travail
+- `catalogue.html` : les voir toutes, d'un double-clic
+- `ICON_ART_DIRECTION.md` : comment les dessiner. Elle remplace les réglages de trait donnés ici auparavant (bouts droits, angles vifs) : les icônes ont des bouts ronds
+- `README.md` : comment en ajouter ou en modifier une
 
-| Réglage | Valeur |
-|---|---|
-| Plan de travail | 20 × 20 px, un par icône |
-| Zone de dessin | 16 × 16 px, centrée, soit 2 px de marge |
-| Débord permis | 1 px pour les formes rondes ou pointues |
-| Affichage | 20 px, sans réduction ; les écrans denses le doublent ou le triplent |
-| Grille Illustrator | Pas de 1 px, 2 subdivisions, magnétisme activé |
-| Couleur | Noir pur `#000000`, une seule, sans transparence |
-
-Formes de départ, pour que toutes les icônes pèsent pareil : carré de 14 px, cercle de 16 px, rectangle de 16 × 12 px.
-
-Placer les tracés sur le pixel entier : avec un trait de 2 px centré, les deux bords sont nets.
-
-## Trait
-
-| | Valeur |
-|---|---|
-| Épaisseur | 2 px |
-| Extrémités | Droites |
-| Angles | Vifs, en onglet |
-| Courbes | Rares, segments droits de préférence |
-| Aplats | Admis, pour distinguer un plan ou un état actif |
-
-À respecter partout : contour aligné au centre, même épaisseur dans toute l'icône, 2 px de vide au moins entre deux traits, 45° pour les obliques quand c'est possible.
-
-Test simple : réduire l'icône à 20 px, plisser les yeux. Si deux icônes se confondent, en simplifier une.
-
-## Export SVG
-
-*Fichier > Exporter > Exporter pour les écrans*, format SVG :
-
-- Style : **Attributs de présentation**
-- Police : sans objet, vectoriser tout texte
-- Images : aucune
-- ID d'objet : **Minimal**
-- Décimales : **2**
-- Minifier : oui ; Responsive : non
-
-Garder les traits en traits, ne pas les vectoriser : l'épaisseur restera réglable. Pas de masque, de dégradé, d'effet ni de groupe inutile. Un script remplacera le noir par la couleur du thème et vérifiera les fichiers.
-
-## Nommage
-
-`objet-action.svg`, en français, minuscules, sans accent, mots séparés par des tirets : `couche-ajouter.svg`. Une variante d'état se place à la fin : `oeil-barre.svg`. Dépôt dans `design/icones/`, avec le fichier source `design/icones/gisele-icones.ai`.
+`ui/src/Icon.svelte` les affiche à 20 px, à la couleur du texte voisin. Une icône demandée mais absente du dossier laisse un carré en pointillés.
 
 ## Liste
 
-Priorité **A** : nécessaires en premier. **B** : peuvent suivre. Total : 62, dont 25 en A.
+Priorité **A** : nécessaires en premier. **B** : peuvent suivre.
 
 ### Barre de raccourcis
 
@@ -71,7 +31,7 @@ Les 12 emplacements choisis par Diego en M2.2, dans l'ordre. Noms attendus par `
 | Revenir en avant | `retablir` | |
 | Rafraîchir | `actualiser` | |
 
-S'y ajoute `epingler`, au bout de la barre. Les trois points sont dessinés par le code.
+S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand la fenêtre est trop étroite.
 
 ### M1, coquille de l'application
 
@@ -80,7 +40,7 @@ S'y ajoute `epingler`, au bout de la barre. Les trois points sont dessinés par 
 | `zoom-avant` | Zoomer | A |
 | `zoom-arriere` | Dézoomer | A |
 | `cadrer` | Voir toutes les données | A |
-| `nord` | Remettre le nord en haut | A |
+| `nord` | Remettre le nord en haut (tourne avec la carte) | A |
 | `vue-2d` | Vue à plat | A |
 | `vue-3d` | Vue inclinée | A |
 | `fermer` | Fermer un panneau | A |

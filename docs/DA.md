@@ -72,7 +72,9 @@ Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une applic
 - **Fond de carte.** Toujours tout en bas du panneau Couches, hors de la liste. Un bouton à vignette carrée, à double contour, ouvre les fonds disponibles à droite du panneau, trois par rangée, sans case à cocher : on en choisit un, ou « Aucun fond ». Demande de Diego, elle remplace la case de la planche. Liste dans `ui/src/basemaps.ts`.
 - **Fond adouci.** Le moteur atténue les tuiles OSM et les assombrit en thème sombre, avec les réglages de la planche (`TileFilter`, dans `gisele-render`). La case « Teintes adoucies » de la planche devient un choix parmi les fonds : « Adouci » ou « D'origine ». Par défaut : d'origine en thème clair, adouci en thème sombre (demande de Diego) ; un choix fait à la main est gardé quand le thème change. La carte vide suit aussi le thème.
 - **Dépôt de fichiers.** Pendant qu'on tient un fichier au-dessus de la carte, un voile ocre transparent (32 %) change sa teinte, seule exception à la règle des grands aplats. Le texte et son cadre en pointillés grossissent et rétrécissent ensemble, lentement (6 %, 1,6 s par sens). Mouvement coupé si le système demande moins d'animations. Demande de Diego.
-- **Drapeaux.** Les langues sont montrées par leur drapeau (`flag-icons`), seule exception à la règle des icônes dessinées par Diego. Demande de Diego.
+- **Icônes.** Dessinées pour Gisèle, dans `design/icones/`, avec leur charte. Traits de 2 px à bouts ronds : la main dans les icônes, les angles vifs dans l'interface. Toujours à 20 px, à la couleur du texte voisin.
+- **Nord.** Le bouton du nord, sous le zoom, tourne avec la carte. Un clic remet le nord en haut sans changer l'inclinaison. Il remplace « Vue de départ ». Demande de Diego.
+- **Drapeaux.** Les langues sont montrées par leur drapeau (`flag-icons`), seule exception à la règle des icônes propres à Gisèle. Demande de Diego.
 - **Étiquettes.** Les noms de villes font partie des tuiles, donc une couche opaque les recouvre. Les étiquettes de Gisèle arrivent en M3.3.
 - Les données sont réelles : communes du Vaucluse (geo.api.gouv.fr) et fond © les contributeurs d'OpenStreetMap.
 
