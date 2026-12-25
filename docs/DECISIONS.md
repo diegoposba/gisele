@@ -180,7 +180,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - La lecture du Shapefile et la préparation des couches, pour tous les formats, se partagent les cœurs du processeur, sans dépendance de plus. En développement, les calculs sont compilés avec les optimisations (`Cargo.toml`). `parcelles.shp` (200 Mo, 690 890 parcelles, machine de Diego) s'ouvre en 2,5 s environ, contre près d'une minute en développement avant ce changement.
   - Reste à améliorer en M2.7, avec ce même fichier : 0,8 s pendant laquelle la carte se fige à l'envoi vers la carte graphique, 14 images par seconde quand toute la couche est à l'écran (60 sans elle), et 1 Go de mémoire.
 
-## D021. Grosses couches : groupes, versions simplifiées, envoi par morceaux (proposée, 2026-12-25)
+## D021. Grosses couches : groupes, versions simplifiées, envoi par morceaux (validée, 2026-12-25)
 - **Contexte** : avec `parcelles.shp` (690 890 parcelles), la carte tombait à 14 images par seconde quand toute la couche était à l'écran, et se figeait 0,8 s à la fin de l'ouverture (D020). Sur la carte graphique intégrée de Diego, le coût vient du nombre de traits et de triangles, pas des pixels.
 - **Options** : des tuiles par niveau de zoom, comme les tuiles vectorielles, qui coupent les entités et multiplient les copies ; un maillage unique simplifié d'un bloc ; des groupes d'entités voisines, chacun en plusieurs versions.
 - **Décision** :
