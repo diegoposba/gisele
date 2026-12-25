@@ -23,8 +23,6 @@ const TOLERANCES: [f64; 4] = [1.0, 1.5, 2.0, 3.0];
 /// fois par seconde.
 const MAX_WORK: usize = 3_000_000;
 
-/// Opacité de l'intérieur des polygones : le fond de carte reste lisible dessous.
-const FILL_OPACITY: f64 = 0.55;
 const OUTLINE_WIDTH: f64 = 1.0;
 const LINE_WIDTH: f64 = 2.0;
 const POINT_SIZE: f64 = 9.0;
@@ -39,8 +37,10 @@ pub struct DrawnLayer {
     pub id: u32,
     /// En sRGB.
     pub color: [u8; 3],
-    /// En pour cent, pour la couche entière. À 100, elle garde ses propres transparences.
+    /// En pour cent, pour la couche entière, une fois dessinée.
     pub opacity: u8,
+    /// Opacité de l'intérieur des polygones, en pour cent. Leur contour reste plein.
+    pub fill: u8,
 }
 
 /// Ce que chaque réglage de couleur sert à peindre, dans l'ordre du dessin.
@@ -64,11 +64,11 @@ impl Part {
     }
 
     /// Couleur, liseré, taille et épaisseur du liseré, comme `Paint` dans vector.wgsl.
-    fn paint(self, color: [u8; 3]) -> [f64; 12] {
-        let [r, g, b] = srgb_to_linear(color);
+    fn paint(self, layer: &DrawnLayer) -> [f64; 12] {
+        let [r, g, b] = srgb_to_linear(layer.color);
         let [ring_r, ring_g, ring_b] = srgb_to_linear(RING_COLOR);
         let (shade, opacity, size) = match self {
-            Self::Fill => (1.0, FILL_OPACITY, 0.0),
+            Self::Fill => (1.0, f64::from(layer.fill) / 100.0, 0.0),
             Self::Outline => (OUTLINE_SHADE, 1.0, OUTLINE_WIDTH),
             Self::Line => (1.0, 1.0, LINE_WIDTH),
             Self::Point => (1.0, 1.0, POINT_SIZE),
@@ -548,12 +548,12 @@ impl VectorLayers {
                 break;
             }
         }
-        for DrawnLayer { id, color, .. } in layers {
-            let Some(layer) = self.layers.get(id) else {
+        for drawn in layers {
+            let Some(layer) = self.layers.get(&drawn.id) else {
                 continue;
             };
             for (i, part) in PARTS.iter().enumerate() {
-                let paint = floats(&part.paint(*color));
+                let paint = floats(&part.paint(drawn));
                 queue.write_buffer(&layer.paints, i as u64 * UNIFORM_STEP, &paint);
             }
         }

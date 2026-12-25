@@ -110,13 +110,18 @@ pub enum Message {
     },
 }
 
+/// Opacité habituelle de l'intérieur des polygones, en pour cent : la carte se lit dessous.
+pub const USUAL_FILL: u8 = 55;
+
 /// Façon de montrer une couche.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placed {
     pub id: u32,
     pub visible: bool,
-    /// En pour cent.
+    /// En pour cent, pour la couche entière.
     pub opacity: u8,
+    /// Opacité de l'intérieur des polygones, en pour cent.
+    pub fill: u8,
 }
 
 /// Ce qui doit partir vers la carte graphique.
@@ -468,6 +473,7 @@ impl MapState {
                         id,
                         color,
                         opacity: 100,
+                        fill: USUAL_FILL,
                     },
                     bounds: mesh.bounds,
                     visible: true,
@@ -512,6 +518,7 @@ impl MapState {
                     if let Some(rank) = rank(layer.drawn.id) {
                         layer.visible = placed[rank].visible;
                         layer.drawn.opacity = placed[rank].opacity;
+                        layer.drawn.fill = placed[rank].fill;
                     }
                 }
                 self.dirty |= self.drawn_layers() != before;
@@ -795,6 +802,7 @@ mod tests {
                 id,
                 visible,
                 opacity,
+                fill: USUAL_FILL,
             });
             map.apply(Message::ArrangeLayers(placed.into()), |_| {
                 panic!("ranger les couches n'envoie rien à la carte graphique")
