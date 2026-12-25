@@ -47,3 +47,17 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 strip = true
 lto = "thin"
+
+# En développement, les calculs restent optimisés : sept fois plus rapide sur une grosse couche.
+[profile.dev.package.gisele-core]
+opt-level = 3
+[profile.dev.package.gisele-io]
+opt-level = 3
+[profile.dev.package.gisele-render]
+opt-level = 3
+[profile.dev.package.earcut]
+opt-level = 3
+[profile.dev.package.proj4rs]
+opt-level = 3
+[profile.dev.package.shapefile]
+opt-level = 3

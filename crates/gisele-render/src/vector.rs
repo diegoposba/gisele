@@ -1,17 +1,22 @@
 //! Couches vecteur : préparation des géométries, puis dessin.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::sync_channel;
+use std::thread;
 
 use earcut::Earcut;
 use gisele_core::camera::GroundView;
 use gisele_core::crs::{Placed, Placer};
-use gisele_core::layer::{VectorData, WorldBounds};
+use gisele_core::layer::{Position, VectorData, WorldBounds};
 use gisele_core::projection::Projection;
 
 use crate::{DEPTH_FORMAT, srgb_to_linear};
 
 /// Taille maximale d'un tampon garantie par toutes les cartes graphiques visées : 256 Mo.
 const MAX_BUFFER: usize = 1 << 28;
+/// Nombre de positions préparées d'un seul tenant, soit quelques millisecondes de travail.
+const PIECE: usize = 1 << 15;
 /// Écart entre deux réglages dans un même tampon, imposé par les cartes graphiques.
 const UNIFORM_STEP: u64 = 256;
 const VIEW_SIZE: u64 = 96;
@@ -27,7 +32,42 @@ const RING_COLOR: [u8; 3] = [252, 249, 240];
 /// Le contour reprend la couleur de la couche, assombrie.
 const OUTLINE_SHADE: f64 = 0.35;
 
+/// Partie d'une couche, préparée par un seul fil.
+#[derive(Clone, Copy, Default)]
+struct Piece<'a> {
+    polygons: &'a [Vec<Vec<Position>>],
+    lines: &'a [Vec<Position>],
+    points: &'a [Position],
+}
+
+impl<'a> Piece<'a> {
+    /// Découpe une couche, dans l'ordre du fichier.
+    fn all(data: &'a VectorData) -> Vec<Self> {
+        let polygons = cut(&data.polygons, |rings| rings.iter().map(Vec::len).sum());
+        let lines = cut(&data.lines, Vec::len);
+        let empty = Self::default();
+        (polygons.map(|polygons| Self { polygons, ..empty }))
+            .chain(lines.map(|lines| Self { lines, ..empty }))
+            .chain((data.points.chunks(PIECE)).map(|points| Self { points, ..empty }))
+            .collect()
+    }
+}
+
+/// Coupe une liste dès que le morceau atteint `PIECE` positions.
+fn cut<T>(items: &[T], positions: impl Fn(&T) -> usize) -> impl Iterator<Item = &[T]> {
+    let mut total = 0;
+    items.chunk_by(move |item, _| {
+        total += positions(item);
+        let full = total >= PIECE;
+        if full {
+            total = 0;
+        }
+        !full
+    })
+}
+
 /// Géométries prêtes pour la carte graphique. Long à préparer : à faire hors du fil de rendu.
+#[derive(Debug, Default, PartialEq)]
 pub struct LayerMesh {
     /// Surfaces découpées en triangles : sommets, puis trois numéros de sommet par triangle.
     vertices: Vec<u8>,
@@ -41,20 +81,53 @@ pub struct LayerMesh {
 }
 
 impl LayerMesh {
+    /// Travaille sur tous les cœurs sauf un, laissé à l'affichage.
     /// `None` si la couche dépasse ce qu'une carte graphique accepte en un bloc.
     pub fn new(data: &VectorData, placer: &Placer) -> Option<Self> {
+        let pieces = Piece::all(data);
+        let cores = thread::available_parallelism().map_or(1, |cores| cores.get() - 1);
+        let next = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            // Peu de morceaux en attente : la mémoire reste mesurée si la couche est trop lourde.
+            let (sender, receiver) = sync_channel(cores);
+            for _ in 0..cores.clamp(1, pieces.len().max(1)) {
+                let sender = sender.clone();
+                let (next, pieces) = (&next, &pieces);
+                scope.spawn(move || {
+                    loop {
+                        let rank = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(piece) = pieces.get(rank) else { break };
+                        if sender.send((rank, Self::prepare(*piece, placer))).is_err() {
+                            break; // couche trop lourde : inutile de continuer
+                        }
+                    }
+                });
+            }
+            drop(sender);
+            // Les morceaux arrivent dans le désordre, mais l'ordre du fichier est celui du dessin.
+            let mut mesh = Self::default();
+            let mut early = BTreeMap::new();
+            let mut rank = 0;
+            for (arrived, piece) in receiver {
+                early.insert(arrived, piece);
+                while let Some(piece) = early.remove(&rank) {
+                    mesh.append(piece);
+                    rank += 1;
+                }
+                if mesh.is_too_large() {
+                    return None;
+                }
+            }
+            Some(mesh)
+        })
+    }
+
+    fn prepare(piece: Piece, placer: &Placer) -> Self {
         let map = placer.target();
-        let mut mesh = Self {
-            bounds: None,
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            outlines: Vec::new(),
-            lines: Vec::new(),
-            points: Vec::new(),
-        };
+        let mut mesh = Self::default();
         let mut earcut = Earcut::new();
         let mut triangles: Vec<u32> = Vec::new();
-        for rings in &data.polygons {
+        for rings in piece.polygons {
             let mut corners: Vec<[f64; 2]> = Vec::new();
             let mut holes: Vec<u32> = Vec::new();
             for (i, ring) in rings.iter().enumerate() {
@@ -81,19 +154,30 @@ impl LayerMesh {
             for corner in &triangles {
                 push(&mut mesh.indices, [first + corner]);
             }
-            if mesh.is_too_large() {
-                return None;
-            }
         }
-        for line in &data.lines {
+        for line in piece.lines {
             let line = mesh.place(placer, line);
             add_segments(&mut mesh.lines, map, &line, false);
         }
-        let points = mesh.place(placer, &data.points);
+        let points = mesh.place(placer, piece.points);
         for point in points.into_iter().filter(|p| p.is_visible()) {
             push(&mut mesh.points, map.to_fixed(point.world));
         }
-        (!mesh.is_too_large()).then_some(mesh)
+        mesh
+    }
+
+    fn append(&mut self, next: Self) {
+        let first = (self.vertices.len() / 8) as u32;
+        self.vertices.extend(next.vertices);
+        let (indices, _) = next.indices.as_chunks();
+        for index in indices {
+            push(&mut self.indices, [first + u32::from_le_bytes(*index)]);
+        }
+        self.outlines.extend(next.outlines);
+        self.lines.extend(next.lines);
+        self.points.extend(next.points);
+        let bounds = self.bounds.into_iter().chain(next.bounds);
+        self.bounds = bounds.reduce(WorldBounds::union);
     }
 
     /// Place des positions sur la carte et agrandit l'emprise si l'une d'elles s'y voit.
@@ -477,4 +561,63 @@ fn uniforms(
         }],
     });
     (buffer, group)
+}
+
+#[cfg(test)]
+mod tests {
+    use gisele_core::crs::Crs;
+
+    use super::*;
+
+    /// Triangle dont la place et la taille dépendent du rang.
+    fn triangle(rank: usize) -> Vec<Position> {
+        let (x, y) = ((rank % 300) as f64 * 0.5 - 75.0, (rank / 300) as f64 * 0.2);
+        let size = 0.1 + (rank % 7) as f64 * 0.01;
+        vec![[x, y], [x + size, y], [x, y + size], [x, y]]
+    }
+
+    #[test]
+    fn a_layer_cut_in_pieces_stays_the_same() {
+        let data = VectorData {
+            features: 1,
+            polygons: (0..30_000).map(|rank| vec![triangle(rank)]).collect(),
+            lines: (0..20_000).map(triangle).collect(),
+            points: (0..15_000).flat_map(triangle).collect(),
+        };
+        let whole = Piece {
+            polygons: &data.polygons,
+            lines: &data.lines,
+            points: &data.points,
+        };
+        assert!(Piece::all(&data).len() > 8, "le découpage n'est pas essayé");
+        for map in [Projection::WebMercator, Projection::Lambert93] {
+            let placer = Placer::new(Crs::WGS_84, map);
+            let expected = LayerMesh::prepare(whole, &placer);
+            assert!(LayerMesh::new(&data, &placer) == Some(expected));
+        }
+    }
+
+    #[test]
+    fn cutting_keeps_every_item_in_order() {
+        for sizes in [
+            vec![],
+            vec![0; 10],
+            vec![PIECE; 3],
+            vec![1, PIECE * 2, 5, PIECE - 1, 9],
+        ] {
+            let pieces: Vec<_> = cut(&sizes, |size| *size).collect();
+            assert_eq!(pieces.concat(), sizes);
+            for piece in pieces {
+                let before: usize = piece[..piece.len() - 1].iter().sum();
+                assert!(before < PIECE);
+            }
+        }
+    }
+
+    #[test]
+    fn a_layer_without_geometry_is_accepted() {
+        let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
+        let mesh = LayerMesh::new(&VectorData::default(), &placer);
+        assert_eq!(mesh, Some(LayerMesh::default()));
+    }
 }
