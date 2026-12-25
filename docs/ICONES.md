@@ -6,7 +6,7 @@ Les 80 icônes sont dessinées et l'application les utilise. Ce document garde l
 - `ICON_ART_DIRECTION.md` : comment les dessiner. Elle remplace les réglages de trait donnés ici auparavant (bouts droits, angles vifs) : les icônes ont des bouts ronds
 - `README.md` : comment en ajouter ou en modifier une
 
-`ui/src/Icon.svelte` les affiche à 20 px, à la couleur du texte voisin. Une icône demandée mais absente du dossier laisse un carré en pointillés.
+`ui/src/Icon.svelte` les affiche à 20 px, à la couleur du texte voisin. Seule exception : `chevron-bas`, à 14 px au coin des raccourcis qui ouvrent un choix. Une icône demandée mais absente du dossier laisse un carré en pointillés.
 
 ## Liste
 
@@ -40,7 +40,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `zoom-avant` | Zoomer | A |
 | `zoom-arriere` | Dézoomer | A |
 | `cadrer` | Voir toutes les données | A |
-| `nord` | Remettre le nord en haut (tourne avec la carte) | A |
+| `nord` | Remettre le nord en haut (suit la rotation et l'inclinaison de la carte) | A |
 | `vue-2d` | Vue à plat | A |
 | `vue-3d` | Vue inclinée | A |
 | `fermer` | Fermer un panneau | A |

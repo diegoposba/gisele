@@ -120,7 +120,7 @@
       >
         <Icon name={slot.icon} />
         {#if slot.groups && slot.icon !== MORE}
-          <span class="corner" aria-hidden="true"></span>
+          <span class="corner"><Icon name="chevron-bas" size={14} /></span>
         {/if}
       </button>
       {#if open === slot.icon && slot.groups}
@@ -225,13 +225,8 @@
   /* Ce raccourci ouvre un choix. */
   .corner {
     position: absolute;
-    right: 4px;
-    bottom: 5px;
-    width: 6px;
-    height: 6px;
-    border: solid currentColor;
-    border-width: 0 1.5px 1.5px 0;
-    transform: rotate(45deg);
+    right: 1px;
+    bottom: 1px;
   }
 
   .pin {
