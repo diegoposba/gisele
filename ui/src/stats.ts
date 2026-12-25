@@ -15,6 +15,8 @@ export type RenderStats = {
   basemap: BasemapId;
   /** Code EPSG de la projection de la carte. */
   crs: number;
+  /** Direction du haut de l'écran, en degrés depuis le nord. */
+  bearing: number;
   pitch: number;
   is3d: boolean;
 };

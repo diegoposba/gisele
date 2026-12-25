@@ -101,6 +101,11 @@ export function show3d(show: boolean) {
   void invoke('show_3d', { show, anchor: visibleCenter() });
 }
 
+/** Remet le nord en haut, sans changer l'inclinaison. */
+export function northUp() {
+  void invoke('north_up', { anchor: visibleCenter() });
+}
+
 /** Amène la vue sur les volumes de démonstration. */
 export function showDemo() {
   void invoke('show_demo', { anchor: visibleCenter() });

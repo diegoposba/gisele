@@ -1,19 +1,24 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import { resetView, zoomCenter } from './map';
+  import { northUp, zoomCenter } from './map';
   import { m } from './paraglide/messages.js';
+
+  /** Direction du haut de l'écran, en degrés depuis le nord. */
+  let { bearing }: { bearing: number } = $props();
 
   const actions = [
     { icon: 'zoom-avant', text: m.zoom_in(), run: () => zoomCenter(1) },
     { icon: 'zoom-arriere', text: m.zoom_out(), run: () => zoomCenter(-1) },
-    { icon: 'vue-depart', text: m.view_reset(), run: resetView },
+    { icon: 'nord', text: m.north_up(), run: northUp },
   ];
 </script>
 
 <div class="panel" role="group" aria-label={m.zoom_label()}>
   {#each actions as { icon, text, run } (icon)}
     <button aria-label={text} onclick={run}>
-      <Icon name={icon} />
+      <span style:transform={icon === 'nord' ? `rotate(${-bearing}deg)` : undefined}>
+        <Icon name={icon} />
+      </span>
       <span class="tip" aria-hidden="true">{text}</span>
     </button>
   {/each}

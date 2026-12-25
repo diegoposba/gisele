@@ -34,6 +34,8 @@
   let locale = $state(getLocale());
   let stats = $state<RenderStats | null>(null);
   let cursor = $state<CursorPlace | null>(null);
+  /** Direction du haut de l'écran, en degrés depuis le nord : reçue à chaque image. */
+  let bearing = $state(0);
   let version = $state<string | null>(null);
   let preferencesOpen = $state(false);
   let renderError = $state<string | null>(null);
@@ -110,13 +112,18 @@
       (info) => (version = info.version),
       () => (backendError = true),
     );
-    void invoke<RenderStats>('render_stats').then((s) => (stats ??= s.frames > 0 ? s : null));
+    void invoke<RenderStats>('render_stats').then((s) => {
+      stats ??= s.frames > 0 ? s : null;
+      bearing = s.bearing;
+    });
     const offStats = listen<RenderStats>('render-stats', (e) => (stats = e.payload));
     const offCursor = listen<CursorPlace | null>('cursor', (e) => (cursor = e.payload));
+    const offBearing = listen<number>('bearing', (e) => (bearing = e.payload));
     const offError = listen<string>('render-error', (e) => (renderError = e.payload));
     return () => {
       void offStats.then((off) => off());
       void offCursor.then((off) => off());
+      void offBearing.then((off) => off());
       void offError.then((off) => off());
     };
   });
@@ -199,7 +206,7 @@
       onmenu={openLayerMenu}
     />
   {/if}
-  <ZoomControls />
+  <ZoomControls {bearing} />
   {#if stats?.basemap !== 'none'}
     <Attribution onclick={openCopyright} />
   {/if}

@@ -552,6 +552,11 @@ impl TurnAnimation {
         }
     }
 
+    /// Inclinaison à atteindre.
+    pub fn pitch(&self) -> f64 {
+        self.to[1]
+    }
+
     /// Vrai si l'animation mène à une vue 3D.
     pub fn leads_to_3d(&self) -> bool {
         self.to != [0.0, 0.0]

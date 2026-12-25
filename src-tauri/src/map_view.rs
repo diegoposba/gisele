@@ -70,6 +70,10 @@ pub enum Message {
         show: bool,
         anchor: [f64; 2],
     },
+    /// Remet le nord en haut, autour d'un point de l'écran, sans changer l'inclinaison.
+    NorthUp {
+        anchor: [f64; 2],
+    },
     /// Amène les volumes de démonstration sous un point de l'écran.
     ShowDemo {
         anchor: [f64; 2],
@@ -182,6 +186,8 @@ pub struct RenderStats {
     pub basemap: Basemap,
     /// Code EPSG de la projection de la carte.
     pub crs: u16,
+    /// Direction du haut de l'écran, en degrés depuis le nord, dans le sens des aiguilles.
+    pub bearing: f64,
     /// Inclinaison, en degrés.
     pub pitch: f64,
     /// Vrai en 3D ou en chemin vers la 3D.
@@ -399,6 +405,12 @@ impl MapState {
                 };
                 self.turn = Some(TurnAnimation::new(&self.camera, bearing, pitch, anchor));
             }
+            Message::NorthUp { anchor } => {
+                // Une bascule 2D/3D en cours garde son but.
+                let tilting = self.turn.as_ref().map(TurnAnimation::pitch);
+                let pitch = tilting.unwrap_or(self.camera.pitch);
+                self.turn = Some(TurnAnimation::new(&self.camera, 0.0, pitch, anchor));
+            }
             Message::ShowDemo { anchor } => {
                 self.zoom = ZoomAnimation::default();
                 self.turn = None;
@@ -555,6 +567,7 @@ fn run(
     let mut last_step = Instant::now();
     let mut last_stats: Option<Instant> = None;
     let mut last_cursor: Option<CursorPlace> = None;
+    let mut last_bearing = map.camera.bearing;
     let mut shapes = TileShapes::default();
     loop {
         let mut messages = Vec::new();
@@ -595,6 +608,12 @@ fn run(
         if cursor != last_cursor {
             last_cursor = cursor;
             let _ = app.emit("cursor", cursor);
+        }
+        // À chaque image, et non avec les mesures : la boussole tourne en même temps que la carte.
+        let bearing = map.camera.bearing;
+        if bearing != last_bearing {
+            last_bearing = bearing;
+            let _ = app.emit("bearing", bearing.to_degrees());
         }
         if !map.dirty {
             continue;
@@ -666,6 +685,7 @@ fn run(
             s.network_error = map.network_error && !missing.is_empty();
             s.basemap = map.basemap();
             s.crs = map.camera.projection.code();
+            s.bearing = map.camera.bearing.to_degrees();
             s.pitch = map.camera.pitch.to_degrees();
             s.is_3d = map.is_3d();
             s.clone()
@@ -774,6 +794,34 @@ mod tests {
         // Une couche retirée entre-temps : rien à copier, et rien n'est envoyé.
         map.apply(Message::DuplicateLayer { id: 0, copy: 3 }, |_| panic!());
         assert_eq!(drawn(&map).len(), 2);
+    }
+
+    #[test]
+    fn north_comes_back_up_without_changing_the_tilt() {
+        let mut map = MapState::new(1.0);
+        map.resize(1280, 800, 1.0);
+        let anchor = [640.0, 400.0];
+        let finish = |map: &mut MapState| {
+            while map.is_animating() {
+                map.animate(0.016);
+            }
+            (map.camera.bearing, map.camera.pitch)
+        };
+        let turned = |map: &mut MapState, pitch: f64| {
+            map.camera.orient(map.view, 2.0, pitch, anchor);
+        };
+        for pitch in [0.0, 0.5] {
+            turned(&mut map, pitch);
+            map.apply(Message::NorthUp { anchor }, |_| {});
+            assert_eq!(map.is_3d(), pitch > 0.0);
+            assert_eq!(finish(&mut map), (0.0, pitch));
+        }
+        // Pendant la bascule en 3D, l'inclinaison va jusqu'au bout.
+        turned(&mut map, 0.0);
+        map.apply(Message::Show3d { show: true, anchor }, |_| {});
+        map.animate(0.1);
+        map.apply(Message::NorthUp { anchor }, |_| {});
+        assert_eq!(finish(&mut map), (0.0, MAX_PITCH));
     }
 
     #[test]
