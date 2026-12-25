@@ -162,3 +162,18 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Gisèle n'écrit jamais dans le fichier, ni à côté : un fichier laissé par QGIS en mode partagé (WAL) est lu sans créer de fichiers voisins.
   - Un système décrit sans code ni nom connu est demandé. Le reconnaître par ses paramètres viendra avec le Shapefile (M2.5), dont c'est le cas courant.
   - Les arcs de cercle ne sont pas dessinés : un message le dit. Les images et les tables sans géométrie sont ignorées.
+
+## D020. Lecture du Shapefile et systèmes décrits sans code (proposée, 2026-12-25)
+- **Contexte** : un Shapefile tient en plusieurs fichiers voisins. Le `.prj` décrit le système de coordonnées, presque toujours sans code EPSG : 3 sur 18 dans les fichiers de Diego. ArcGIS, QGIS et GDAL n'écrivent pas les mêmes noms.
+- **Options** : la crate `shapefile` ; `geozero`, qui s'appuie dessus ; notre propre lecture. Pour les systèmes : une liste de noms à tenir à jour, ou comparer les nombres de la description.
+- **Décision** :
+  - `shapefile` 0.9 (MIT), pour les géométries seulement. Les trous sont rattachés à leur contour par nous.
+  - Seul le `.shp` est indispensable. Déposés avec lui, ses voisins (`.dbf`, `.shx`, `.prj`…) sont ignorés sans message. Un index `.shx` abîmé n'empêche pas l'ouverture.
+  - Les objets marqués comme supprimés dans le `.dbf` ne sont pas affichés.
+  - Un système sans code est reconnu par ses nombres : projection, paramètres, ellipsoïde, méridien d'origine. Le nom départage les systèmes équivalents. Vaut aussi pour le GeoPackage.
+  - Pour un système ancien (NTF, ED50…), dont l'écart avec le WGS 84 peut dépasser 100 m, le nom doit confirmer. Dans le doute, Gisèle demande.
+- **Conséquences** :
+  - Lecture vérifiée contre GDAL sur 19 fichiers réels : 1,1 million d'objets et 14,1 millions de positions identiques, à deux éclats de surface nulle près. `parcelles.shp` (200 Mo, 690 890 parcelles) s'ouvre en 15 secondes environ et demande 1,1 Go de mémoire : à améliorer en M2.7.
+  - Reconnaissance vérifiée sur 6 541 descriptions au format ArcGIS produites par GDAL. Sur les systèmes que Gisèle connaît, aucun n'est placé à plus de 2 m, et 4 % sont demandés, dont les anciens systèmes de Guadeloupe et de Martinique, qu'ArcGIS nomme autrement.
+  - Hors de cette table, quatre systèmes rares sont confondus avec un voisin : les anciennes grilles polaires EASE-Grid (EPSG:3973 et 3974) et deux systèmes israéliens provisoires (EPSG:6989 et 6990).
+  - Le fichier est lu en mémoire d'un coup : dix fois plus rapide que de suivre l'index sur le disque.
