@@ -74,7 +74,7 @@ Le présentateur gère aussi redimensionnement, DPI et perte du périphérique g
 
 **Précision** : les cartes graphiques calculent en `f32`, insuffisant pour des coordonnées Lambert 93 en mètres à fort zoom. Les sommets sont donc stockés par rapport à l'origine de leur tuile, et le décalage avec la caméra est calculé en `f64` côté processeur.
 
-**Performance** : les couches sont découpées en tuiles internes, simplifiées par niveau de zoom et tesselées une fois. Changer une couleur ne retouche pas la géométrie : le style est lu dans une table par entité, dans le shader. C'est aussi ce qui rend la discrétisation interactive.
+**Performance** : une couche est découpée en groupes d'entités voisines, tesselés une fois en plusieurs versions, de plus en plus simples (D021, `mesh.rs` dans `gisele-render`). À chaque image, on dessine les groupes à l'écran, dans la version qui convient à leur éloignement. Une grosse couche part vers la carte graphique en plusieurs images, sans figer la carte. Changer une couleur ne retouche pas la géométrie. Pour les cartes thématiques, le style sera lu dans une table par entité, dans le shader, ce qui rendra la discrétisation interactive : il faudra alors dire à quelle entité appartient chaque triangle.
 
 **CRS de la carte** : Web Mercator par défaut, pour coller aux tuiles, ou Lambert 93, ou WGS 84 (D018). La caméra et le moteur travaillent dans un repère abstrait, le « monde », de côté 1 en Web Mercator ; `projection.rs`, dans `gisele-core`, dit où chaque lieu s'y trouve. Hors Web Mercator, chaque tuile raster est découpée en facettes, replacées une à une. Quand la projection change, les couches sont recalculées en tâche de fond depuis leurs coordonnées d'origine, puis remplacées d'un coup.
 
