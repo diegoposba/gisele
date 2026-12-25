@@ -38,7 +38,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 - [x] **M2.4** GeoPackage : une ou plusieurs couches, au choix
 - [ ] **M2.5** Shapefile, et systèmes de coordonnées décrits sans code EPSG (fichier `.prj`, certains GeoPackage). Écrit, à valider par Diego (D020)
 - [ ] **M2.6** Panneau Couches complet : opacité, groupes. La visibilité d'un clic est déjà faite, avec les retouches qui suivent M2.4
-- [ ] **M2.7** Performance : niveaux de détail, essai avec 500 000 entités
+- [ ] **M2.7** Performance : niveaux de détail, essai avec 500 000 entités. Point de départ mesuré avec 690 890 parcelles, dans D020
 - [ ] **M2.8** Style simple : couleur, contour, taille
 - [ ] **M2.9** Sélection et attributs d'une entité au clic
 - [ ] **M2.10** Table attributaire en lecture, qui sort du bas de la carte, liée à la sélection
