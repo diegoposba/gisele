@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. M1.1 à M1.4 (direction artistique) validés. M1.5 (coquille, choix du fond, fond OSM adouci) validé. Fonctions et organisation de l'interface décidées (D015, D016). M2.1 (ouvrir un GeoJSON) validé. M2.2 (menus, barre de raccourcis, clic droit) validé. M2.3 (projections, D018) validé. M2.4 (GeoPackage, D019) validé. M2.5 (Shapefile, systèmes sans code, D020) écrit, à valider.**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. M1.1 à M1.4 (direction artistique) validés. M1.5 (coquille, choix du fond, fond OSM adouci) validé. Fonctions et organisation de l'interface décidées (D015, D016). M2.1 (ouvrir un GeoJSON) validé. M2.2 (menus, barre de raccourcis, clic droit) validé. M2.3 (projections, D018) validé. M2.4 (GeoPackage, D019) validé. M2.5 (Shapefile, systèmes sans code, D020) validé.**
 
 ## Avec qui
 

@@ -163,7 +163,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Un système décrit sans code ni nom connu est demandé. Le reconnaître par ses paramètres viendra avec le Shapefile (M2.5), dont c'est le cas courant.
   - Les arcs de cercle ne sont pas dessinés : un message le dit. Les images et les tables sans géométrie sont ignorées.
 
-## D020. Lecture du Shapefile et systèmes décrits sans code (proposée, 2026-12-25)
+## D020. Lecture du Shapefile et systèmes décrits sans code (validée, 2026-12-25)
 - **Contexte** : un Shapefile tient en plusieurs fichiers voisins. Le `.prj` décrit le système de coordonnées, presque toujours sans code EPSG : 3 sur 18 dans les fichiers de Diego. ArcGIS, QGIS et GDAL n'écrivent pas les mêmes noms.
 - **Options** : la crate `shapefile` ; `geozero`, qui s'appuie dessus ; notre propre lecture. Pour les systèmes : une liste de noms à tenir à jour, ou comparer les nombres de la description.
 - **Décision** :
