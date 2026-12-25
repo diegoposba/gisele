@@ -5,12 +5,14 @@ pub mod fetch;
 mod geojson;
 mod geopackage;
 pub mod loader;
+mod shapefile;
 pub mod vector;
 mod wkb;
 
 pub use cache::TileCache;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
 pub use loader::{TileEvent, TileLoader};
+pub use shapefile::without_companions;
 pub use vector::{Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table};
 
 use gisele_core::tile::TileId;
