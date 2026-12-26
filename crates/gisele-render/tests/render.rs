@@ -694,6 +694,7 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
 #[test]
 fn the_chosen_feature_takes_the_place_of_the_original() {
     const PINK: [u8; 3] = [233, 30, 135];
+    const DARK: [u8; 3] = [145, 14, 82];
     const BLUE: [u8; 3] = [30, 30, 220];
     let Some(mut gpu) = Gpu::new() else { return };
     let west = ring(-2.0, -1.0, 0.0, 1.0);
@@ -721,6 +722,7 @@ fn the_chosen_feature_takes_the_place_of_the_original() {
             layer: layer.id,
             id: own.id,
             style: own.style,
+            mark: DARK,
         });
         gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
     };
@@ -731,8 +733,12 @@ fn the_chosen_feature_takes_the_place_of_the_original() {
             let shown = draw(true, &with(layer));
             let (red, pink) = (draw(false, &with(layer)), draw(false, &with(pink)));
             // Une unité du monde mesure 45 pixels : un intérieur et un point de chaque côté.
-            for (x, y) in [(195, 180), (172, 160)] {
-                assert!(shown.is(x, y, pink.at(x, y)), "choisie, à {opacity} %");
+            assert!(
+                shown.is(195, 180, pink.at(195, 180)),
+                "choisie, à {opacity} %"
+            );
+            if opacity == 100 && above.is_empty() {
+                assert!(shown.is(172, 160, DARK), "son point a sa propre couleur");
             }
             for (x, y) in [(285, 180), (308, 160)] {
                 assert!(shown.is(x, y, red.at(x, y)), "sa voisine, à {opacity} %");

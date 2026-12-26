@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::measure::{Recorder, now_ms};
-use crate::selection::highlight;
+use crate::selection::{OUTLINE, highlight};
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, unique_ids};
 use gisele_core::layer::WorldBounds;
@@ -375,6 +375,7 @@ impl MapState {
             layer: selection.layer,
             id: HIGHLIGHT,
             style: highlight(&layer.drawn.style),
+            mark: OUTLINE,
         })
     }
 

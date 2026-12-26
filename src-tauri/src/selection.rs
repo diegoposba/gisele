@@ -12,7 +12,8 @@ use crate::map_view::{MapView, Message};
 
 /// Couleurs de `design/tokens.css`, `selection` et `selection-contour`, dans les deux thèmes.
 const COLOR: [u8; 3] = [0xe9, 0x1e, 0x87];
-const OUTLINE: [u8; 3] = [0x91, 0x0e, 0x52];
+/// Contour des polygones, et couleur des lignes et des points.
+pub const OUTLINE: [u8; 3] = [0x91, 0x0e, 0x52];
 /// Contour le plus fin, en pixels : il recouvre celui de la couche, et se voit entre ses voisins.
 const OUTLINE_WIDTH: f32 = 1.5;
 /// Opacité de l'intérieur, au moins, en pour cent : sinon, rien ne montrerait l'entité choisie
