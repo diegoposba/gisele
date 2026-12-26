@@ -17,7 +17,7 @@
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
   import Preferences from './Preferences.svelte';
-  import type { CursorPlace, RenderStats } from './stats';
+  import type { CursorPlace, Orientation, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
   import TablesDialog from './TablesDialog.svelte';
   import Toolbar from './Toolbar.svelte';
@@ -34,6 +34,7 @@
   let locale = $state(getLocale());
   let stats = $state<RenderStats | null>(null);
   let cursor = $state<CursorPlace | null>(null);
+  let orientation = $state<Orientation>({ bearing: 0, pitch: 0 });
   let version = $state<string | null>(null);
   let preferencesOpen = $state(false);
   let renderError = $state<string | null>(null);
@@ -110,13 +111,18 @@
       (info) => (version = info.version),
       () => (backendError = true),
     );
-    void invoke<RenderStats>('render_stats').then((s) => (stats ??= s.frames > 0 ? s : null));
+    void invoke<RenderStats>('render_stats').then((s) => {
+      stats ??= s.frames > 0 ? s : null;
+      orientation = s;
+    });
     const offStats = listen<RenderStats>('render-stats', (e) => (stats = e.payload));
     const offCursor = listen<CursorPlace | null>('cursor', (e) => (cursor = e.payload));
+    const offOrientation = listen<Orientation>('orientation', (e) => (orientation = e.payload));
     const offError = listen<string>('render-error', (e) => (renderError = e.payload));
     return () => {
       void offStats.then((off) => off());
       void offCursor.then((off) => off());
+      void offOrientation.then((off) => off());
       void offError.then((off) => off());
     };
   });
@@ -199,7 +205,7 @@
       onmenu={openLayerMenu}
     />
   {/if}
-  <ZoomControls />
+  <ZoomControls {orientation} />
   {#if stats?.basemap !== 'none'}
     <Attribution onclick={openCopyright} />
   {/if}

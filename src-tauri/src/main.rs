@@ -67,6 +67,11 @@ fn show_3d(show: bool, anchor: [f64; 2], view: tauri::State<'_, MapView>) {
 }
 
 #[tauri::command]
+fn north_up(anchor: [f64; 2], view: tauri::State<'_, MapView>) {
+    view.send(Message::NorthUp { anchor });
+}
+
+#[tauri::command]
 fn show_demo(anchor: [f64; 2], view: tauri::State<'_, MapView>) {
     view.send(Message::ShowDemo { anchor });
 }
@@ -262,6 +267,7 @@ fn main() {
             set_map_dark,
             map_turn,
             show_3d,
+            north_up,
             show_demo,
             layer_list,
             choose_layers,

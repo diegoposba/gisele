@@ -1,7 +1,15 @@
 import type { BasemapId } from './basemaps';
 
+/** Orientation de la carte, en degrés, envoyée par Rust à chaque image où elle change. */
+export type Orientation = {
+  /** Direction du haut de l'écran, depuis le nord. */
+  bearing: number;
+  /** Inclinaison, 0 vue du dessus. */
+  pitch: number;
+};
+
 /** État de la carte, envoyé par Rust après chaque mouvement. */
-export type RenderStats = {
+export type RenderStats = Orientation & {
   adapter: string;
   backend: string;
   width: number;
@@ -15,7 +23,6 @@ export type RenderStats = {
   basemap: BasemapId;
   /** Code EPSG de la projection de la carte. */
   crs: number;
-  pitch: number;
   is3d: boolean;
 };
 

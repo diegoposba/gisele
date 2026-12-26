@@ -22,7 +22,7 @@
   <header>
     <h2 id="layers-title">{m.layers_title()}</h2>
     <button aria-label={m.layers_add()} onclick={chooseLayers}>
-      <Icon name="couche-ajouter" size={20} />
+      <Icon name="couche-ajouter" />
       <span class="tip" aria-hidden="true">{m.layers_add()}</span>
     </button>
   </header>

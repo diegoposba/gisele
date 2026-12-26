@@ -102,7 +102,7 @@
     aria-describedby="layer-{layer.id}"
     onclick={() => showLayer(layer, !layer.visible)}
   >
-    <Icon name={layer.visible ? 'oeil' : 'oeil-barre'} size={20} />
+    <Icon name={layer.visible ? 'oeil' : 'oeil-barre'} />
     <span class="tip" aria-hidden="true">{eyeText}</span>
   </button>
 </li>

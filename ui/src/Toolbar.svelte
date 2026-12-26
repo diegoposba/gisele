@@ -22,7 +22,7 @@
   const MENU_WIDTH = 340;
   const OPEN_DELAY = 100;
   const CLOSE_DELAY = 350;
-  const MORE = 'autres';
+  const MORE = 'options';
 
   let windowWidth = $state(window.innerWidth);
   let hovered = $state(false);
@@ -118,11 +118,9 @@
         aria-expanded={slot.groups && open === slot.icon}
         onclick={(event) => click(event, slot)}
       >
-        {#if slot.icon === MORE}
-          <span class="dots" aria-hidden="true"></span>
-        {:else}
-          <Icon name={slot.icon} size={24} />
-          {#if slot.groups}<span class="corner" aria-hidden="true"></span>{/if}
+        <Icon name={slot.icon} />
+        {#if slot.groups && slot.icon !== MORE}
+          <span class="corner"><Icon name="chevron-bas" size={14} /></span>
         {/if}
       </button>
       {#if open === slot.icon && slot.groups}
@@ -144,7 +142,7 @@
   {/each}
   <div class="slot pin">
     <button aria-label={m.shortcuts_pin()} aria-pressed={pinned} onclick={onpin}>
-      <Icon name="epingler" size={24} />
+      <Icon name="epingler" />
     </button>
     <span class="tip" aria-hidden="true">{m.shortcuts_pin()}</span>
   </div>
@@ -227,22 +225,8 @@
   /* Ce raccourci ouvre un choix. */
   .corner {
     position: absolute;
-    right: 4px;
-    bottom: 5px;
-    width: 6px;
-    height: 6px;
-    border: solid currentColor;
-    border-width: 0 1.5px 1.5px 0;
-    transform: rotate(45deg);
-  }
-
-  .dots {
-    width: 4px;
-    height: 4px;
-    background: currentColor;
-    box-shadow:
-      -8px 0 currentColor,
-      8px 0 currentColor;
+    right: 1px;
+    bottom: 1px;
   }
 
   .pin {
