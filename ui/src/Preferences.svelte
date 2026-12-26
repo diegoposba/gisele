@@ -1,4 +1,7 @@
 <script lang="ts">
+  // Sans « no-inline », Vite les écrirait dans le code, ce que la sécurité de la page refuse.
+  import en from 'flag-icons/flags/4x3/gb.svg?no-inline';
+  import fr from 'flag-icons/flags/4x3/fr.svg?no-inline';
   import MeasurePanel from './MeasurePanel.svelte';
   import { PANEL_TOP, showDemo } from './map';
   import { m } from './paraglide/messages.js';
@@ -57,6 +60,7 @@
       options={locales.map((code) => ({
         value: code,
         text: { fr: 'Français', en: 'English' }[code],
+        image: { fr, en }[code],
       }))}
       value={getLocale()}
       onchoose={onlocale}

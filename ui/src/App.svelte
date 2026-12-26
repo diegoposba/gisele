@@ -124,9 +124,9 @@
   $effect(() => {
     const offs = [
       listen<LayerList>('layers-changed', (e) => (layerList = e.payload)),
-      listen<number[]>('layers-added', (e) => {
-        selectedId = e.payload.at(-1) ?? selectedId;
-        showLayers(e.payload);
+      listen<{ ids: number[]; zoom: boolean }>('layers-added', ({ payload: { ids, zoom } }) => {
+        selectedId = ids.at(-1) ?? selectedId;
+        if (zoom) showLayers(ids);
       }),
       // Les derniers messages seulement : ils ne doivent pas envahir la carte.
       listen<LayerError>(

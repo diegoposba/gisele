@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { describeLayer, type Layer } from './layers';
+  import Icon from './Icon.svelte';
+  import { describeLayer, showLayer, type Layer } from './layers';
   import { m } from './paraglide/messages.js';
 
   type Props = {
@@ -31,6 +32,8 @@
     onrenamed,
     onmove,
   }: Props = $props();
+
+  const eyeText = $derived(layer.visible ? m.layer_hide() : m.layer_show());
 
   function contextmenu(event: MouseEvent) {
     // Dans le champ de saisie, le menu du système reste utile pour coller.
@@ -93,6 +96,15 @@
       <span class="detail">{describeLayer(layer)}</span>
     </button>
   {/if}
+  <button
+    class="eye"
+    aria-label={eyeText}
+    aria-describedby="layer-{layer.id}"
+    onclick={() => showLayer(layer, !layer.visible)}
+  >
+    <Icon name={layer.visible ? 'oeil' : 'oeil-barre'} size={20} />
+    <span class="tip" aria-hidden="true">{eyeText}</span>
+  </button>
 </li>
 
 <style>
@@ -104,7 +116,7 @@
   .content {
     display: grid;
     width: 100%;
-    padding: 9px 18px 11px 44px;
+    padding: 9px 50px 11px 44px;
     text-align: left;
   }
 
@@ -118,6 +130,21 @@
 
   .selected .content {
     background: var(--couleur-choix);
+  }
+
+  /* Aligné sur le bouton d'ajout du panneau, de même taille. */
+  .eye {
+    position: absolute;
+    top: calc(50% - 18px);
+    right: 10px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+  }
+
+  .tip {
+    right: calc(100% + 2px);
   }
 
   /* Tenue par la souris, elle passe au-dessus des autres. */
