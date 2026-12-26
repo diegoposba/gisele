@@ -10,7 +10,9 @@ use std::thread;
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::{GeometryKind, VectorData};
 use gisele_core::projection::Projection;
-use gisele_io::{Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table};
+use gisele_io::{
+    Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table, without_companions,
+};
 use gisele_render::LayerMesh;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -279,6 +281,7 @@ fn guard<T>(read: impl FnOnce() -> Result<T, ReadError>) -> Result<T, &'static s
 
 /// Lit des fichiers et les ajoute à la carte.
 pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
+    let paths = without_companions(paths);
     if paths.is_empty() {
         return;
     }

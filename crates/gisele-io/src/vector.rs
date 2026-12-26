@@ -6,13 +6,13 @@ use gisele_core::crs::Crs;
 use gisele_core::layer::{GeometryKind, Position, VectorData};
 use serde::Serialize;
 
-use crate::{geojson, geopackage};
+use crate::{geojson, geopackage, shapefile};
 
 /// Dépassement toléré en degrés, dû aux arrondis.
 const TOLERANCE: f64 = 1e-6;
 
 /// Extensions reconnues.
-pub const EXTENSIONS: [&str; 3] = ["geojson", "json", "gpkg"];
+pub const EXTENSIONS: [&str; 4] = ["geojson", "json", "gpkg", "shp"];
 
 /// L'interface traduit ces erreurs à partir de leur code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +85,7 @@ pub fn read_file(path: &Path) -> Result<Contents, ReadError> {
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     match extension.to_ascii_lowercase().as_str() {
         "geojson" | "json" => geojson::read(path).map(Contents::Layer),
+        "shp" => shapefile::read(path).map(Contents::Layer),
         "gpkg" => {
             let tables = geopackage::tables(path)?;
             match tables.as_slice() {
@@ -111,11 +112,11 @@ mod tests {
     fn the_extension_tells_the_format() {
         let folder = tempfile::tempdir().unwrap();
         let path = |name: &str| folder.path().join(name);
-        for absent in ["absent.geojson", "absent.gpkg"] {
+        for absent in ["absent.geojson", "absent.gpkg", "absent.shp"] {
             assert_eq!(read_file(&path(absent)), Err(ReadError::File), "{absent}");
         }
         assert!(!path("absent.gpkg").exists(), "aucun fichier n'est créé");
-        assert_eq!(read_file(&path("routes.shp")), Err(ReadError::Format));
+        assert_eq!(read_file(&path("routes.tab")), Err(ReadError::Format));
         fs::write(path("latin.json"), [0x7b, 0xe9]).unwrap();
         assert_eq!(read_file(&path("latin.json")), Err(ReadError::Content));
         let point = r#"{"type":"Point","coordinates":[5.4,43.9]}"#;

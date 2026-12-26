@@ -8,6 +8,7 @@ use proj4rs::transform::{Transform, TransformClosure, transform};
 
 use crate::layer::Position;
 use crate::projection::{Projection, lambert_to_world};
+use crate::wkt::{self, Description};
 
 /// Dépassement toléré en degrés, dû aux arrondis.
 const TOLERANCE: f64 = 1e-6;
@@ -74,6 +75,31 @@ impl Crs {
             Ok(code) => Self::from_code(code),
             Err(_) => Self::from_title(name),
         }
+    }
+
+    /// Lit la description complète d'un système (WKT), comme dans un fichier `.prj`.
+    /// Dans le doute, `None` : mieux vaut demander que mal placer la couche.
+    pub fn from_wkt(text: &str) -> Option<Self> {
+        if let Some(crs) = wkt::code(text).and_then(Self::from_code) {
+            return Some(crs);
+        }
+        let description = Description::read(text)?;
+        let mut found: Vec<_> = (wkt::KNOWN.iter())
+            .filter_map(|(code, known)| {
+                let same = description.compare(known)?;
+                Some((same, table_name(*code)?.len(), *code))
+            })
+            .collect();
+        // À ressemblance égale, le nom le plus court : le plus général.
+        found.sort_by(|(a, a_length, a_code), (b, b_length, b_code)| {
+            (b.same_ellipsoid.cmp(&a.same_ellipsoid))
+                .then(b.likeness.cmp(&a.likeness))
+                .then((a_length, a_code).cmp(&(b_length, b_code)))
+        });
+        let (best, _, code) = *found.first()?;
+        let rival =
+            (found.iter()).any(|(m, ..)| m.likeness >= best.likeness && m.shift != best.shift);
+        (best.certain && !rival).then(|| Self::from_code(code))?
     }
 
     /// Un nom partagé par plusieurs systèmes ne suffit pas.
@@ -403,6 +429,186 @@ mod tests {
         ] {
             assert_eq!(Crs::from_name(name), None, "{name}");
         }
+    }
+
+    /// Description comme en écrit ArcGIS, sans code.
+    fn esri(name: &str, geographic: &str, projection: &str, parameters: &[(&str, f64)]) -> String {
+        let parameters: String = (parameters.iter())
+            .map(|(name, value)| format!(r#"PARAMETER["{name}",{value:?}],"#))
+            .collect();
+        format!(
+            r#"PROJCS["{name}",{geographic},PROJECTION["{projection}"],{parameters}UNIT["Meter",1.0]]"#
+        )
+    }
+
+    fn geographic(name: &str, datum: &str, spheroid: &str) -> String {
+        format!(
+            r#"GEOGCS["{name}",DATUM["{datum}",SPHEROID[{spheroid}]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]"#
+        )
+    }
+
+    const GRS_80: &str = r#""GRS_1980",6378137.0,298.257222101"#;
+    const WGS_84: &str = r#""WGS_1984",6378137.0,298.257223563"#;
+    const CLARKE: &str = r#""Clarke_1880_IGN",6378249.2,293.4660212936265"#;
+    const BESSEL: &str = r#""Bessel_1841",6377397.155,299.1528128"#;
+
+    /// Zone UTM, avec le méridien central donné.
+    fn utm(meridian: f64) -> [(&'static str, f64); 5] {
+        [
+            ("False_Easting", 500_000.0),
+            ("False_Northing", 0.0),
+            ("Central_Meridian", meridian),
+            ("Scale_Factor", 0.9996),
+            ("Latitude_Of_Origin", 0.0),
+        ]
+    }
+
+    #[test]
+    fn recognizes_a_system_without_its_code() {
+        let wgs_84 = geographic("GCS_WGS_1984", "D_WGS_1984", WGS_84);
+        let rgf_93 = geographic("GCS_RGF_1993", "D_RGF_1993", GRS_80);
+        let etrs_89 = geographic("GCS_ETRS_1989", "D_ETRS_1989", GRS_80);
+        let ntf = geographic("GCS_NTF_Paris", "D_NTF", CLARKE)
+            .replace(r#""Greenwich",0.0"#, r#""Paris",2.33722917"#)
+            .replace(
+                r#""Degree",0.0174532925199433"#,
+                r#""Grad",0.01570796326794897"#,
+            );
+        let swiss = geographic("GCS_CH1903+", "D_CH1903+", BESSEL);
+        let lambert_93 = [
+            ("False_Easting", 700_000.0),
+            ("False_Northing", 6_600_000.0),
+            ("Central_Meridian", 3.0),
+            ("Standard_Parallel_1", 49.0),
+            ("Standard_Parallel_2", 44.0),
+            ("Latitude_Of_Origin", 46.5),
+        ];
+        let lambert_2 = [
+            ("False_Easting", 600_000.0),
+            ("False_Northing", 2_200_000.0),
+            ("Central_Meridian", 0.0),
+            ("Standard_Parallel_1", 52.0),
+            ("Scale_Factor", 0.99987742),
+            ("Latitude_Of_Origin", 52.0),
+        ];
+        let web = [
+            ("False_Easting", 0.0),
+            ("False_Northing", 0.0),
+            ("Central_Meridian", 0.0),
+            ("Standard_Parallel_1", 0.0),
+            ("Auxiliary_Sphere_Type", 0.0),
+        ];
+        let lv95 = [
+            ("False_Easting", 2_600_000.0),
+            ("False_Northing", 1_200_000.0),
+            ("Scale_Factor", 1.0),
+            ("Azimuth", 90.0),
+            ("Longitude_Of_Center", 7.43958333333333),
+            ("Latitude_Of_Center", 46.9524055555556),
+        ];
+        let south_pole = [("Central_Meridian", 0.0), ("Standard_Parallel_1", -71.0)];
+        let conic = "Lambert_Conformal_Conic";
+        for (code, text) in [
+            (4326, wgs_84.clone()),
+            (4171, rgf_93.clone()),
+            (4258, etrs_89.clone()),
+            (
+                2154,
+                esri("RGF_1993_Lambert_93", &rgf_93, conic, &lambert_93),
+            ),
+            // Le nom ne compte pas quand les nombres suffisent.
+            (2154, esri("Lambert_93_bis", &rgf_93, conic, &lambert_93)),
+            (
+                3857,
+                esri(
+                    "WGS_1984_Web_Mercator_Auxiliary_Sphere",
+                    &wgs_84,
+                    "Mercator_Auxiliary_Sphere",
+                    &web,
+                ),
+            ),
+            (
+                25832,
+                esri(
+                    "ETRS_1989_UTM_Zone_32N",
+                    &etrs_89,
+                    "Transverse_Mercator",
+                    &utm(9.0),
+                ),
+            ),
+            (
+                32632,
+                esri(
+                    "WGS_1984_UTM_Zone_32N",
+                    &wgs_84,
+                    "Transverse_Mercator",
+                    &utm(9.0),
+                ),
+            ),
+            // Le méridien de Paris, en grades.
+            (
+                27572,
+                esri("NTF_Paris_Lambert_Zone_II", &ntf, conic, &lambert_2),
+            ),
+            (
+                2056,
+                esri(
+                    "CH1903+_LV95",
+                    &swiss,
+                    "Hotine_Oblique_Mercator_Azimuth_Center",
+                    &lv95,
+                ),
+            ),
+            (
+                3031,
+                esri(
+                    "WGS_1984_Antarctic_Polar_Stereographic",
+                    &wgs_84,
+                    "Stereographic_South_Pole",
+                    &south_pole,
+                ),
+            ),
+        ] {
+            assert_eq!(Crs::from_wkt(&text).map(Crs::code), Some(code), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_unsure_description_is_not_guessed() {
+        let fort_desaix = geographic(
+            "GCS_Fort_Desaix",
+            "D_Fort_Desaix",
+            r#""International_1924",6378388.0,297.0"#,
+        );
+        let unknown = geographic("GCS_Unknown", "D_Unknown", CLARKE);
+        let wgs_84 = geographic("GCS_WGS_1984", "D_WGS_1984", WGS_84);
+        let mercator = "Transverse_Mercator";
+        for text in [
+            // Ancien système de la Martinique, à 600 m de celui de Saint-Martin.
+            esri("Fort_Desaix_UTM_20N", &fort_desaix, mercator, &utm(-63.0)),
+            unknown,
+            // Projection faite sur mesure, et réglage inconnu.
+            esri("Perso", &wgs_84, mercator, &utm(8.5)),
+            esri("Perso", &wgs_84, mercator, &[("Tilt", 1.0)]),
+            r#"LOCAL_CS["Undefined SRS",UNIT["unknown",0]]"#.to_owned(),
+            String::new(),
+        ] {
+            assert_eq!(Crs::from_wkt(&text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_written_code_comes_first() {
+        let lambert = crs_definitions::EPSG_2154.wkt;
+        assert_eq!(Crs::from_wkt(lambert), Some(Crs::LAMBERT_93));
+        // Code inconnu de Gisèle : la description prend le relais.
+        let renamed = lambert.replace(r#"AUTHORITY["EPSG","2154"]"#, r#"AUTHORITY["EPSG","1"]"#);
+        assert_ne!(renamed, lambert);
+        assert_eq!(Crs::from_wkt(&renamed), Some(Crs::LAMBERT_93));
+        let with_heights = format!(
+            r#"COMPD_CS["RGF93 / Lambert-93 + NGF-IGN69 height",{lambert},VERT_CS["NGF-IGN69 height"]]"#
+        );
+        assert_eq!(Crs::from_wkt(&with_heights), Some(Crs::LAMBERT_93));
     }
 
     #[test]
