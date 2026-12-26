@@ -14,9 +14,12 @@ use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{
     Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, lon_lat_to_world, unique_ids,
 };
+use gisele_core::layer::WorldBounds;
 use gisele_core::tile::TileId;
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
-use gisele_render::{BACKGROUND, DARK_BACKGROUND, Renderer, Scene, TileFilter};
+use gisele_render::{
+    BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
@@ -70,6 +73,24 @@ pub enum Message {
         anchor: [f64; 2],
     },
     Tile(TileEvent),
+    /// Nouvelle couche, dessinée par-dessus les autres.
+    AddLayer {
+        id: u32,
+        color: [u8; 3],
+        bounds: WorldBounds,
+        mesh: LayerMesh,
+    },
+    /// Cadre la carte sur des couches, dans une zone de l'écran : gauche, haut, droite, bas.
+    ShowLayers {
+        ids: Vec<u32>,
+        area: [f64; 4],
+    },
+}
+
+/// Ce qui doit partir vers la carte graphique.
+enum Upload {
+    Tile(TileEvent),
+    Layer(u32, LayerMesh),
 }
 
 /// Fonds de carte proposés. Même liste que `ui/src/basemaps.ts`.
@@ -193,6 +214,9 @@ struct MapState {
     zoom: ZoomAnimation,
     turn: Option<TurnAnimation>,
     blocks: Vec<Block>,
+    /// Couches vecteur, de bas en haut, et leurs emprises dans le même ordre.
+    layers: Vec<DrawnLayer>,
+    bounds: Vec<WorldBounds>,
     view: Viewport,
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
@@ -262,7 +286,7 @@ impl MapState {
         Some(LonLat { lon, lat })
     }
 
-    fn apply(&mut self, message: Message, mut add_tile: impl FnMut(TileEvent)) {
+    fn apply(&mut self, message: Message, mut upload: impl FnMut(Upload)) {
         // Le curseur seul ne change pas la carte.
         self.dirty |= !matches!(message, Message::Cursor(_));
         match message {
@@ -325,7 +349,32 @@ impl MapState {
                     }
                     TileEvent::Loaded { .. } => {}
                 }
-                add_tile(event);
+                upload(Upload::Tile(event));
+            }
+            Message::AddLayer {
+                id,
+                color,
+                bounds,
+                mesh,
+            } => {
+                self.layers.push(DrawnLayer { id, color });
+                self.bounds.push(bounds);
+                upload(Upload::Layer(id, mesh));
+            }
+            Message::ShowLayers { ids, area } => {
+                let shown = self.layers.iter().zip(&self.bounds);
+                let bounds = shown
+                    .filter(|(layer, _)| ids.contains(&layer.id))
+                    .map(|(_, bounds)| *bounds)
+                    .reduce(WorldBounds::union);
+                if let Some(bounds) = bounds {
+                    self.zoom = ZoomAnimation::default();
+                    // Une bascule 2D/3D en cours fausserait le cadrage : on la termine.
+                    if let Some(mut turn) = self.turn.take() {
+                        turn.step(&mut self.camera, self.view, f64::INFINITY);
+                    }
+                    self.camera.fit(self.view, bounds, area);
+                }
             }
         }
     }
@@ -375,6 +424,8 @@ fn run(
         zoom: ZoomAnimation::default(),
         turn: None,
         blocks: demo_blocks(),
+        layers: Vec::new(),
+        bounds: Vec::new(),
         view: Viewport {
             width: 1.0,
             height: 1.0,
@@ -414,10 +465,12 @@ fn run(
         // Les messages arrivent en rafale : on les applique tous avant de dessiner une seule image.
         messages.extend(receiver.try_iter());
         for message in messages {
-            map.apply(message, |event| {
-                if let TileEvent::Loaded { id, image, .. } = event {
+            map.apply(message, |upload| match upload {
+                Upload::Tile(TileEvent::Loaded { id, image, .. }) => {
                     renderer.add_tile(&device, &queue, id, &image);
                 }
+                Upload::Tile(_) => {}
+                Upload::Layer(id, mesh) => renderer.add_layer(&device, &queue, id, &mesh),
             });
         }
         let now = Instant::now();
@@ -474,6 +527,8 @@ fn run(
             filter,
             matrix: map.camera.matrix(map.view),
             tiles: &tiles,
+            ground: &map.camera.ground_view(map.view),
+            layers: &map.layers,
             blocks: &map.camera.local_blocks(&map.blocks),
         };
         renderer.render(&device, &queue, &view, &scene);

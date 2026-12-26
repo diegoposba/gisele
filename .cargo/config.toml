@@ -1,0 +1,4 @@
+# Profil de la page web en développement (Windows). Dans AppData, Windows en donne une copie
+# partielle aux programmes lancés par l'application Claude : le cache s'abîme et la page reste vide.
+[env]
+WEBVIEW2_USER_DATA_FOLDER = { value = "target/webview", relative = true }

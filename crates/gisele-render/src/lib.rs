@@ -5,14 +5,17 @@
 
 mod blocks;
 mod tiles;
+mod vector;
 
 use blocks::BlockLayer;
 use gisele_core::block::LocalBlock;
-use gisele_core::camera::VisibleTile;
+use gisele_core::camera::{GroundView, VisibleTile};
 use gisele_core::tile::{TileId, TileImage};
 use tiles::TileLayer;
+use vector::VectorLayers;
 
 pub use tiles::TileFilter;
+pub use vector::{DrawnLayer, LayerMesh};
 
 /// Couleur de la carte vide, en sRGB 8 bits, selon le thème.
 pub const BACKGROUND: [u8; 3] = [233, 228, 216];
@@ -29,6 +32,9 @@ pub struct Scene<'a> {
     pub background: [u8; 3],
     pub filter: TileFilter,
     pub tiles: &'a [VisibleTile],
+    pub ground: &'a GroundView,
+    /// Couches vecteur, de bas en haut.
+    pub layers: &'a [DrawnLayer],
     pub blocks: &'a [LocalBlock],
 }
 
@@ -73,6 +79,7 @@ fn view_group(
 pub struct Renderer {
     matrix: wgpu::Buffer,
     tiles: TileLayer,
+    vectors: VectorLayers,
     blocks: BlockLayer,
     /// Tampon de profondeur, à la taille de la dernière image.
     depth: Option<wgpu::Texture>,
@@ -89,6 +96,7 @@ impl Renderer {
         });
         Self {
             tiles: TileLayer::new(device, target_format, &matrix),
+            vectors: VectorLayers::new(device, target_format),
             blocks: BlockLayer::new(device, target_format, &matrix),
             matrix,
             depth: None,
@@ -108,6 +116,17 @@ impl Renderer {
 
     pub fn has_tile(&self, id: TileId) -> bool {
         self.tiles.contains(id)
+    }
+
+    /// Envoie une couche vecteur à la carte graphique.
+    pub fn add_layer(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: u32,
+        mesh: &LayerMesh,
+    ) {
+        self.vectors.add(device, queue, id, mesh);
     }
 
     /// Vue du tampon de profondeur, recréé si la taille de l'image a changé.
@@ -145,6 +164,8 @@ impl Renderer {
             .collect();
         queue.write_buffer(&self.matrix, 0, &matrix);
         self.tiles.prepare(device, queue, scene.tiles, scene.filter);
+        self.vectors
+            .prepare(device, queue, &matrix, scene.ground, scene.layers);
         self.blocks.prepare(device, queue, scene.blocks);
         let depth = self.depth_view(device, view.texture().size());
         let [r, g, b] = srgb_to_linear(scene.background);
@@ -174,6 +195,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             self.tiles.draw(&mut pass);
+            self.vectors.draw(&mut pass);
             self.blocks.draw(&mut pass);
         }
         queue.submit([encoder.finish()]);

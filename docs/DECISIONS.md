@@ -92,3 +92,32 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Options** : retoucher les tuiles à leur arrivée, ou régler les teintes au moment de dessiner.
 - **Décision** : au moment de dessiner, dans le programme de la carte graphique. Trois nombres suffisent (saturation, facteur, décalage) pour reproduire les filtres de la planche.
 - **Conséquences** : changer de thème ou de fond est immédiat, sans recharger ni garder deux versions des tuiles. Le cache contient les images d'origine. Ce réglage vaut pour les images ; les fonds vectoriels auront leurs propres styles clair et sombre.
+
+## D015. Organisation de l'interface (validée, 2026-12-24)
+- **Contexte** : les menus de la planche (Projet, Données, Analyse, Mise en page) n'étaient pas décidés. Diego reproche à QGIS trop de boutons et d'informations, et prend Felt comme modèle.
+- **Options** : tout dans un panneau de droite propre à la couche ; des onglets par étape, comme Magrit ; l'organisation proposée par Diego, essayée sur une maquette.
+- **Décision** : celle de Diego.
+  - **Menus déroulants** dans la barre du haut, ouverts au survol : Projet, Couche, Sélection, Vue.
+  - **Barre de raccourcis** plus étroite, cachée sous la barre du haut, dont un bord dépasse ; elle descend au survol. 12 emplacements en pointillés, en attendant les icônes de Diego. Elle est plus sombre que les panneaux en thème clair, plus claire en thème sombre, et ne recouvre ni le panneau Couches ni ceux de droite. Couleurs exactes à revoir.
+  - **Clic droit sur une couche** : menu classique (zoomer, symbologie, table, exporter). Un clic simple n'ouvre pas de panneau.
+  - **Boîte à outils** en modal, avec recherche : taper au clavier hors d'un champ de texte suffit à l'ouvrir, comme dans FME. Elle a aussi son raccourci dans la barre.
+  - **Réglages d'un outil** (tampon, intersection) : en modal aussi. À l'essai : un panneau à droite les remplacera si Diego n'est pas convaincu.
+  - **Table attributaire** : sort du bas, sur la carte. Tout le reste s'ouvre en panneau.
+- **Précisions de Diego** (même jour) :
+  - Menus : court délai avant l'ouverture au survol, ouverture immédiate au clic.
+  - Barre de raccourcis : on peut l'épingler pour la garder ouverte.
+  - Petite fenêtre : le dernier emplacement devient un bouton à trois points, qui déroule vers le bas les icônes qui ne tiennent pas.
+  - Panneaux de droite : les actions d'une couche passent par le clic droit, seule la symbologie ouvre un panneau. Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
+  - Symbologie : panneau réduit, toujours ouvert en bas à droite, avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
+- **Conséquences** : tout raccourci existe aussi dans un menu ou dans la boîte à outils. Les lettres seules étant réservées à la recherche, les raccourcis clavier passent par Ctrl (Cmd sur Mac). Survol et clic droit doivent avoir un équivalent au clavier. La liste des icônes sera revue quand les 12 raccourcis seront choisis.
+
+## D016. Ordre des fonctions après M1 (validée, 2026-12-24)
+- **Contexte** : Gisèle doit d'abord servir à explorer des données. Diego cite les fichiers vecteur, les flux, PostGIS, la table, les traitements simples, les cartes thématiques, les cartes de chaleur et l'export SVG. La lenteur est son premier reproche à QGIS.
+- **Décision** : M2 ouvre et montre les données, avec l'essai de performance et la table en lecture avancés. M3 réunit exploration, cartes thématiques et flux. M4 réunit traitements, champs et lecture de PostGIS. La mise en page attend M6.
+- **Conséquences** : la version 0.1 contiendra les cartes thématiques et l'export SVG. GeoServer passe par WMS, WMTS et WFS, sans travail propre. FlatGeobuf et GeoParquet sont repoussés.
+
+## D017. Dessin des couches vecteur (proposée, 2026-12-24)
+- **Contexte** : dessiner points, lignes et polygones avec précision partout sur Terre, sans figer la carte pendant la lecture.
+- **Options** : pour la précision, des positions relatives à une tuile ou des entiers de 32 bits ; pour les lignes, un découpage en triangles par `lyon` ou un épaississement par la carte graphique.
+- **Décision** : positions en entiers de 32 bits sur le carré du monde (un centimètre de précision) : la carte graphique en soustrait le centre de la vue sans erreur. Lignes et points sont épaissis par la carte graphique, donc de taille constante à l'écran et aux bords lisses. `earcut` découpe les polygones. `geojson` lit les fichiers. La fenêtre de choix vient de `rfd` : `tauri-plugin-dialog`, bâti dessus, demande Rust 1.94 ou entre en conflit avec notre version de Tauri.
+- **Conséquences** : pas besoin de `lyon`. Une couche est envoyée en entier à la carte graphique, 256 Mo au plus par tampon ; le découpage en tuiles et les niveaux de détail viennent en M2.7. Les attributs ne sont pas encore gardés (M2.9). Seules les coordonnées en degrés sont acceptées (WGS 84, RGF93, ETRS89) ; les autres sont refusées avec un message, jusqu'à M2.3.

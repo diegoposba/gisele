@@ -2,9 +2,13 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { tick } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import type { LayerError, LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
+  import { showLayers } from './map';
   import MapSurface from './MapSurface.svelte';
   import Notices from './Notices.svelte';
+  import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
   import Preferences from './Preferences.svelte';
   import type { LonLat, RenderStats } from './stats';
@@ -22,6 +26,10 @@
   let renderError = $state<string | null>(null);
   let backendError = $state(false);
   let linkError = $state(false);
+  let layerList = $state<LayerList>({ layers: [], loading: 0 });
+  let layerErrors = $state<LayerError[]>([]);
+  /** Des fichiers sont tenus au-dessus de la fenêtre. */
+  let filesHovering = $state(false);
 
   $effect(() => {
     document.documentElement.lang = locale;
@@ -40,6 +48,23 @@
       void offStats.then((off) => off());
       void offCursor.then((off) => off());
       void offError.then((off) => off());
+    };
+  });
+
+  $effect(() => {
+    const offs = [
+      listen<LayerList>('layers-changed', (e) => (layerList = e.payload)),
+      listen<number[]>('layers-added', (e) => showLayers(e.payload)),
+      // Les derniers messages seulement : ils ne doivent pas envahir la carte.
+      listen<LayerError>(
+        'layer-error',
+        (e) => (layerErrors = [...layerErrors, e.payload].slice(-3)),
+      ),
+      listen<boolean>('files-hovering', (e) => (filesHovering = e.payload)),
+    ];
+    void invoke<LayerList>('layer_list').then((list) => (layerList = list));
+    return () => {
+      for (const off of offs) void off.then((stop) => stop());
     };
   });
 
@@ -75,12 +100,16 @@
 
 {#key locale}
   <MapSurface />
+  <!-- Sous les panneaux : seule la carte change de teinte. -->
+  {#if filesHovering}
+    <div class="veil" transition:fade={{ duration: 150 }}></div>
+  {/if}
   <TopBar
     is3d={stats?.is3d ?? false}
     {preferencesOpen}
     onpreferences={() => (preferencesOpen = !preferencesOpen)}
   />
-  <LayersPanel basemap={stats?.basemap ?? 'osm-original'} />
+  <LayersPanel basemap={stats?.basemap ?? 'osm-original'} list={layerList} />
   <ZoomControls />
   {#if preferencesOpen}
     <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
@@ -91,7 +120,49 @@
     backend={backendError}
     link={linkError}
     render={renderError}
+    layers={layerErrors}
     onclose={() => (linkError = false)}
+    oncloselayer={(error) => (layerErrors = layerErrors.filter((e) => e !== error))}
   />
+  {#if filesHovering}
+    <p class="drop" transition:fade={{ duration: 150 }}>{m.layers_drop()}</p>
+  {/if}
   <StatusBar {stats} {cursor} oncopyright={openCopyright} />
 {/key}
+
+<style>
+  .veil {
+    position: fixed;
+    inset: 0;
+    /* Plus orangé que l'accent, qui vire au kaki sur les forêts du fond. */
+    background: var(--carto-ocre-3);
+    opacity: 0.32;
+    pointer-events: none;
+  }
+
+  .drop {
+    position: fixed;
+    inset: 0;
+    width: fit-content;
+    height: fit-content;
+    margin: auto;
+    padding: 56px 48px;
+    border: 2px dashed var(--couleur-accent-texte);
+    background: color-mix(in oklch, var(--couleur-surface) 60%, transparent);
+    font: 400 25px/30px var(--police-titre);
+    pointer-events: none;
+    animation: breathe 1.6s ease-in-out infinite alternate;
+  }
+
+  @keyframes breathe {
+    to {
+      transform: scale(1.06);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .drop {
+      animation: none;
+    }
+  }
+</style>

@@ -4,6 +4,8 @@ import type { BasemapId } from './basemaps';
 
 /** Haut des panneaux, en pixels, sous la barre. */
 export const PANEL_TOP = 84;
+/** Vide laissé autour des données quand la carte se cadre dessus. */
+const FIT_MARGIN = 40;
 /** Ce que l'interface couvre à gauche (panneau des couches et sa marge) et en bas (barre d'état). */
 const COVERED_LEFT = 336;
 const COVERED_BOTTOM = 29;
@@ -123,4 +125,15 @@ export function resetView() {
 
 export function showBasemap(basemap: BasemapId) {
   void invoke('show_basemap', { basemap });
+}
+
+/** Cadre la carte sur des couches, dans la partie que les panneaux laissent libre. */
+export function showLayers(ids: number[]) {
+  const area = [
+    COVERED_LEFT + FIT_MARGIN,
+    PANEL_TOP + FIT_MARGIN,
+    window.innerWidth - FIT_MARGIN,
+    window.innerHeight - COVERED_BOTTOM - FIT_MARGIN,
+  ];
+  void invoke('show_layers', { ids, area });
 }

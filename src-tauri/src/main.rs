@@ -1,14 +1,16 @@
 // Pas de console derrière la fenêtre dans la version livrée sous Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod layers;
 mod map_view;
 mod measure;
 
 use gisele_core::AppInfo;
+use layers::{LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use serde::Serialize;
-use tauri::{Manager, Theme, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent};
 
 const OSM_COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 
@@ -67,6 +69,38 @@ fn show_demo(anchor: [f64; 2], view: tauri::State<'_, MapView>) {
     view.send(Message::ShowDemo { anchor });
 }
 
+/// Liste des couches, pour l'interface qui arrive après leur ouverture.
+#[tauri::command]
+fn layer_list(layers: tauri::State<'_, Layers>) -> LayerList {
+    layers.list()
+}
+
+/// Hors du fil principal : la fenêtre de choix bloque jusqu'à la réponse.
+#[tauri::command(async)]
+fn choose_layers(title: String, filter: String, window: WebviewWindow) {
+    layers::choose(&window, title, filter);
+}
+
+/// Cadre la carte sur des couches. `area` : zone libre de l'écran (gauche, haut, droite, bas).
+#[tauri::command]
+fn show_layers(ids: Vec<u32>, area: [f64; 4], view: tauri::State<'_, MapView>) {
+    view.send(Message::ShowLayers { ids, area });
+}
+
+/// Fichiers glissés sur la fenêtre. Rust les reçoit du système, la page n'a pas accès au disque.
+fn drag_drop(app: &AppHandle, event: &DragDropEvent) {
+    let hovering = match event {
+        DragDropEvent::Enter { paths, .. } => !paths.is_empty(),
+        DragDropEvent::Drop { paths, .. } => {
+            layers::open(app.clone(), paths.clone());
+            false
+        }
+        DragDropEvent::Leave => false,
+        _ => return,
+    };
+    let _ = app.emit("files-hovering", hovering);
+}
+
 /// Résultat d'une mesure, avec ce qu'il faut pour comparer deux machines.
 #[derive(Serialize)]
 struct Report {
@@ -123,6 +157,7 @@ fn main() {
             let cache = app.path().app_cache_dir()?.join("tuiles").join("osm");
             let view = map_view::start(app.handle().clone(), window, cache);
             app.manage(view);
+            app.manage(Layers::default());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -133,6 +168,9 @@ fn main() {
                     scale_factor,
                     ..
                 } => (*new_inner_size, *scale_factor),
+                WindowEvent::DragDrop(event) => {
+                    return drag_drop(window.app_handle(), event);
+                }
                 _ => return,
             };
             if let Some(view) = window.try_state::<MapView>() {
@@ -154,6 +192,9 @@ fn main() {
             map_turn,
             show_3d,
             show_demo,
+            layer_list,
+            choose_layers,
+            show_layers,
             clock,
             measure_start,
             measure_stop,

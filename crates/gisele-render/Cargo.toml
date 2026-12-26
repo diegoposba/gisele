@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+earcut.workspace = true
 gisele-core.workspace = true
 wgpu.workspace = true
 

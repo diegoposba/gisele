@@ -8,8 +8,10 @@
 
 use std::collections::HashSet;
 use std::f64::consts::PI;
+use std::ops::Range;
 
 use crate::block::{Block, LocalBlock};
+use crate::layer::WorldBounds;
 use crate::tile::{TILE_SIZE, TileId};
 
 pub const MIN_ZOOM: f64 = 2.0;
@@ -22,6 +24,8 @@ pub const MAX_PITCH: f64 = PI / 3.0;
 const EARTH_CIRCUMFERENCE: f64 = 40_075_016.686;
 /// Distance de l'observateur en 3D, en hauteurs d'écran.
 const EYE_DISTANCE: f64 = 1.5;
+/// Zoom le plus fort choisi en cadrant sur des données : autour d'un point, on garde du contexte.
+const MAX_FIT_ZOOM: f64 = 16.0;
 /// En dessous, les blocs seraient plus petits que quelques pixels.
 const MIN_BLOCK_ZOOM: f64 = 12.0;
 
@@ -49,6 +53,25 @@ pub struct VisibleTile {
     pub id: TileId,
     pub min: [f64; 2],
     pub max: [f64; 2],
+}
+
+/// Ce qu'il faut à la carte graphique pour placer des données autour du centre de la vue.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundView {
+    /// Centre de la vue, voir [`to_fixed`].
+    pub center: [u32; 2],
+    /// Côté du monde entier, en pixels logiques.
+    pub world_size: f64,
+    /// Le monde se répète d'est en ouest : copies visibles, 0 étant celle du centre.
+    pub copies: Range<i32>,
+    pub viewport: Viewport,
+}
+
+/// Position dans le carré unité, en entiers de 32 bits. La précision est d'un centimètre partout
+/// sur Terre, et la carte graphique soustrait des entiers sans erreur d'arrondi.
+pub fn to_fixed(world: [f64; 2]) -> [u32; 2] {
+    // La conversion s'arrête d'elle-même à la plus grande valeur.
+    world.map(|v| (v * 32f64.exp2()).round() as u32)
 }
 
 /// Longitude et latitude (degrés, WGS 84) vers le carré unité Web Mercator.
@@ -200,34 +223,70 @@ impl Camera {
         };
     }
 
+    /// Montre toute une emprise dans une zone de l'écran (gauche, haut, droite, bas),
+    /// sans changer l'orientation de la vue.
+    pub fn fit(&mut self, view: Viewport, bounds: WorldBounds, area: [f64; 4]) {
+        let [left, top, right, bottom] = area;
+        let (sin, cos) = self.bearing.sin_cos();
+        let (sin, cos) = (sin.abs(), cos.abs());
+        let size = [0, 1].map(|i| bounds.max[i] - bounds.min[i]);
+        let width = size[0] * cos + size[1] * sin;
+        // L'inclinaison écrase la hauteur.
+        let height = (size[0] * sin + size[1] * cos) * self.pitch.cos();
+        // Pixels par unité ; infini pour un point seul, d'où la limite de zoom.
+        let scale = ((right - left).max(1.0) / width).min((bottom - top).max(1.0) / height);
+        // En 3D, le premier plan est agrandi : on recule un peu.
+        let margin = 0.6 * self.pitch / MAX_PITCH;
+        self.zoom = ((scale / TILE_SIZE).log2() - margin).clamp(MIN_ZOOM, MAX_FIT_ZOOM);
+        let center = [0, 1].map(|i| (bounds.min[i] + bounds.max[i]) / 2.0);
+        self.place(view, center, [(left + right) / 2.0, (top + bottom) / 2.0]);
+        self.constrain(view);
+    }
+
+    /// Zone de sol visible : un trapèze, à partir des quatre coins de l'écran.
+    fn visible_ground(&self, view: Viewport) -> [[f64; 2]; 4] {
+        let (w, h) = (view.width, view.height);
+        [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|c| self.screen_to_ground(view, c))
+    }
+
+    fn visible_copies(&self, ground: &[[f64; 2]; 4]) -> Range<i32> {
+        let xs = ground.map(|[x, _]| self.center[0] + x / self.world_size());
+        let first = xs.into_iter().fold(f64::INFINITY, f64::min).floor();
+        let last = xs.into_iter().fold(f64::NEG_INFINITY, f64::max).ceil();
+        first as i32..last as i32
+    }
+
+    pub fn ground_view(&self, view: Viewport) -> GroundView {
+        GroundView {
+            center: to_fixed(self.center),
+            world_size: self.world_size(),
+            copies: self.visible_copies(&self.visible_ground(view)),
+            viewport: view,
+        }
+    }
+
     /// Tuiles qui couvrent l'écran, les plus proches du centre en premier.
     /// En vue inclinée, elles sont moins détaillées au loin.
     pub fn visible_tiles(&self, view: Viewport) -> Vec<VisibleTile> {
         let size = self.world_size();
         let (sin_b, cos_b) = self.bearing.sin_cos();
         let slope = self.perspective(view) * self.pitch.sin();
-        // Zone de sol visible : un trapèze, à partir des quatre coins de l'écran.
-        let (w, h) = (view.width, view.height);
-        let ground =
-            [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|c| self.screen_to_ground(view, c));
+        let ground = self.visible_ground(view);
         // Éloignement (1 au centre) du bas de l'écran : rien de visible n'est plus près.
         let bottom = 1.0 - slope * self.bottom_of_ground(view);
         // Sur un écran à forte densité, on prend des tuiles plus détaillées.
         let detail = self.zoom + view.scale.log2();
 
-        let xs = ground.map(|[x, _]| self.center[0] + x / size);
-        let first = xs.iter().copied().fold(f64::INFINITY, f64::min).floor() as i64;
-        let last = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max).ceil() as i64;
-
         let mut tiles: Vec<(f64, VisibleTile)> = Vec::new();
         // On part du monde entier et on découpe en quatre tant que le détail est insuffisant.
-        let mut stack: Vec<(i64, TileId)> = (first..last)
+        let mut stack: Vec<(i32, TileId)> = self
+            .visible_copies(&ground)
             .map(|copy| (copy, TileId::new(0, 0, 0)))
             .collect();
         while let Some((copy, id)) = stack.pop() {
             // Un même bord donne toujours le même nombre : les tuiles voisines se touchent exactement.
             let n = f64::from(id.z).exp2();
-            let edge_x = |x: u32| (copy as f64 + f64::from(x) / n - self.center[0]) * size;
+            let edge_x = |x: u32| (f64::from(copy) + f64::from(x) / n - self.center[0]) * size;
             let edge_y = |y: u32| (f64::from(y) / n - self.center[1]) * size;
             let min = [edge_x(id.x), edge_y(id.y)];
             let max = [edge_x(id.x + 1), edge_y(id.y + 1)];
@@ -693,5 +752,54 @@ mod tests {
         animation.add(&camera, 1000.0, [10.0, 10.0]);
         animation.step(&mut camera, VIEW, 1000.0);
         assert!(!animation.is_active() && close(camera.zoom, MAX_ZOOM, 1e-9));
+    }
+
+    #[test]
+    fn fitting_shows_the_whole_area_between_the_panels() {
+        let corners = [lon_lat_to_world(4.6, 44.4), lon_lat_to_world(5.8, 43.6)];
+        let vaucluse = WorldBounds {
+            min: corners[0],
+            max: corners[1],
+        };
+        let area = [376.0, 124.0, 1240.0, 731.0];
+        for (bearing, pitch) in [(0.0, 0.0), (0.7, 0.0), (0.0, MAX_PITCH), (2.0, MAX_PITCH)] {
+            let mut camera = Camera {
+                bearing,
+                pitch,
+                ..Camera::default()
+            };
+            camera.fit(VIEW, vaucluse, area);
+            let middle = [0, 1].map(|i| (corners[0][i] + corners[1][i]) / 2.0);
+            let shown = camera.screen_to_world(VIEW, [808.0, 427.5]);
+            assert!(close(shown[0], middle[0], 1e-9) && close(shown[1], middle[1], 1e-9));
+            // Les coins de la zone libre entourent les données dans la vue à plat, bien remplie.
+            if (bearing, pitch) == (0.0, 0.0) {
+                let min = camera.screen_to_world(VIEW, [area[0], area[1]]);
+                let max = camera.screen_to_world(VIEW, [area[2], area[3]]);
+                assert!(min[0] <= corners[0][0] + 1e-9 && min[1] <= corners[0][1] + 1e-9);
+                assert!(max[0] >= corners[1][0] - 1e-9 && max[1] >= corners[1][1] - 1e-9);
+                assert!(
+                    close(min[1], corners[0][1], 1e-9),
+                    "pas plus loin que nécessaire"
+                );
+            }
+        }
+        // Un point seul : on ne descend pas au zoom maximal.
+        let mut camera = Camera::default();
+        let point = WorldBounds {
+            min: corners[0],
+            max: corners[0],
+        };
+        camera.fit(VIEW, point, area);
+        assert_eq!(camera.zoom, MAX_FIT_ZOOM);
+    }
+
+    #[test]
+    fn fixed_positions_are_precise_to_a_centimetre() {
+        let paris = lon_lat_to_world(2.3522, 48.8566);
+        let back = to_fixed(paris).map(|v| f64::from(v) / 32f64.exp2());
+        let error = (back[0] - paris[0]).hypot(back[1] - paris[1]) * EARTH_CIRCUMFERENCE;
+        assert!(error < 0.01, "{error} m");
+        assert_eq!(to_fixed([1.0, -0.1]), [u32::MAX, 0]);
     }
 }
