@@ -228,7 +228,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Un trait épais couvre bien plus de pixels qu'un trait fin. Avec les 690 890 parcelles et un contour de 10 px, le dessin montait à 32 ms. Le moteur compte maintenant la surface des traits et des points dans le travail d'une image, et accepte une version plus simple sous un trait épais. Mesuré hors fenêtre, en 1920 × 1080, sur la machine de Diego : 13 ms au plus en 2D comme en 3D, et 8 ms avec l'aspect d'origine. Au plus 1 % des pixels diffèrent nettement du dessin exact.
   - Pas de tirets, ni d'autres formes de points, ni de réglages avancés : le grand panneau prévu par D015 viendra avec les cartes thématiques (M3).
 
-## D024. Sélection et attributs au clic (proposée, 2026-12-26)
+## D024. Sélection et attributs au clic (validée, 2026-12-26)
 - **Contexte** : lire les attributs d'une entité doit être immédiat, même sur une couche de plusieurs centaines de milliers d'entités, et sans outil à choisir d'abord.
 - **Options** : un outil « Interroger » dans la barre, ou le clic direct ; un panneau à droite, ou une fiche près du clic ; tous les attributs en mémoire, ou relus dans le fichier.
 - **Décision** :

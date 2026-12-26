@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0 et M1 sont terminés, et M2 l'est jusqu'à M2.7. Tout est fusionné dans `main` depuis le 26 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#22](https://github.com/diegoposba/gisele/pull/22)), chaque branche étant gardée. M2.8 (branche `feat/m2-8-symbologie`) est validé par Diego le 26 décembre 2026, sa demande de fusion ([#23](https://github.com/diegoposba/gisele/pull/23)) est ouverte. M2.9 (branche `feat/m2-9-attributs`, partie de celle de M2.8) attend l'essai de Diego. Ensuite : M2.10. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0 et M1 sont terminés, et M2 l'est jusqu'à M2.7. Tout est fusionné dans `main` depuis le 26 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#22](https://github.com/diegoposba/gisele/pull/22)), chaque branche étant gardée. M2.8 (branche `feat/m2-8-symbologie`) est validé par Diego le 26 décembre 2026, sa demande de fusion ([#23](https://github.com/diegoposba/gisele/pull/23)) est ouverte. M2.9 (branche `feat/m2-9-attributs`, partie de celle de M2.8) est validé le même jour, pas encore envoyé. Ensuite : M2.10. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -40,7 +40,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 - [x] **M2.6** Panneau Couches complet : opacité, groupes (D022). La visibilité d'un clic est déjà faite, avec les retouches qui suivent M2.4.
 - [x] **M2.7** Performance : dessin limité à l'écran, versions simplifiées, envoi par morceaux (D021). 57 à 60 i/s avec 690 890 parcelles, contre 14
 - [x] **M2.8** Panneau Symbologie : couleur, opacité de l'intérieur, contour, épaisseur et taille, avec un sélecteur de couleur et les couleurs par défaut (D023)
-- [~] **M2.9** Sélection et attributs d'une entité au clic, dans une fiche accrochée au point cliqué (D024)
+- [x] **M2.9** Sélection et attributs d'une entité au clic, dans une fiche accrochée au point cliqué (D024)
 - [ ] **M2.10** Table attributaire en lecture, qui sort du bas de la carte, liée à la sélection
 - [ ] **M2.11** Projet : enregistrer et rouvrir, fond de carte compris
 
