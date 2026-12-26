@@ -5,10 +5,11 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gisele_core::camera::{FixedArea, GroundView};
+use gisele_core::layer::Shape;
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 
 use crate::DEPTH_FORMAT;
-use crate::mesh::{Kind, LayerMesh, MAX_CORNERS, Mesh};
+use crate::mesh::{LayerMesh, MAX_CORNERS, Mesh};
 
 /// Écart entre deux réglages, ou deux listes, dans un même tampon : les cartes graphiques
 /// l'imposent.
@@ -45,11 +46,11 @@ enum Part {
 const PARTS: [Part; 4] = [Part::Fill, Part::Outline, Part::Line, Part::Point];
 
 impl Part {
-    fn kind(self) -> Kind {
+    fn kind(self) -> Shape {
         match self {
-            Self::Fill | Self::Outline => Kind::Polygons,
-            Self::Line => Kind::Lines,
-            Self::Point => Kind::Points,
+            Self::Fill | Self::Outline => Shape::Polygons,
+            Self::Line => Shape::Lines,
+            Self::Point => Shape::Points,
         }
     }
 
@@ -116,7 +117,7 @@ struct GpuLevel {
 }
 
 struct GpuGroup {
-    kind: Kind,
+    kind: Shape,
     area: FixedArea,
     /// De la version exacte à la plus simple.
     levels: Vec<GpuLevel>,
@@ -146,11 +147,11 @@ struct Waiting {
 }
 
 /// Écart que l'on peut accepter, en pixels. Au-delà de 3, il se verrait, sauf sous un trait épais.
-fn coarsest(kind: Kind, style: &LayerStyle) -> f64 {
+fn coarsest(kind: Shape, style: &LayerStyle) -> f64 {
     let width = match kind {
-        Kind::Polygons => style.outline_width,
-        Kind::Lines => style.line_width,
-        Kind::Points => 0.0,
+        Shape::Polygons => style.outline_width,
+        Shape::Lines => style.line_width,
+        Shape::Points => 0.0,
     };
     (f64::from(width) * 0.6).max(3.0)
 }
@@ -329,7 +330,7 @@ struct GpuLayer {
 /// Maillage à dessiner sur cette image.
 struct Shown {
     copy: u32,
-    kind: Kind,
+    kind: Shape,
     mesh: GpuMesh,
 }
 
@@ -362,9 +363,9 @@ impl Shown {
             width => mesh.strokes.len() as f64 * (f64::from(width + 2.0) / 3.0).powi(2),
         };
         match self.kind {
-            Kind::Polygons => strokes(style.outline_width) + mesh.triangles.len() as f64 / 3.0,
-            Kind::Lines => strokes(style.line_width),
-            Kind::Points => {
+            Shape::Polygons => strokes(style.outline_width) + mesh.triangles.len() as f64 / 3.0,
+            Shape::Lines => strokes(style.line_width),
+            Shape::Points => {
                 let width = f64::from(style.point_size + 2.0 * style.ring_width);
                 mesh.corners.len() as f64 * (width * width / 18.0).max(1.0)
             }
@@ -726,13 +727,13 @@ mod tests {
     #[test]
     fn only_a_thick_stroke_hides_a_coarser_version() {
         let mut style = LayerStyle::new([0; 3]);
-        assert_eq!(coarsest(Kind::Polygons, &style), 3.0);
+        assert_eq!(coarsest(Shape::Polygons, &style), 3.0);
         style.line_width = 20.0;
-        assert_eq!(coarsest(Kind::Lines, &style), 12.0);
+        assert_eq!(coarsest(Shape::Lines, &style), 12.0);
         // Dans une couche mélangée, des lignes épaisses ne cachent rien des polygones.
-        assert_eq!(coarsest(Kind::Polygons, &style), 3.0);
+        assert_eq!(coarsest(Shape::Polygons, &style), 3.0);
         style.outline_width = 10.0;
-        assert_eq!(coarsest(Kind::Polygons, &style), 6.0);
+        assert_eq!(coarsest(Shape::Polygons, &style), 6.0);
     }
 
     #[test]
@@ -760,9 +761,9 @@ mod tests {
             outline_width: 0.0,
             ..thin
         };
-        for kind in [Kind::Polygons, Kind::Lines, Kind::Points] {
+        for kind in [Shape::Polygons, Shape::Lines, Shape::Points] {
             assert!(shown(kind).work(&thick) > 5.0 * shown(kind).work(&thin));
         }
-        assert!(shown(Kind::Polygons).work(&bare) < shown(Kind::Polygons).work(&thin));
+        assert!(shown(Shape::Polygons).work(&bare) < shown(Shape::Polygons).work(&thin));
     }
 }
