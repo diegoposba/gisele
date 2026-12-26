@@ -217,9 +217,10 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Contexte** : régler l'aspect d'une couche sans quitter la carte des yeux, et sans la profusion de réglages de QGIS.
 - **Options** : pour la couleur, le sélecteur du système ou le nôtre ; pour le contour des polygones, une couleur à part ou celle de la couche assombrie.
 - **Décision** :
-  - Un panneau en haut à droite, qui suit la couche choisie. Il s'ouvre par le clic droit, par les menus Couche et Panneau, ou d'un clic sur la colonne de couleur, à l'essai. Il ne montre que ce qui sert à la couche : intérieur et contour des polygones, trait des lignes, point et contour des points. Une couche de géométries mélangées montre tout.
+  - Un panneau en haut à droite, qui suit la couche choisie. Il s'ouvre par un bouton en haut du panneau Couches, par le clic droit, par les menus Couche et Panneau, ou d'un clic sur la colonne de couleur, à l'essai. Il ne montre que ce qui sert à la couche : intérieur et contour des polygones, trait des lignes, point et contour des points. Une couche de géométries mélangées montre tout.
   - Chaque réglage se voit tout de suite sur la carte. Il n'y a rien à valider ; un bouton rétablit l'aspect d'origine.
-  - Couleurs : les palettes de Gisèle et des neutres d'abord, puis un code et un cercle colorimétrique que l'on déplie, demandé par Diego. Le sélecteur du système change avec la machine et n'a pas nos palettes.
+  - Couleurs : un sélecteur demandé par Diego (un carré pour la nuance, une barre pour la teinte), les huit couleurs par défaut des couches, et un code que l'on écrit dans le champ. La pipette du navigateur n'apparaît que là où elle existe, donc sans doute pas sur Mac. Le sélecteur du système change avec la machine.
+  - Essayés puis retirés à la demande de Diego : un cercle colorimétrique, et les palettes progressives, qui ne servent qu'avec une discrétisation (M3).
   - Le contour des polygones suit la couleur de la couche, assombrie, tant qu'on n'en choisit pas une autre.
   - Deux opacités, avec l'accord de Diego : celle de l'intérieur des polygones, dans ce panneau, et celle de la couche entière, dans la liste.
   - Le style est un seul bloc de réglages (`LayerStyle`, dans `gisele-core`), envoyé en entier à chaque changement. Rust vérifie les bornes et calcule le contour assorti. Une copie de couche garde le style de l'original.

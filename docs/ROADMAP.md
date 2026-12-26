@@ -39,7 +39,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 - [x] **M2.5** Shapefile, et systèmes de coordonnées décrits sans code EPSG (fichier `.prj`, certains GeoPackage) (D020)
 - [x] **M2.6** Panneau Couches complet : opacité, groupes (D022). La visibilité d'un clic est déjà faite, avec les retouches qui suivent M2.4.
 - [x] **M2.7** Performance : dessin limité à l'écran, versions simplifiées, envoi par morceaux (D021). 57 à 60 i/s avec 690 890 parcelles, contre 14
-- [~] **M2.8** Panneau Symbologie : couleur, opacité de l'intérieur, contour, épaisseur et taille, avec les palettes de Gisèle et un cercle colorimétrique (D023). À valider
+- [~] **M2.8** Panneau Symbologie : couleur, opacité de l'intérieur, contour, épaisseur et taille, avec un sélecteur de couleur et les couleurs par défaut (D023). À valider
 - [ ] **M2.9** Sélection et attributs d'une entité au clic
 - [ ] **M2.10** Table attributaire en lecture, qui sort du bas de la carte, liée à la sélection
 - [ ] **M2.11** Projet : enregistrer et rouvrir, fond de carte compris

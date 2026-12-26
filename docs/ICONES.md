@@ -87,6 +87,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `dupliquer` | Dupliquer | B |
 | `opacite` | Opacité | B |
 | `style` | Symbologie | B |
+| `pipette` | Prendre une couleur à l'écran ; pas encore dessinée | B |
 | `projection` | Système de coordonnées | B |
 | `annuler` | Annuler | B |
 | `retablir` | Rétablir | B |
