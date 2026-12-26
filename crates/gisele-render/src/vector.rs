@@ -45,8 +45,6 @@ pub struct Chosen {
     /// Couche qui ne contient qu'elle.
     pub id: u32,
     pub style: LayerStyle,
-    /// Couleur des lignes et des points, à la place de celle du style.
-    pub mark: [u8; 3],
 }
 
 /// Ce que chaque réglage de couleur sert à peindre, dans l'ordre du dessin.
@@ -619,18 +617,14 @@ impl VectorLayers {
                 break;
             }
         }
-        let styles = layers.iter().map(|l| (l.id, l.style, l.style.color));
-        let chosen = chosen.map(|chosen| (chosen.id, chosen.style, chosen.mark));
-        for (id, style, mark) in styles.chain(chosen) {
-            let Some(layer) = self.layers.get(&id) else {
+        let styles = layers.iter().map(|layer| (&layer.id, &layer.style));
+        let chosen = chosen.iter().map(|chosen| (&chosen.id, &chosen.style));
+        for (id, style) in styles.chain(chosen) {
+            let Some(layer) = self.layers.get(id) else {
                 continue;
             };
             for (i, part) in PARTS.iter().enumerate() {
-                let color = match part {
-                    Part::Line | Part::Point => mark,
-                    Part::Fill | Part::Outline => style.color,
-                };
-                let paint = floats(&part.paint(&LayerStyle { color, ..style }));
+                let paint = floats(&part.paint(style));
                 queue.write_buffer(&layer.paints, i as u64 * UNIFORM_STEP, &paint);
             }
         }
