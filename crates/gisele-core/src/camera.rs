@@ -24,6 +24,9 @@ pub const MAX_PITCH: f64 = PI / 3.0;
 const EYE_DISTANCE: f64 = 1.5;
 /// Zoom le plus fort choisi en cadrant sur des données : autour d'un point, on garde du contexte.
 const MAX_FIT_ZOOM: f64 = 16.0;
+/// Ce qu'un trait ou un point peut couvrir autour de sa position, en pixels au sol, même au loin
+/// en 3D.
+const SYMBOL_MARGIN: f64 = 48.0;
 /// En dessous, les blocs seraient plus petits que quelques pixels.
 const MIN_BLOCK_ZOOM: f64 = 12.0;
 
@@ -94,6 +97,64 @@ pub struct GroundView {
     /// Le monde se répète d'est en ouest : copies visibles, 0 étant celle du centre.
     pub copies: Range<i32>,
     pub viewport: Viewport,
+    /// Zone de sol visible, en positions locales.
+    ground: [[f64; 2]; 4],
+    /// Force de la perspective vers l'horizon : nulle à plat.
+    slope: f64,
+    /// Direction de l'observateur, au sol.
+    toward: [f64; 2],
+    /// Éloignement du bas de l'écran : rien de visible n'est plus près.
+    nearest: f64,
+}
+
+impl GroundView {
+    /// Éloignement du coin d'un rectangle local le plus proche de l'observateur, 1 étant celui
+    /// du centre de l'écran.
+    fn distance(&self, min: [f64; 2], max: [f64; 2]) -> f64 {
+        let near =
+            [0, 1].map(|k| self.toward[k] * if self.toward[k] > 0.0 { max[k] } else { min[k] });
+        (1.0 - self.slope * (near[0] + near[1])).max(self.nearest)
+    }
+
+    /// Pixels de l'écran que mesure au plus une unité entière dans cette emprise, pour une copie
+    /// du monde. `None` : l'emprise n'est pas à l'écran.
+    pub fn unit_size(&self, area: FixedArea, copy: i32) -> Option<f64> {
+        let unit = self.fixed_size / 32f64.exp2();
+        let local = |corner: [u32; 2], margin: f64| {
+            let shift = [f64::from(copy) * self.fixed_size, 0.0];
+            [0, 1].map(|k| {
+                let from_center = f64::from(corner[k]) - f64::from(self.center[k]);
+                from_center * unit + shift[k] + margin
+            })
+        };
+        let min = local(area.min, -SYMBOL_MARGIN);
+        let max = local(area.max, SYMBOL_MARGIN);
+        overlaps(min, max, &self.ground)
+            .then(|| unit * self.viewport.scale / self.distance(min, max))
+    }
+}
+
+/// Emprise en entiers, voir [`Projection::to_fixed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedArea {
+    pub min: [u32; 2],
+    pub max: [u32; 2],
+}
+
+impl FixedArea {
+    pub fn point(place: [u32; 2]) -> Self {
+        Self {
+            min: place,
+            max: place,
+        }
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            min: [0, 1].map(|k| self.min[k].min(other.min[k])),
+            max: [0, 1].map(|k| self.max[k].max(other.max[k])),
+        }
+    }
 }
 
 impl Default for Camera {
@@ -301,10 +362,16 @@ impl Camera {
     }
 
     pub fn ground_view(&self, view: Viewport) -> GroundView {
+        let ground = self.visible_ground(view);
+        let slope = self.perspective(view) * self.pitch.sin();
         GroundView {
+            ground,
+            slope,
+            toward: [-self.bearing.sin(), self.bearing.cos()],
+            nearest: 1.0 - slope * self.bottom_of_ground(view),
             center: self.projection.to_fixed(self.center),
             fixed_size: self.world_size() * self.projection.fixed_size(),
-            copies: self.visible_copies(&self.visible_ground(view)),
+            copies: self.visible_copies(&ground),
             viewport: view,
         }
     }
@@ -313,11 +380,7 @@ impl Camera {
     /// En vue inclinée, elles sont moins détaillées au loin.
     pub fn visible_tiles(&self, view: Viewport, shapes: &mut TileShapes) -> Vec<VisibleTile> {
         let size = self.world_size();
-        let (sin_b, cos_b) = self.bearing.sin_cos();
-        let slope = self.perspective(view) * self.pitch.sin();
-        let ground = self.visible_ground(view);
-        // Éloignement (1 au centre) du bas de l'écran : rien de visible n'est plus près.
-        let bottom = 1.0 - slope * self.bottom_of_ground(view);
+        let seen = self.ground_view(view);
         // Sur un écran à forte densité, on prend des tuiles plus détaillées.
         let detail = self.zoom + view.scale.log2();
         // Loin de la France, le Lambert 93 agrandit les tuiles : il en faut de plus détaillées.
@@ -327,8 +390,7 @@ impl Camera {
 
         let mut tiles: Vec<(f64, VisibleTile)> = Vec::new();
         // On part du monde entier et on découpe en quatre tant que le détail est insuffisant.
-        let mut stack: Vec<(i32, TileId)> = self
-            .visible_copies(&ground)
+        let mut stack: Vec<(i32, TileId)> = (seen.copies.clone())
             .flat_map(|copy| self.projection.roots().iter().map(move |id| (copy, *id)))
             .collect();
         while let Some((copy, id)) = stack.pop() {
@@ -340,13 +402,10 @@ impl Camera {
                 ]
             };
             let (min, max) = (local(shape.bounds.min), local(shape.bounds.max));
-            if !overlaps(min, max, &ground) {
+            if !overlaps(min, max, &seen.ground) {
                 continue;
             }
-            // Coin de la tuile le plus proche de l'observateur.
-            let near = -sin_b * if sin_b > 0.0 { min[0] } else { max[0] }
-                + cos_b * if cos_b > 0.0 { max[1] } else { min[1] };
-            let distance = (1.0 - slope * near).max(bottom);
+            let distance = seen.distance(min, max);
             let wanted =
                 (detail - distance.log2()).round() + (shape.stretch.log2() - stretch).round();
             let wanted = wanted.clamp(0.0, MAX_TILE_ZOOM);
@@ -973,5 +1032,43 @@ mod tests {
             ..Camera::new(Projection::Lambert93)
         };
         assert_eq!(camera.ground_view(VIEW).copies, 0..1);
+    }
+
+    #[test]
+    fn what_is_off_screen_is_left_out() {
+        let camera = Camera {
+            center: [0.0, 0.5],
+            zoom: 10.0,
+            ..Camera::default()
+        };
+        let place = |x: f64, y: f64| {
+            FixedArea::point(Projection::WebMercator.to_fixed([x.rem_euclid(1.0), y]))
+        };
+        let step = 1.0 / camera.world_size();
+        let flat = camera.ground_view(VIEW);
+        let unit = camera.world_size() / 32f64.exp2() * VIEW.scale;
+        for (x, y, copy) in [(0.0, 0.0, 0), (100.0, -100.0, 0), (-100.0, 100.0, -1)] {
+            let area = place(x * step, 0.5 + y * step);
+            let size = flat.unit_size(area, copy);
+            assert!(
+                size.is_some_and(|s| (s / unit - 1.0).abs() < 1e-9),
+                "{x} {y}"
+            );
+            assert_eq!(flat.unit_size(area, copy + 1), None, "autre copie du monde");
+        }
+        assert_eq!(flat.unit_size(place(0.25, 0.5), 0), None);
+        assert_eq!(flat.unit_size(place(0.0, 0.25), 0), None);
+
+        // En 3D, ce qui est en bas de l'écran est plus près, donc plus grand.
+        let tilted = Camera {
+            pitch: MAX_PITCH,
+            ..camera
+        };
+        let seen = tilted.ground_view(VIEW);
+        let size = |y: f64| seen.unit_size(place(0.0, 0.5 + y * step), 0).unwrap();
+        assert!(size(200.0) > size(0.0) && size(0.0) > 1.3 * size(-600.0));
+        // Une grande emprise compte pour son point le plus proche.
+        let whole = place(0.0, 0.5 - 600.0 * step).union(place(0.0, 0.5 + 200.0 * step));
+        assert_eq!(seen.unit_size(whole, 0), Some(size(200.0)));
     }
 }

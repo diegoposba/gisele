@@ -4,8 +4,11 @@
 //! ou une image en mémoire (tests, export). Il ne connaît pas Tauri.
 
 mod blocks;
+mod mesh;
 mod tiles;
 mod vector;
+
+use std::time::Duration;
 
 use blocks::BlockLayer;
 use gisele_core::block::LocalBlock;
@@ -14,8 +17,9 @@ use gisele_core::tile::{TileId, TileImage};
 use tiles::TileLayer;
 use vector::VectorLayers;
 
+pub use mesh::LayerMesh;
 pub use tiles::TileFilter;
-pub use vector::{DrawnLayer, LayerMesh};
+pub use vector::DrawnLayer;
 
 /// Couleur de la carte vide, en sRGB 8 bits, selon le thème.
 pub const BACKGROUND: [u8; 3] = [233, 228, 216];
@@ -118,15 +122,22 @@ impl Renderer {
         self.tiles.contains(id)
     }
 
-    /// Envoie une couche vecteur à la carte graphique.
-    pub fn add_layer(
+    /// Ajoute une couche vecteur, ou remplace ses géométries. Elles partent vers la carte
+    /// graphique avec [`Self::upload_layers`].
+    pub fn add_layer(&mut self, device: &wgpu::Device, id: u32, mesh: LayerMesh) {
+        self.vectors.add(device, id, mesh);
+    }
+
+    /// Envoie les géométries en attente pendant `budget`, pour ne pas figer la carte. Les
+    /// versions simplifiées partent d'abord : chaque couche se voit vite, puis se précise.
+    /// Vrai s'il en reste à envoyer.
+    pub fn upload_layers(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        id: u32,
-        mesh: &LayerMesh,
-    ) {
-        self.vectors.add(device, queue, id, mesh);
+        budget: Duration,
+    ) -> bool {
+        self.vectors.upload(device, queue, budget)
     }
 
     /// Copie une couche déjà envoyée, sans occuper une seconde fois la mémoire de ses géométries.

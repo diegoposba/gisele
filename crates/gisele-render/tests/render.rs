@@ -2,6 +2,7 @@
 //! Sans carte graphique ni rendu logiciel disponible, les tests sont sautés (message affiché).
 
 use std::f64::consts::PI;
+use std::time::Duration;
 
 use gisele_core::block::LocalBlock;
 use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
@@ -79,8 +80,9 @@ impl Gpu {
     fn add_layer_on(&mut self, projection: Projection, data: &VectorData, color: [u8; 3]) {
         let id = self.layers.len() as u32;
         let mesh = LayerMesh::new(data, &Placer::new(Crs::WGS_84, projection)).unwrap();
+        self.renderer.add_layer(&self.device, id, mesh);
         self.renderer
-            .add_layer(&self.device, &self.queue, id, &mesh);
+            .upload_layers(&self.device, &self.queue, Duration::MAX);
         self.layers.push(DrawnLayer { id, color });
     }
 
@@ -379,6 +381,61 @@ fn lines_and_points_keep_their_size_at_every_zoom() {
         assert!((2..=3).contains(&column.len()), "{column:?} au zoom {zoom}");
         assert!(column.contains(&159) && column.contains(&160), "{column:?}");
     }
+}
+
+/// Parcelles carrées et jointives autour de l'origine, chacune d'un côté donné en degrés.
+fn parcels(count: usize, side: f64) -> VectorData {
+    let start = -(count as f64) / 2.0 * side;
+    let place = |i: usize| start + i as f64 * side;
+    let parcel = |rank: usize| {
+        let (i, j) = (rank % count, rank / count);
+        vec![ring(place(i), place(j), place(i + 1), place(j + 1))]
+    };
+    VectorData {
+        polygons: (0..count * count).map(parcel).collect(),
+        ..VectorData::default()
+    }
+}
+
+#[test]
+fn tiny_polygons_seen_from_afar_leave_no_hole() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    gpu.add_layer(&parcels(250, 0.01), RED);
+    // De 0,06 à 1,8 pixel par parcelle, puis 7 : on voit alors l'intérieur.
+    for (zoom, half) in [(3.0, 7), (5.0, 28), (6.0, 56), (7.0, 113), (8.0, 150)] {
+        let image = gpu.draw_from(&above(0.0, 0.0, zoom), SIZE, LOGICAL, &[], &[]);
+        for y in 160 - half..160 + half {
+            for x in 240 - half..240 + half {
+                let pixel = image.at(x, y);
+                let is_filled = pixel[1] < BACKGROUND[1] - 60;
+                assert!(is_filled, "trou en {x}, {y} au zoom {zoom} : {pixel:?}");
+            }
+        }
+        if half < 150 {
+            assert!(image.is(240 + half + 4, 160, BACKGROUND), "zoom {zoom}");
+        }
+    }
+}
+
+#[test]
+fn a_layer_shows_at_once_then_sharpens() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
+    let mesh = LayerMesh::new(&parcels(400, 0.01), &placer).unwrap();
+    gpu.renderer.add_layer(&gpu.device, 0, mesh);
+    gpu.layers.push(DrawnLayer { id: 0, color: RED });
+    let send = |gpu: &mut Gpu| {
+        gpu.renderer
+            .upload_layers(&gpu.device, &gpu.queue, Duration::ZERO)
+    };
+    assert!(send(&mut gpu), "tout ne part pas d'un coup");
+    let camera = above(0.0, 0.0, 6.0);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    for (x, y) in [(160, 80), (320, 80), (240, 160), (160, 240), (320, 240)] {
+        assert!(!image.is(x, y, BACKGROUND), "rien en {x}, {y}");
+    }
+    let count = (0..100).take_while(|_| send(&mut gpu)).count();
+    assert!(count < 100, "l'envoi ne finit pas");
 }
 
 #[test]

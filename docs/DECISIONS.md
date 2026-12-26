@@ -179,3 +179,22 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Le fichier est lu en mémoire d'un coup : dix fois plus rapide que de suivre l'index sur le disque.
   - La lecture du Shapefile et la préparation des couches, pour tous les formats, se partagent les cœurs du processeur, sans dépendance de plus. En développement, les calculs sont compilés avec les optimisations (`Cargo.toml`). `parcelles.shp` (200 Mo, 690 890 parcelles, machine de Diego) s'ouvre en 2,5 s environ, contre près d'une minute en développement avant ce changement.
   - Reste à améliorer en M2.7, avec ce même fichier : 0,8 s pendant laquelle la carte se fige à l'envoi vers la carte graphique, 14 images par seconde quand toute la couche est à l'écran (60 sans elle), et 1 Go de mémoire.
+
+## D021. Grosses couches : groupes, versions simplifiées, envoi par morceaux (validée, 2026-12-25)
+- **Contexte** : avec `parcelles.shp` (690 890 parcelles), la carte tombait à 14 images par seconde quand toute la couche était à l'écran, et se figeait 0,8 s à la fin de l'ouverture (D020). Sur la carte graphique intégrée de Diego, le coût vient du nombre de traits et de triangles, pas des pixels.
+- **Options** : des tuiles par niveau de zoom, comme les tuiles vectorielles, qui coupent les entités et multiplient les copies ; un maillage unique simplifié d'un bloc ; des groupes d'entités voisines, chacun en plusieurs versions.
+- **Décision** :
+  - La couche est découpée en groupes d'entités voisines (32 768 positions au plus, sauf entité plus grande). Seuls ceux qui sont à l'écran sont dessinés, chacun dans la version qui convient à son éloignement, en 3D aussi.
+  - Une version simplifiée garde un sommet par case d'une grille, à sa vraie place, le même pour toutes les entités du groupe : les limites communes restent communes. Une parcelle plus petite qu'une case devient un point ou un trait, elle ne disparaît pas.
+  - Les cases mesurent au plus un pixel de l'écran. Si l'image demande encore trop de travail, elles passent à 1,5, 2 puis 3 pixels.
+  - Une limite commune à deux parcelles n'est dessinée qu'une fois.
+  - L'envoi à la carte graphique prend au plus quelques millisecondes par image. La version la plus simple de chaque groupe part en premier : la couche apparaît en entier, puis se précise.
+  - La mémoire graphique se réserve par petits blocs (réglage `MemoryUsage` de wgpu) : les gros blocs pris par défaut figeaient la carte 0,4 s.
+  - Aucune dépendance de plus. Les données de la couche ne changent pas, seul le dessin est simplifié.
+- **Conséquences**, mesurées dans la fenêtre avec `parcelles.shp`, machine de Diego, version finale :
+  - 57 à 60 images par seconde à tous les zooms, en 2D et en 3D, contre 14 avant avec toute la couche à l'écran.
+  - Ouverture en 1,8 s, et 2,7 s en développement. L'image la plus longue pendant l'ouverture dure 70 ms.
+  - 720 Mo de mémoire avec la couche ouverte. Environ 1 Go en développement, comme avant.
+  - Images comparées avant et après à six zooms et en 3D : pas de trou. Les limites communes sont un peu plus fines, puisqu'elles ne sont plus peintes deux fois.
+  - Essayé aussi hors écran avec 700 000 points et 200 000 lignes de 40 sommets : 15 ms par image au plus.
+  - Les sommets et les traits étant partagés entre entités, la carte graphique ne sait pas à quelle entité appartient un triangle. Il faudra l'ajouter pour les cartes thématiques.

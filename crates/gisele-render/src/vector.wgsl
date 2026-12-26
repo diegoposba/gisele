@@ -27,6 +27,10 @@ struct Paint {
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var<uniform> paint: Paint;
+// Sommets de plusieurs maillages, et traits : les numéros de leurs deux bouts, sur 16 bits chacun,
+// comptés depuis le premier sommet de leur maillage.
+@group(2) @binding(0) var<storage, read> corners: array<vec2<u32>>;
+@group(2) @binding(1) var<storage, read> strokes: array<u32>;
 
 // En dessous, un point est derrière l'observateur ou tout contre lui.
 const NEAR: f32 = 0.05;
@@ -66,17 +70,20 @@ struct Stroke {
     @location(1) @interpolate(flat) length: f32,
 }
 
-// Un rectangle par segment, assez large pour des bouts ronds : ils font aussi les angles.
+// Un triangle par trait, deux fois plus rapide à dessiner qu'un rectangle. Il contient celui du
+// trait, assez large pour des bouts ronds : ils font aussi les angles.
 @vertex
 fn vs_line(
     @builtin(vertex_index) index: u32,
-    @location(0) start: vec2<u32>,
-    @location(1) end: vec2<u32>,
+    // Premier sommet du maillage.
+    @builtin(instance_index) first: u32,
 ) -> Stroke {
+    let ends = strokes[index / 3u];
+    let corner = index % 3u;
     var out: Stroke;
     out.position = NOWHERE;
-    var a = to_screen(start);
-    var b = to_screen(end);
+    var a = to_screen(corners[first + (ends & 0xffffu)]);
+    var b = to_screen(corners[first + (ends >> 16u)]);
     if a.w < NEAR && b.w < NEAR {
         return out;
     }
@@ -94,12 +101,11 @@ fn vs_line(
         direction = along / out.length;
     }
 
-    var corners = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
-    let corner = corners[index];
     let reach = paint.size / 2.0 + view.pixel;
+    // Deux fois le rectangle dans chaque sens, depuis l'un de ses coins.
     out.offset = vec2<f32>(
-        select(-reach, out.length + reach, (corner & 1u) == 1u),
-        select(-reach, reach, corner > 1u),
+        select(-reach, 2.0 * out.length + 3.0 * reach, corner == 1u),
+        select(-reach, 3.0 * reach, corner == 2u),
     );
     let normal = vec2<f32>(-direction.y, direction.x);
     let place = origin + direction * out.offset.x + normal * out.offset.y;
@@ -125,15 +131,13 @@ struct Disc {
 }
 
 @vertex
-fn vs_point(@builtin(vertex_index) index: u32, @location(0) center: vec2<u32>) -> Disc {
+fn vs_point(@builtin(vertex_index) corner: u32, @location(0) center: vec2<u32>) -> Disc {
     var out: Disc;
     out.position = NOWHERE;
     let p = to_screen(center);
     if p.w < NEAR {
         return out;
     }
-    var corners = array<u32, 6>(0u, 1u, 2u, 2u, 1u, 3u);
-    let corner = corners[index];
     let reach = paint.size / 2.0 + paint.ring_size + view.pixel;
     out.offset = vec2<f32>(
         select(-reach, reach, (corner & 1u) == 1u),
