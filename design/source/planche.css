@@ -1196,7 +1196,6 @@ progress::-webkit-progress-value {
 }
 [data-theme][data-direction='gisele'] #choisie {
   fill: var(--selection);
-  fill-opacity: 0.75;
   stroke: var(--selection-contour);
   stroke-width: 1.5;
   filter: none;

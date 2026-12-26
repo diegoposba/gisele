@@ -235,12 +235,14 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Un clic sur la carte suffit. Le bouton « Interroger une entité » quitte la barre de raccourcis, qui passe à 11 emplacements. Choix de Diego.
   - La fiche est accrochée au point cliqué, au-dessus ou en dessous, comme dans Felt, et suit la carte sans jamais tourner ni s'incliner. Demande de Diego, qui l'a préférée à un panneau à droite.
   - Seules les couches visibles répondent, celle du dessus d'abord. S'il y a plusieurs entités sous le clic, des flèches passent de l'une à l'autre. Un clic dans le vide, Échap ou la croix ferment la fiche ; cacher ou retirer la couche aussi.
-  - L'entité choisie change de couleur : rose vif (#e91e87), avec un contour fin assorti (#910e52) ; une ligne s'épaissit de 1,5 px, un point de 5 px. Demande de Diego, à la place d'un épais contour sauge, essayé d'abord. Elle est redessinée juste au-dessus de sa couche, donc sous les couches du dessus.
+  - L'entité choisie change de couleur, et rien d'autre : rose vif (#e91e87), avec un contour fin assorti (#910e52) pour un polygone et blanc pour un point. Demande de Diego, après deux essais : un épais contour sauge, puis un rose posé par-dessus, dont la transparence s'ajoutait à celle de la couche et cachait le fond.
+  - Pour cela, le moteur découpe la forme de l'entité dans l'intérieur de sa couche (pochoir de la carte graphique), puis peint l'entité à cette place, avec la même opacité. Dans une couche sans intérieur, l'entité choisie en reçoit un à 30 %, sinon rien ne la montrerait.
   - Un polygone répond s'il contient le point cliqué. Sinon, comme pour les lignes et les points, l'entité doit être à 4 pixels au plus.
   - L'index de recherche est le découpage en groupes déjà fait pour le dessin (D021). La recherche se fait sur les géométries exactes, pas sur les versions simplifiées.
   - Les attributs d'un Shapefile ou d'un GeoPackage sont relus dans le fichier au moment du clic : une grosse couche ne prend pas plus de mémoire. Ceux d'un GeoJSON, que l'on ne peut pas relire par morceaux, restent en mémoire. Si le fichier a été déplacé ou modifié depuis l'ouverture, la fiche le dit au lieu de montrer les valeurs d'une autre entité.
   - Le `.dbf` est lu par notre propre code, d'après la description publique du format : seule la ligne utile est lue. Aucune dépendance de plus.
 - **Conséquences** :
   - Mesuré avec les 690 890 parcelles, machine de Diego, version finale, hors fenêtre : environ 10 ms de recherche par clic, à tous les zooms, en 2D et en 3D, et moins de 2 ms pour lire les attributs. L'ouverture du fichier ne ralentit pas.
+  - Montrer l'entité choisie ajoute 0,2 à 0,5 ms par image, avec les parcelles à tous les zooms, en 2D et en 3D.
   - Textes des Shapefile : UTF-8, Windows (Europe de l'Ouest) et ancien MS-DOS. Les autres alphabets, comme le cyrillique, s'affichent mal s'ils ne sont pas en UTF-8.
   - Une seule entité à la fois. La table et son lien avec la sélection viennent en M2.10, la modification des attributs en M4.5.
