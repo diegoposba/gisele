@@ -15,7 +15,8 @@ La franchise d'une carte géologique, posée légèrement sur le terrain.
 - **Panneaux** : flottants, à 16 px des bords de la carte, larges de 320 px. Une ombre très légère, sans contour.
 - **Signature** : une colonne de couleur de 28 px, à gauche des couches, qui les empile comme des strates.
 - **Ocre** : pour agir (boutons, cases, élément actif). Jamais en grand aplat : la barre supérieure a la couleur des panneaux.
-- **Sauge** : pour ce qui est sélectionné, sur la carte comme dans la table. Pas de bleu. Le contour porte un liseré, clair en thème clair et foncé en thème sombre, pour rester visible sur une carte en palette Sauge.
+- **Ocre clair** (`choix`, 0,89 / 0,075 / 82 en OKLCH) : la couche active et toute rangée sélectionnée, dans les listes comme dans la table. Choisi par Diego en M2.2, à la place de la sauge prévue au départ (`selection-fond`, qui ne sert plus).
+- **Sauge** : pour les entités sélectionnées sur la carte. Pas de bleu. Le contour porte un liseré, clair en thème clair et foncé en thème sombre, pour rester visible sur une carte en palette Sauge.
 - **Palettes cartographiques** : Ocre, Racine, Sauge et Marne (séquentielles), Terre et ardoise (divergente), huit catégories (qualitative).
 
 ## Ce que disent les références

@@ -164,6 +164,7 @@ impl Part {
 }
 
 /// Un tampon et le nombre d'éléments à dessiner. Vide, il n'est pas créé.
+#[derive(Clone)]
 struct Items {
     buffer: wgpu::Buffer,
     count: u32,
@@ -296,6 +297,29 @@ impl VectorLayers {
                 paint_group,
             },
         );
+    }
+
+    pub fn duplicate(&mut self, device: &wgpu::Device, id: u32, copy: u32) {
+        let Some(layer) = self.layers.get(&id) else {
+            return;
+        };
+        // Les géométries sont partagées, pas les couleurs : chaque couche a les siennes.
+        let (paints, paint_group) =
+            uniforms(device, &self.paint_layout, PAINT_SIZE, PARTS.len() as u64);
+        let layer = GpuLayer {
+            vertices: layer.vertices.clone(),
+            indices: layer.indices.clone(),
+            outlines: layer.outlines.clone(),
+            lines: layer.lines.clone(),
+            points: layer.points.clone(),
+            paints,
+            paint_group,
+        };
+        self.layers.insert(copy, layer);
+    }
+
+    pub fn remove(&mut self, id: u32) {
+        self.layers.remove(&id);
     }
 
     /// Envoie la vue et les couleurs à la carte graphique.

@@ -1,6 +1,6 @@
 # Icônes à dessiner
 
-Cahier des charges pour Illustrator. **À dessiner plus tard** : Diego s'y mettra quand tous les outils de l'interface seront fixés, donc la liste ci-dessous est provisoire. Elle sera revue avec le choix des 12 raccourcis de la barre repliable (D015). D'ici là, l'application utilise des carrés en pointillés. Le trait suit la direction retenue (`docs/DA.md`).
+Cahier des charges pour Illustrator. **À dessiner plus tard** : Diego s'y mettra quand tous les outils de l'interface seront fixés, donc la liste ci-dessous est provisoire. Les 12 raccourcis de la barre repliable (D015) sont choisis. D'ici là, l'application utilise des carrés en pointillés. Le trait suit la direction retenue (`docs/DA.md`).
 
 ## Plan de travail
 
@@ -51,6 +51,27 @@ Garder les traits en traits, ne pas les vectoriser : l'épaisseur restera régla
 ## Liste
 
 Priorité **A** : nécessaires en premier. **B** : peuvent suivre. Total : 62, dont 25 en A.
+
+### Barre de raccourcis
+
+Les 12 emplacements choisis par Diego en M2.2, dans l'ordre. Noms attendus par `ui/src/menus.ts` ; ceux qui figurent aussi plus bas sont la même icône.
+
+| Emplacement | Fichier | Choix déroulés |
+|---|---|---|
+| Enregistrer | `projet-enregistrer` | |
+| Ajouter une couche | `couche-ajouter` | |
+| Navigation | `main` | |
+| Sélectionner | `selectionner` | `selectionner`, `selection-inverser`, `selection-localisation`, `selection-vider` |
+| Interroger une entité | `identifier` | |
+| Toolbox | `toolbox` | |
+| Table d'attributs | `table` | `table`, `table-selection` |
+| Ajouter à la carte | `dessin` | `dessin-pin`, `dessin-ligne`, `dessin-route`, `dessin-polygone`, `dessin-carre`, `dessin-cercle`, `dessin-texte` |
+| Dashboards | `dashboards` | `dashboard-statistiques`, `dashboard-barres`, `dashboard-histogramme`, `dashboard-courbe` |
+| Revenir en arrière | `annuler` | |
+| Revenir en avant | `retablir` | |
+| Rafraîchir | `actualiser` | |
+
+S'y ajoute `epingler`, au bout de la barre. Les trois points sont dessinés par le code.
 
 ### M1, coquille de l'application
 

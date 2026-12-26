@@ -72,6 +72,24 @@ h3 {
   font: 400 var(--texte-legende) var(--police-texte);
 }
 
+/* Infobulle immédiate, à placer dans un bouton : sans icônes dessinées, c'est elle qui dit à quoi il sert. */
+.tip {
+  position: absolute;
+  z-index: 1;
+  padding: 4px 9px;
+  background: var(--couleur-texte);
+  color: var(--couleur-surface);
+  font: 400 var(--texte-legende) var(--police-texte);
+  text-align: center;
+  white-space: nowrap;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+button:is(:hover, :focus-visible) .tip {
+  visibility: visible;
+}
+
 .button {
   padding: 5px 13px;
   border: 1px solid var(--couleur-filet-fort);

@@ -129,6 +129,16 @@ impl Renderer {
         self.vectors.add(device, queue, id, mesh);
     }
 
+    /// Copie une couche déjà envoyée, sans occuper une seconde fois la mémoire de ses géométries.
+    pub fn duplicate_layer(&mut self, device: &wgpu::Device, id: u32, copy: u32) {
+        self.vectors.duplicate(device, id, copy);
+    }
+
+    /// Oublie une couche. Sa mémoire est libérée si aucune copie ne s'en sert encore.
+    pub fn remove_layer(&mut self, id: u32) {
+        self.vectors.remove(id);
+    }
+
     /// Vue du tampon de profondeur, recréé si la taille de l'image a changé.
     fn depth_view(&mut self, device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
         if self.depth.as_ref().is_none_or(|d| d.size() != size) {

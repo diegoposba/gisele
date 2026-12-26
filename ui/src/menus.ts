@@ -1,0 +1,184 @@
+// Contenu des menus et de la barre de raccourcis, choisi par Diego (docs/DECISIONS.md, D015).
+// Une fonction qui n'existe pas encore est grisée : on voit déjà où elle sera.
+import { chooseLayers, removeLayer, showLayer, type Layer } from './layers';
+import { show3d, showLayers, zoomCenter } from './map';
+import { m } from './paraglide/messages.js';
+
+export type Item = {
+  text: string;
+  icon?: string;
+  /** Absent : l'entrée est grisée. */
+  run?: () => void;
+  /** L'entrée est un état, coché ou non. */
+  checked?: boolean;
+  /** Fonction pas encore écrite. */
+  soon?: boolean;
+};
+
+export type Group = { title?: string; items: Item[] };
+export type MenuContent = { id: string; title: string; groups: Group[] };
+/** Emplacement de la barre : une action, ou un choix d'actions. */
+export type Shortcut = Item & { icon: string; groups?: Group[] };
+
+/** Ce dont dépendent les menus. */
+export type Context = {
+  layers: Layer[];
+  selected: Layer | undefined;
+  is3d: boolean;
+  layersOpen: boolean;
+  preferencesOpen: boolean;
+  shortcutsPinned: boolean;
+  toggleLayers: () => void;
+  togglePreferences: () => void;
+  togglePin: () => void;
+  duplicate: (layer: Layer) => void;
+  rename: (layer: Layer) => void;
+};
+
+function later(text: string, icon?: string) {
+  return { text, icon, soon: true };
+}
+
+/** Action sur la couche sélectionnée, grisée s'il n'y en a pas. */
+function onLayer(layer: Layer | undefined, run: (layer: Layer) => void) {
+  return layer && (() => run(layer));
+}
+
+export function mainMenus(context: Context): MenuContent[] {
+  const { layers, selected, is3d } = context;
+  return [
+    {
+      id: 'project',
+      title: m.menu_project(),
+      groups: [
+        { items: [later(m.project_new()), later(m.project_open()), later(m.project_recent())] },
+        { items: [later(m.project_save()), later(m.project_save_as())] },
+        { items: [later(m.project_close())] },
+      ],
+    },
+    {
+      id: 'view',
+      title: m.menu_view(),
+      groups: [
+        {
+          items: [
+            { text: m.zoom_in(), run: () => zoomCenter(1) },
+            { text: m.zoom_out(), run: () => zoomCenter(-1) },
+          ],
+        },
+        {
+          items: [
+            {
+              text: m.view_all_layers(),
+              run: layers.length ? () => showLayers(layers.map(({ id }) => id)) : undefined,
+            },
+            { text: m.view_selected_layer(), run: onLayer(selected, ({ id }) => showLayers([id])) },
+          ],
+        },
+        { items: [{ text: is3d ? m.view_to_2d() : m.view_to_3d(), run: () => show3d(!is3d) }] },
+      ],
+    },
+    {
+      id: 'layer',
+      title: m.menu_layer(),
+      groups: [
+        { items: [{ text: m.layer_import(), run: chooseLayers }, later(m.layer_export())] },
+        { items: [{ text: m.layer_duplicate_one(), run: onLayer(selected, context.duplicate) }] },
+        { items: [later(m.layer_style()), later(m.layer_table())] },
+      ],
+    },
+    {
+      id: 'panels',
+      title: m.menu_panels(),
+      groups: [
+        {
+          items: [
+            { text: m.layers_title(), checked: context.layersOpen, run: context.toggleLayers },
+            later(m.toolbox_title()),
+            {
+              text: m.shortcuts_pin(),
+              checked: context.shortcutsPinned,
+              run: context.togglePin,
+            },
+            {
+              text: m.preferences_title(),
+              checked: context.preferencesOpen,
+              run: context.togglePreferences,
+            },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
+/** Menu du clic droit sur une couche. */
+export function layerMenu(layer: Layer, { duplicate, rename }: Context): Group[] {
+  return [
+    {
+      items: [
+        { text: m.layer_zoom(), run: () => showLayers([layer.id]) },
+        {
+          text: layer.visible ? m.layer_hide() : m.layer_show(),
+          run: () => showLayer(layer, !layer.visible),
+        },
+      ],
+    },
+    { items: [later(m.layer_style()), later(m.layer_table())] },
+    {
+      items: [
+        { text: m.layer_rename(), run: () => rename(layer) },
+        later(m.layer_copy()),
+        { text: m.layer_duplicate(), run: () => duplicate(layer) },
+        later(m.layer_group()),
+        later(m.layer_export_this()),
+      ],
+    },
+    { items: [{ text: m.layer_remove(), run: () => removeLayer(layer) }] },
+  ];
+}
+
+/** Les 12 emplacements de la barre, dans l'ordre. */
+export function shortcuts(): Shortcut[] {
+  const choice = (text: string, icon: string, items: Item[]): Shortcut => ({
+    text,
+    icon,
+    groups: [{ items }],
+  });
+  return [
+    { ...later(m.project_save()), icon: 'projet-enregistrer' },
+    { text: m.layers_add(), icon: 'couche-ajouter', run: chooseLayers },
+    // Seul outil de souris pour l'instant : il est toujours actif.
+    { text: m.tool_navigate(), icon: 'main', checked: true, run: () => {} },
+    choice(m.tool_select(), 'selectionner', [
+      later(m.select_features(), 'selectionner'),
+      later(m.select_invert(), 'selection-inverser'),
+      later(m.select_by_location(), 'selection-localisation'),
+      later(m.select_none(), 'selection-vider'),
+    ]),
+    { ...later(m.tool_identify()), icon: 'identifier' },
+    { ...later(m.toolbox_title()), icon: 'toolbox' },
+    choice(m.tool_table(), 'table', [
+      later(m.tool_table(), 'table'),
+      later(m.table_selected(), 'table-selection'),
+    ]),
+    choice(m.tool_draw(), 'dessin', [
+      later(m.draw_pin(), 'dessin-pin'),
+      later(m.draw_line(), 'dessin-ligne'),
+      later(m.draw_route(), 'dessin-route'),
+      later(m.draw_polygon(), 'dessin-polygone'),
+      later(m.draw_square(), 'dessin-carre'),
+      later(m.draw_circle(), 'dessin-cercle'),
+      later(m.draw_text(), 'dessin-texte'),
+    ]),
+    choice(m.tool_dashboards(), 'dashboards', [
+      later(m.dashboard_statistics(), 'dashboard-statistiques'),
+      later(m.dashboard_bars(), 'dashboard-barres'),
+      later(m.dashboard_histogram(), 'dashboard-histogramme'),
+      later(m.dashboard_lines(), 'dashboard-courbe'),
+    ]),
+    { ...later(m.go_back()), icon: 'annuler' },
+    { ...later(m.go_forward()), icon: 'retablir' },
+    { ...later(m.refresh()), icon: 'actualiser' },
+  ];
+}

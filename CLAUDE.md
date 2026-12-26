@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. M1.1 à M1.4 (direction artistique) validés. M1.5 (coquille, choix du fond, fond OSM adouci) validé. Fonctions et organisation de l'interface décidées (D015, D016). M2.1 (ouvrir un GeoJSON) validé. Prochaine étape : M2.2.**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. M1.1 à M1.4 (direction artistique) validés. M1.5 (coquille, choix du fond, fond OSM adouci) validé. Fonctions et organisation de l'interface décidées (D015, D016). M2.1 (ouvrir un GeoJSON) validé. M2.2 (menus, barre de raccourcis, clic droit) validé. Prochaine étape : M2.3.**
 
 ## Avec qui
 
@@ -68,7 +68,7 @@ Choisie par Diego en M1 : `docs/DA.md`, planche de référence `design/gisele.ht
 - Aéré et éditorial : panneaux flottants sur la carte, ombre très légère, sans contour
 - Angles vifs partout, colonne de couleur à gauche des couches
 - Young Serif (titres), Bricolage Grotesque (interface), B612 Mono (coordonnées et valeurs), pas d'italique
-- Ocre pour agir, sauge (et non bleu) pour la sélection ; pas de grand aplat ocre
+- Ocre pour agir, ocre clair pour la couche active et les rangées sélectionnées, sauge (et non bleu) pour la sélection sur la carte ; pas de grand aplat ocre
 - Icônes dessinées par Diego : emplacements neutres en attendant, aucune bibliothèque d'icônes
 - **À proscrire** : dégradés violets ou bleu-violet, verre dépoli, composants au style par défaut, emojis en guise d'icônes, coins très arrondis et ombres diffuses partout, Inter par réflexe
 

@@ -3,6 +3,7 @@
   "compilerOptions": {
     "strict": true,
     "noEmit": true,
+    "lib": ["es2023", "dom", "dom.iterable"],
     "allowJs": true,
     "checkJs": false,
     "skipLibCheck": true,
