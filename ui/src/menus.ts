@@ -222,7 +222,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
   ];
 }
 
-/** Les 12 emplacements de la barre, dans l'ordre. */
+/** Les 11 emplacements de la barre, dans l'ordre. */
 export function shortcuts(): Shortcut[] {
   const choice = (text: string, icon: string, items: Item[]): Shortcut => ({
     text,
@@ -240,7 +240,6 @@ export function shortcuts(): Shortcut[] {
       later(m.select_by_location(), 'selection-localisation'),
       later(m.select_none(), 'selection-vider'),
     ]),
-    { ...later(m.tool_identify()), icon: 'identifier' },
     { ...later(m.toolbox_title()), icon: 'toolbox' },
     choice(m.tool_table(), 'table', [
       later(m.tool_table(), 'table'),

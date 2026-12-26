@@ -7,6 +7,8 @@
   import ContextMenu from './ContextMenu.svelte';
   import { placeFile, setLayerCrs } from './crs';
   import LayerCrsDialog from './LayerCrsDialog.svelte';
+  import { feature, followAnchor, pickAt, unselect } from './feature.svelte';
+  import FeatureCard from './FeatureCard.svelte';
   import { duplicateLayer, newGroup, type Layer, type LayerError, type LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
   import { PANEL_TOP, setPanels, showLayers } from './map';
@@ -97,6 +99,10 @@
     return group && { name: group.name, menu: groupMenu(group, context) };
   });
   const layerCrs = $derived(findLayer(layerCrsId));
+  /** Couche de l'entité choisie d'un clic. */
+  const featureLayer = $derived(
+    feature.chosen && findLayer(feature.chosen.hits[feature.chosen.rank].layer),
+  );
   /** Questions sur les fichiers ouverts : une à la fois, dans l'ordre où elles sont arrivées. */
   const question = $derived(
     [...layerList.unplaced, ...layerList.choices].sort((a, b) => a.id - b.id).at(0),
@@ -141,6 +147,8 @@
   }
 
   $effect(() => setPanels(layersOpen, rightOpen));
+
+  $effect(followAnchor);
 
   $effect(() => {
     document.documentElement.lang = locale;
@@ -202,7 +210,9 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && preferencesOpen) closePreferences();
+    if (event.key !== 'Escape') return;
+    if (preferencesOpen) closePreferences();
+    else if (feature.chosen) unselect();
   }
 
   async function openCopyright() {
@@ -218,10 +228,22 @@
 <svelte:window onkeydown={keydown} />
 
 {#key locale}
-  <MapSurface />
+  <MapSurface onpick={pickAt} />
   <!-- Sous les panneaux : seule la carte change de teinte. -->
   {#if filesHovering}
     <div class="veil" transition:fade={{ duration: 150 }}></div>
+  {/if}
+  {#if feature.chosen && featureLayer}
+    <FeatureCard
+      layer={featureLayer}
+      fields={feature.chosen.fields}
+      error={feature.chosen.error}
+      rank={feature.chosen.rank}
+      count={feature.chosen.hits.length}
+      position={feature.position}
+      left={layersOpen ? PANEL : MARGIN}
+      right={rightOpen ? PANEL : MARGIN}
+    />
   {/if}
   <TopBar
     menus={mainMenus(context)}
