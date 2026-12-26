@@ -1,5 +1,6 @@
 //! Couches ouvertes par l'utilisateur : lecture hors du fil de rendu, et liste pour l'interface.
 
+use std::ffi::OsStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -9,7 +10,7 @@ use std::thread;
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::{GeometryKind, VectorData};
 use gisele_core::projection::Projection;
-use gisele_io::{EXTENSIONS, read_file};
+use gisele_io::{Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table};
 use gisele_render::LayerMesh;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -59,6 +60,16 @@ pub struct UnplacedFile {
     data: Arc<VectorData>,
 }
 
+/// Fichier à plusieurs couches : il faut demander lesquelles ouvrir.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileChoice {
+    pub id: u32,
+    pub file: String,
+    pub tables: Vec<Table>,
+    #[serde(skip)]
+    path: PathBuf,
+}
+
 /// Système de coordonnées proposé par l'interface.
 #[derive(Debug, Clone, Serialize)]
 pub struct CrsInfo {
@@ -91,6 +102,8 @@ pub struct LayerList {
     pub loading: usize,
     /// Fichiers dont il faut demander le système de coordonnées.
     pub unplaced: Vec<UnplacedFile>,
+    /// Fichiers dont il faut demander quelles couches ouvrir.
+    pub choices: Vec<FileChoice>,
 }
 
 /// Déplace un élément à un rang, compté une fois l'élément retiré. Au-delà de la fin : en dernier.
@@ -252,6 +265,12 @@ fn in_background(
     });
 }
 
+/// Des données très abîmées ne doivent pas arrêter la lecture des fichiers suivants.
+fn guard<T>(read: impl FnOnce() -> Result<T, ReadError>) -> Result<T, &'static str> {
+    let read = catch_unwind(AssertUnwindSafe(read));
+    read.map_or(Err("content"), |read| read.map_err(ReadError::code))
+}
+
 /// Lit des fichiers et les ajoute à la carte.
 pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
     if paths.is_empty() {
@@ -259,26 +278,105 @@ pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
     }
     in_background(app, paths.len(), move |app, layers, projection| {
         let mut added = Vec::new();
-        for path in &paths {
-            let read = catch_unwind(AssertUnwindSafe(|| read_file(path)));
-            let dataset = read.map_or(Err("content"), |read| read.map_err(|e| e.code()));
-            let file = path.file_name().unwrap_or_default().to_string_lossy();
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            let unplaced = |data| UnplacedFile {
-                id: layers.new_id(),
-                file: file.clone().into_owned(),
-                name: name.into_owned(),
-                data: Arc::new(data),
-            };
-            match dataset.map(|d| (d.crs, unplaced(d.data))) {
-                Ok((Some(crs), file)) => added.extend(add(app, layers, file, crs, *projection)),
-                Ok((None, file)) => layers.change(app, |list| list.unplaced.push(file)),
-                Err(code) => report(app, file.into_owned(), code),
+        for path in paths {
+            let text = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into();
+            let file: String = text(path.file_name());
+            match guard(|| read_file(&path)) {
+                Ok(Contents::Layer(dataset)) => {
+                    let name = text(path.file_stem());
+                    added.extend(receive(app, layers, file, name, dataset, *projection));
+                }
+                Ok(Contents::Tables(tables)) => {
+                    let choice = FileChoice {
+                        id: layers.new_id(),
+                        file,
+                        tables,
+                        path,
+                    };
+                    layers.change(app, |list| list.choices.push(choice));
+                }
+                Err(code) => report(app, file, code),
             }
             layers.change(app, |list| list.loading -= 1);
         }
         show(app, added);
     });
+}
+
+/// Réponse à la question posée pour un fichier à plusieurs couches. `ranks` : rangs des couches
+/// à ouvrir. Aucun : on abandonne le fichier.
+pub fn open_tables(app: AppHandle, id: u32, ranks: &[usize]) {
+    let layers = app.state::<Layers>();
+    let choice = layers.change(&app, |list| {
+        let rank = list.choices.iter().position(|c| c.id == id)?;
+        Some(list.choices.remove(rank))
+    });
+    let Some(FileChoice {
+        file, tables, path, ..
+    }) = choice
+    else {
+        return;
+    };
+    let chosen = drawing_order(tables, ranks);
+    if chosen.is_empty() {
+        return;
+    }
+    in_background(app.clone(), chosen.len(), move |app, layers, projection| {
+        let mut added = Vec::new();
+        for table in chosen {
+            let label = format!("{file}, {}", table.name);
+            match guard(|| read_table(&path, &table)) {
+                Ok(dataset) => {
+                    let projection = *projection;
+                    added.extend(receive(app, layers, label, table.name, dataset, projection));
+                }
+                Err(code) => report(app, label, code),
+            }
+            layers.change(app, |list| list.loading -= 1);
+        }
+        show(app, added);
+    });
+}
+
+/// Couches choisies, de bas en haut : les polygones cacheraient les lignes et les points.
+fn drawing_order(tables: Vec<Table>, ranks: &[usize]) -> Vec<Table> {
+    let mut chosen: Vec<Table> = tables
+        .into_iter()
+        .enumerate()
+        .filter(|(rank, _)| ranks.contains(rank))
+        .map(|(_, table)| table)
+        .collect();
+    chosen.sort_by_key(|table| match table.kind {
+        Some(GeometryKind::Polygons) => 0,
+        Some(GeometryKind::Mixed) | None => 1,
+        Some(GeometryKind::Lines) => 2,
+        Some(GeometryKind::Points) => 3,
+    });
+    chosen
+}
+
+/// Ajoute une couche lue, ou demande son système de coordonnées. `file` : ce qu'un message en dira.
+fn receive(
+    app: &AppHandle,
+    layers: &Layers,
+    file: String,
+    name: String,
+    dataset: Dataset,
+    projection: Projection,
+) -> Option<u32> {
+    let read = UnplacedFile {
+        id: layers.new_id(),
+        file,
+        name,
+        data: Arc::new(dataset.data),
+    };
+    match dataset.crs {
+        Some(crs) => add(app, layers, read, crs, projection),
+        None => {
+            layers.change(app, |list| list.unplaced.push(read));
+            None
+        }
+    }
 }
 
 /// Réponse à la question posée pour un fichier sans système connu. `None` : on l'abandonne.
@@ -444,6 +542,14 @@ mod tests {
         }
     }
 
+    fn table(name: &str, kind: Option<GeometryKind>) -> Table {
+        Table {
+            name: name.into(),
+            kind,
+            features: 3,
+        }
+    }
+
     fn names(list: &LayerList) -> Vec<&str> {
         list.layers.iter().map(|l| l.name.as_str()).collect()
     }
@@ -474,6 +580,26 @@ mod tests {
     }
 
     #[test]
+    fn small_shapes_are_drawn_above_large_ones() {
+        let tables = [
+            ("arbres", Some(GeometryKind::Points)),
+            ("bourgs", Some(GeometryKind::Polygons)),
+            ("croquis", None),
+            ("routes", Some(GeometryKind::Lines)),
+            ("zones", Some(GeometryKind::Polygons)),
+        ];
+        let opened = |ranks: &[usize]| {
+            let tables = tables.iter().map(|(name, kind)| table(name, *kind));
+            let chosen = drawing_order(tables.collect(), ranks);
+            chosen.into_iter().map(|t| t.name).collect::<Vec<_>>()
+        };
+        let all = ["bourgs", "zones", "croquis", "routes", "arbres"];
+        assert_eq!(opened(&[0, 1, 2, 3, 4]), all);
+        assert_eq!(opened(&[3, 0, 42]), ["routes", "arbres"]);
+        assert!(opened(&[]).is_empty());
+    }
+
+    #[test]
     fn a_blank_name_is_ignored() {
         let mut list = list(&["bas", "haut"]);
         list.rename(1, "  routes ");
@@ -494,8 +620,17 @@ mod tests {
                 name: "cc44".into(),
                 data: Arc::default(),
             }],
+            choices: vec![FileChoice {
+                id: 2,
+                file: "ville.gpkg".into(),
+                tables: vec![
+                    table("rues", Some(GeometryKind::Lines)),
+                    table("divers", None),
+                ],
+                path: PathBuf::new(),
+            }],
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true,"crs":2154,"offMap":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}]}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true,"crs":2154,"offMap":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}]}"#;
         assert_eq!(serde_json::to_string(&list).unwrap(), expected);
     }
 }

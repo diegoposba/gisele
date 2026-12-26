@@ -145,3 +145,16 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Lambert II étendu est décalé de quelques mètres, faute de la grille de l'IGN ; la fenêtre de choix le dit.
   - Les codes récents du RGF93 (v2 et v2b), absents de la table, sont ramenés à leur équivalent v1 : l'écart est de l'ordre du centimètre.
   - Gisèle garde en mémoire les coordonnées d'origine des couches, pour pouvoir les replacer. Le système de la carte n'est pas retenu d'une session à l'autre avant les projets (M2.11).
+
+## D019. Lecture du GeoPackage (validée, 2026-12-24)
+- **Contexte** : un GeoPackage est une base SQLite, qui peut contenir plusieurs couches. Essayé sur 50 fichiers réels de Diego.
+- **Options** : la crate `gpkg`, abandonnée ; `geozero` pour les géométries ; `rusqlite` seul, avec notre propre lecture du WKB.
+- **Décision** :
+  - `rusqlite` (MIT), avec SQLite inclus. La lecture du WKB tient en un petit fichier de `gisele-io`, sans dépendance : elle comprend aussi l'écriture de PostGIS, pour M4.
+  - Une seule couche : elle s'ouvre directement et prend le nom du fichier, souvent plus parlant que celui de la table. Plusieurs couches : une fenêtre demande lesquelles ouvrir. Tout est coché d'avance jusqu'à 10 couches, rien au-delà. Les polygones passent sous les lignes, et les lignes sous les points.
+  - Système de coordonnées reconnu par son code EPSG ou, à défaut, par son nom officiel écrit en entier : QGIS écrit parfois « RGF93 Lambert 93 » sans code.
+- **Conséquences** :
+  - Vérifié contre la conversion de GDAL : 53 couches et 1,6 million de positions identiques.
+  - Gisèle n'écrit jamais dans le fichier, ni à côté : un fichier laissé par QGIS en mode partagé (WAL) est lu sans créer de fichiers voisins.
+  - Un système décrit sans code ni nom connu est demandé. Le reconnaître par ses paramètres viendra avec le Shapefile (M2.5), dont c'est le cas courant.
+  - Les arcs de cercle ne sont pas dessinés : un message le dit. Les images et les tables sans géométrie sont ignorées.

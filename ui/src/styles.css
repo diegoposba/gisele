@@ -103,6 +103,25 @@ button:is(:hover, :focus-visible) .tip {
   background: var(--couleur-retrait);
 }
 
+/* Le bouton qui valide une fenêtre. */
+.button.main {
+  border-color: var(--couleur-accent);
+  background: var(--couleur-accent);
+  color: var(--couleur-sur-accent);
+}
+
+.button.main:hover {
+  background: color-mix(in oklch, var(--couleur-accent) 88%, var(--couleur-texte));
+}
+
+.button:disabled,
+.button:disabled:hover {
+  border-color: var(--couleur-filet);
+  background: var(--couleur-retrait);
+  color: var(--couleur-texte-2);
+  cursor: default;
+}
+
 input[type='checkbox'] {
   display: inline-grid;
   flex: none;

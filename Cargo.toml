@@ -26,6 +26,8 @@ wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "http2", "native-tls", "system-proxy"] }
 # Fenêtre de choix de fichier du système. `tauri-plugin-dialog`, bâti dessus, demande Rust 1.94.
 rfd = { version = "0.18.0", default-features = false }
+# SQLite est compilé et inclus : rien à installer, sur Windows comme sur macOS.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 # 0.38 : dernière version compatible avec Rust 1.93.

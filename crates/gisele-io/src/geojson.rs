@@ -4,62 +4,20 @@
 use std::fs;
 use std::path::Path;
 
-use geojson::{Feature, GeoJson, Geometry, GeometryValue, JsonObject, Position as JsonPosition};
+use ::geojson::{Feature, GeoJson, Geometry, GeometryValue, JsonObject, Position as JsonPosition};
 use gisele_core::crs::Crs;
 use gisele_core::layer::{Position, VectorData};
 
-/// Dépassement toléré, dû aux arrondis.
-const TOLERANCE: f64 = 1e-6;
+use crate::vector::{Dataset, ReadError};
 
-/// L'interface traduit ces erreurs à partir de leur code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadError {
-    /// Fichier absent ou illisible sur le disque.
-    File,
-    /// Extension que Gisèle ne sait pas lire.
-    Format,
-    /// Le contenu n'est pas du GeoJSON correct.
-    Content,
-    /// Aucune géométrie.
-    Empty,
-}
-
-impl ReadError {
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::File => "file",
-            Self::Format => "format",
-            Self::Content => "content",
-            Self::Empty => "empty",
-        }
-    }
-}
-
-/// Contenu d'un fichier.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Dataset {
-    pub data: VectorData,
-    /// Système des coordonnées. `None` : le fichier ne le dit pas, ou Gisèle ne le connaît pas.
-    pub crs: Option<Crs>,
-}
-
-/// Extensions reconnues.
-pub const EXTENSIONS: [&str; 2] = ["geojson", "json"];
-
-pub fn read_file(path: &Path) -> Result<Dataset, ReadError> {
-    let known = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| EXTENSIONS.iter().any(|known| e.eq_ignore_ascii_case(known)));
-    if !known {
-        return Err(ReadError::Format);
-    }
+/// Lit un fichier entier.
+pub fn read(path: &Path) -> Result<Dataset, ReadError> {
     let bytes = fs::read(path).map_err(|_| ReadError::File)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| ReadError::Content)?;
     read_text(text)
 }
 
-pub fn read_text(text: &str) -> Result<Dataset, ReadError> {
+fn read_text(text: &str) -> Result<Dataset, ReadError> {
     // Certains logiciels ajoutent cette marque invisible au début du fichier.
     let text = text.trim_start_matches('\u{feff}');
     let json: GeoJson = text.parse().map_err(|_| ReadError::Content)?;
@@ -81,24 +39,17 @@ pub fn read_text(text: &str) -> Result<Dataset, ReadError> {
             &geometry.foreign_members
         }
     };
-    if data.kind().is_none() {
-        return Err(ReadError::Empty);
-    }
-    let crs = find_crs(members.as_ref(), &data);
-    Ok(Dataset { data, crs })
+    Dataset::new(data, find_crs(members.as_ref()))
 }
 
 /// `crs` ne fait plus partie de la norme, mais QGIS et GDAL l'écrivent encore.
-/// S'il manque, ce sont des degrés, à condition que les valeurs s'y prêtent.
-fn find_crs(members: Option<&JsonObject>, data: &VectorData) -> Option<Crs> {
+/// S'il manque, ce sont des degrés.
+fn find_crs(members: Option<&JsonObject>) -> Option<Crs> {
     let declared = members.and_then(|m| m.get("crs")).filter(|c| !c.is_null());
-    let crs = match declared {
-        Some(crs) => Crs::from_name(crs.pointer("/properties/name")?.as_str()?)?,
-        None => Crs::WGS_84,
-    };
-    // Des valeurs trop grandes viennent d'un système en mètres, même si le fichier dit le contraire.
-    let in_degrees = |[x, y]: Position| x.abs() <= 180.0 + TOLERANCE && y.abs() <= 90.0 + TOLERANCE;
-    (crs != Crs::WGS_84 || data.positions().all(in_degrees)).then_some(crs)
+    match declared {
+        Some(crs) => Crs::from_name(crs.pointer("/properties/name")?.as_str()?),
+        None => Some(Crs::WGS_84),
+    }
 }
 
 fn add_feature(data: &mut VectorData, feature: &Feature) -> Result<(), ReadError> {
@@ -263,14 +214,5 @@ mod tests {
         }
         let nothing = r#"{"type":"FeatureCollection","features":[]}"#;
         assert_eq!(read_text(nothing), Err(ReadError::Empty));
-
-        let folder = tempfile::tempdir().unwrap();
-        let path = |name: &str| folder.path().join(name);
-        assert_eq!(read_file(&path("absent.geojson")), Err(ReadError::File));
-        assert_eq!(read_file(&path("routes.shp")), Err(ReadError::Format));
-        fs::write(path("latin.json"), [0x7b, 0xe9]).unwrap();
-        assert_eq!(read_file(&path("latin.json")), Err(ReadError::Content));
-        fs::write(path("Points.GeoJSON"), collection("", POINT)).unwrap();
-        assert_eq!(read_file(&path("Points.GeoJSON")).unwrap().data.features, 1);
     }
 }

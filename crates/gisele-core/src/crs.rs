@@ -64,13 +64,27 @@ impl Crs {
     }
 
     /// Lit les écritures courantes : « EPSG:2154 », « urn:ogc:def:crs:EPSG::2154 »,
-    /// « urn:ogc:def:crs:OGC:1.3:CRS84 »…
+    /// « urn:ogc:def:crs:OGC:1.3:CRS84 »… À défaut de code, un nom officiel écrit en entier.
     pub fn from_name(name: &str) -> Option<Self> {
         let code = name.trim().rsplit([':', '/']).next()?;
         if code.eq_ignore_ascii_case("CRS84") {
             return Some(Self::WGS_84);
         }
-        Self::from_code(code.parse().ok()?)
+        match code.parse() {
+            Ok(code) => Self::from_code(code),
+            Err(_) => Self::from_title(name),
+        }
+    }
+
+    /// Un nom partagé par plusieurs systèmes ne suffit pas.
+    fn from_title(name: &str) -> Option<Self> {
+        let name = simplify(name);
+        let mut same = SEARCHABLE.iter().filter(|(code, text)| {
+            text.strip_suffix(&code.to_string())
+                .is_some_and(|text| text.trim_end() == name)
+        });
+        let (code, _) = same.next()?;
+        same.next().is_none().then(|| Self::from_code(*code))?
     }
 
     pub fn code(self) -> u16 {

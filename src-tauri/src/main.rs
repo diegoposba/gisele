@@ -141,6 +141,12 @@ fn place_file(id: u32, code: Option<u16>, app: AppHandle) {
     layers::place_file(app, id, code.and_then(Crs::from_code));
 }
 
+/// Couches choisies dans un fichier qui en contient plusieurs, par leur rang dans la liste reçue.
+#[tauri::command]
+fn open_tables(id: u32, ranks: Vec<usize>, app: AppHandle) {
+    layers::open_tables(app, id, &ranks);
+}
+
 /// Hors du fil principal : une grande couche demande de parcourir toutes ses positions.
 #[tauri::command(async)]
 fn crs_hints(id: u32, layers: tauri::State<'_, Layers>) -> CrsHints {
@@ -268,6 +274,7 @@ fn main() {
             set_map_crs,
             set_layer_crs,
             place_file,
+            open_tables,
             crs_hints,
             search_crs,
             clock,
