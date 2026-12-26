@@ -15,6 +15,8 @@
     /** Décalage vertical pendant un déplacement, en pixels. */
     shift: number;
     onselect: () => void;
+    /** Clic sur sa couleur. */
+    onstyle: () => void;
     /** Clic droit, ou touche Menu du clavier, à cet endroit de la fenêtre. */
     onmenu: (x: number, y: number) => void;
     /** Raccourcis communs aux couches et aux groupes. */
@@ -29,6 +31,7 @@
     held,
     shift,
     onselect,
+    onstyle,
     onmenu,
     onkeydown,
     onrenamed,
@@ -50,7 +53,13 @@
   style:transform={shift ? `translateY(${shift}px)` : undefined}
   oncontextmenu={contextmenu}
 >
-  <span class={['stratum', layer.kind]} style:--layer="rgb({layer.color.join(' ')})"></span>
+  <button
+    class={['stratum', layer.kind]}
+    style:--layer="rgb({layer.style.color.join(' ')})"
+    aria-label={m.style_open({ name: layer.name })}
+    title={m.layer_style()}
+    onclick={onstyle}
+  ></button>
   {#if renaming}
     <div class="content">
       <NameField name={layer.name} label={m.layer_name_label()} {onrenamed} />
@@ -92,7 +101,7 @@
     text-align: left;
   }
 
-  button:hover {
+  .content:where(button):hover {
     background: var(--couleur-retrait);
   }
 
@@ -137,7 +146,10 @@
     width: var(--strate-largeur);
     border-right: 1px solid var(--couleur-filet);
     background: var(--layer);
-    pointer-events: none;
+  }
+
+  .stratum:hover {
+    box-shadow: inset 0 0 0 2px var(--couleur-texte);
   }
 
   .lines {

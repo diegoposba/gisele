@@ -9,7 +9,7 @@
   import LayerCrsDialog from './LayerCrsDialog.svelte';
   import { duplicateLayer, newGroup, type Layer, type LayerError, type LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
-  import { setLayersPanel, showLayers } from './map';
+  import { PANEL_TOP, setPanels, showLayers } from './map';
   import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
   import { groupMenu, layerMenu, mainMenus, shortcuts, type Context } from './menus';
@@ -17,8 +17,10 @@
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
   import Preferences from './Preferences.svelte';
+  import SidePanel from './SidePanel.svelte';
   import type { CursorPlace, Orientation, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
+  import StylePanel from './StylePanel.svelte';
   import TablesDialog from './TablesDialog.svelte';
   import Toolbar from './Toolbar.svelte';
   import TopBar from './TopBar.svelte';
@@ -37,6 +39,8 @@
   let orientation = $state<Orientation>({ bearing: 0, pitch: 0 });
   let version = $state<string | null>(null);
   let preferencesOpen = $state(false);
+  /** Panneau Symbologie : il montre toujours la couche choisie. */
+  let styleOpen = $state(false);
   let renderError = $state<string | null>(null);
   let backendError = $state(false);
   let linkError = $state(false);
@@ -61,10 +65,12 @@
   /** Couche dont on change le système de coordonnées. */
   let layerCrsId = $state<number | null>(null);
 
+  const selected = $derived(findLayer(selectedId));
+  const rightOpen = $derived(preferencesOpen || styleOpen);
   const context = $derived<Context>({
     layers: layerList.layers,
     groups: layerList.groups,
-    selected: findLayer(selectedId),
+    selected,
     is3d: stats?.is3d ?? false,
     layersOpen,
     preferencesOpen,
@@ -75,6 +81,10 @@
     duplicate,
     rename: (id) => (renamingId = id),
     wrap,
+    openStyle: ({ id }) => {
+      selectedId = id;
+      styleOpen = true;
+    },
     chooseMapCrs: () => (mapCrsOpen = true),
     chooseLayerCrs: (layer) => (layerCrsId = layer.id),
   });
@@ -102,6 +112,17 @@
     renamingId = await newGroup(layer.id);
   }
 
+  /** Un second clic sur la couleur d'une couche referme le panneau. */
+  function toggleStyle(id: number) {
+    styleOpen = !styleOpen || selectedId !== id;
+    selectedId = id;
+  }
+
+  function closeStyle() {
+    styleOpen = false;
+    document.getElementById(`layer-${selectedId}`)?.focus();
+  }
+
   function togglePin() {
     shortcutsPinned = !shortcutsPinned;
     localStorage.setItem(PIN_KEY, shortcutsPinned ? 'oui' : 'non');
@@ -117,7 +138,7 @@
     layerClick = null;
   }
 
-  $effect(() => setLayersPanel(layersOpen));
+  $effect(() => setPanels(layersOpen, rightOpen));
 
   $effect(() => {
     document.documentElement.lang = locale;
@@ -211,7 +232,7 @@
     pinned={shortcutsPinned}
     onpin={togglePin}
     left={layersOpen ? PANEL : MARGIN}
-    right={preferencesOpen ? PANEL : MARGIN}
+    right={rightOpen ? PANEL : MARGIN}
   />
   {#if layersOpen}
     <LayersPanel
@@ -219,6 +240,7 @@
       list={layerList}
       bind:selected={selectedId}
       bind:renaming={renamingId}
+      onstyle={toggleStyle}
       onmenu={openLayerMenu}
     />
   {/if}
@@ -226,10 +248,21 @@
   {#if stats?.basemap !== 'none'}
     <Attribution onclick={openCopyright} />
   {/if}
-  {#if preferencesOpen}
-    <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
-  {/if}
-  <!-- Après les Préférences : un message ne doit jamais être caché. -->
+  <div class="side" style:top="{PANEL_TOP}px">
+    {#if preferencesOpen}
+      <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
+    {/if}
+    {#if styleOpen}
+      <SidePanel id="symbology" title={m.layer_style()} yields onclose={closeStyle}>
+        {#if selected}
+          {#key selected.id}<StylePanel layer={selected} />{/key}
+        {:else}
+          <p>{m.style_none()}</p>
+        {/if}
+      </SidePanel>
+    {/if}
+  </div>
+  <!-- Après la colonne de droite : un message ne doit jamais être caché. -->
   <Notices
     network={stats?.networkError ?? false}
     backend={backendError}
@@ -282,6 +315,19 @@
 {/key}
 
 <style>
+  /* Colonne de droite : Préférences toujours en haut. Elle s'arrête au-dessus du zoom. */
+  .side {
+    position: fixed;
+    right: var(--panneau-marge);
+    bottom: 165px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--panneau-marge);
+    width: var(--panneau-largeur);
+    font: 400 var(--texte-interface) var(--police-texte);
+    pointer-events: none;
+  }
+
   .veil {
     position: fixed;
     inset: 0;

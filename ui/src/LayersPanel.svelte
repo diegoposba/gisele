@@ -13,9 +13,18 @@
     selected: number | null;
     /** Couche ou groupe dont on saisit le nom. */
     renaming: number | null;
+    /** Clic sur la couleur d'une couche. */
+    onstyle: (id: number) => void;
     onmenu: (id: number, x: number, y: number) => void;
   };
-  let { basemap, list, selected = $bindable(), renaming = $bindable(), onmenu }: Props = $props();
+  let {
+    basemap,
+    list,
+    selected = $bindable(),
+    renaming = $bindable(),
+    onstyle,
+    onmenu,
+  }: Props = $props();
 </script>
 
 <section class="panel" style:top="{PANEL_TOP}px" aria-labelledby="layers-title">
@@ -28,7 +37,7 @@
   </header>
   <!-- Seule cette partie défile : le fond de carte reste toujours en bas du panneau. -->
   {#if list.layers.length}
-    <LayerStack {list} bind:selected bind:renaming {onmenu} />
+    <LayerStack {list} bind:selected bind:renaming {onstyle} {onmenu} />
   {:else if !list.loading}
     <div class="empty">
       <p class="empty-title">{m.layers_empty_title()}</p>

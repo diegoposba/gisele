@@ -3,10 +3,11 @@
   import en from 'flag-icons/flags/4x3/gb.svg?no-inline';
   import fr from 'flag-icons/flags/4x3/fr.svg?no-inline';
   import MeasurePanel from './MeasurePanel.svelte';
-  import { PANEL_TOP, showDemo } from './map';
+  import { showDemo } from './map';
   import { m } from './paraglide/messages.js';
   import { getLocale, locales, type Locale } from './paraglide/runtime.js';
   import Segment from './Segment.svelte';
+  import SidePanel from './SidePanel.svelte';
   import type { RenderStats } from './stats';
   import { getTheme, setTheme, type Theme } from './theme';
 
@@ -26,17 +27,7 @@
   }
 </script>
 
-<section
-  id="preferences"
-  class="panel"
-  style:top="{PANEL_TOP}px"
-  aria-labelledby="preferences-title"
->
-  <header>
-    <h2 id="preferences-title">{m.preferences_title()}</h2>
-    <button class="close" onclick={onclose}>{m.close()}</button>
-  </header>
-
+<SidePanel id="preferences" title={m.preferences_title()} {onclose}>
   <div class="field">
     <h3>{m.theme_label()}</h3>
     <Segment
@@ -95,36 +86,9 @@
   <p class="detail about">
     {m.app_tagline()}{#if version}<br />{m.app_version({ version })}{/if}
   </p>
-</section>
+</SidePanel>
 
 <style>
-  section {
-    right: var(--panneau-marge);
-    width: var(--panneau-largeur);
-    max-height: calc(100% - 129px);
-    padding: 16px 18px;
-    overflow: auto;
-    scrollbar-width: thin;
-  }
-
-  header {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    margin-bottom: 14px;
-  }
-
-  .close {
-    color: var(--couleur-accent-texte);
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .close:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
   .field {
     display: grid;
     justify-items: start;
