@@ -14,6 +14,7 @@ use std::time::Duration;
 use blocks::BlockLayer;
 use gisele_core::block::LocalBlock;
 use gisele_core::camera::{GroundView, VisibleTile};
+use gisele_core::style::srgb_to_linear;
 use gisele_core::tile::{TileId, TileImage};
 use tiles::TileLayer;
 use vector::VectorLayers;
@@ -42,18 +43,6 @@ pub struct Scene<'a> {
     /// Couches vecteur, de bas en haut.
     pub layers: &'a [DrawnLayer],
     pub blocks: &'a [LocalBlock],
-}
-
-/// Convertit une couleur sRGB 8 bits (celle des maquettes) en valeurs linéaires (celles du calcul).
-fn srgb_to_linear(rgb: [u8; 3]) -> [f64; 3] {
-    rgb.map(|c| {
-        let c = f64::from(c) / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    })
 }
 
 /// Tampon de positions, une entrée par objet dessiné.

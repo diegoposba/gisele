@@ -9,6 +9,7 @@ use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::VectorData;
 use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
+use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
     BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
@@ -85,7 +86,7 @@ impl Gpu {
             .upload_layers(&self.device, &self.queue, Duration::MAX);
         self.layers.push(DrawnLayer {
             id,
-            color,
+            style: LayerStyle::new(color),
             opacity: 100,
         });
     }
@@ -429,7 +430,7 @@ fn a_layer_shows_at_once_then_sharpens() {
     gpu.renderer.add_layer(&gpu.device, 0, mesh);
     gpu.layers.push(DrawnLayer {
         id: 0,
-        color: RED,
+        style: LayerStyle::new(RED),
         opacity: 100,
     });
     let send = |gpu: &mut Gpu| {
@@ -546,6 +547,96 @@ fn a_faded_layer_is_laid_down_as_one_piece() {
 }
 
 #[test]
+fn a_style_sets_colors_widths_and_sizes() {
+    const BLUE: [u8; 3] = [30, 30, 220];
+    let Some(mut gpu) = Gpu::new() else { return };
+    // Au zoom 6, un degré mesure 45,5 pixels : le carré va de 149 à 331, et de 69 à 251.
+    let square = VectorData {
+        polygons: vec![vec![vec![
+            [-2.0, -2.0],
+            [2.0, -2.0],
+            [2.0, 2.0],
+            [-2.0, 2.0],
+            [-2.0, -2.0],
+        ]]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&square, RED);
+    let camera = above(0.0, 0.0, 6.0);
+    let opened = gpu.layers[0].style;
+    let mut with = |style: LayerStyle| {
+        gpu.layers[0].style = style;
+        gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
+    };
+    let (center, edge, near_edge, outside) = ((240, 160), (149, 160), (155, 160), (143, 160));
+    for opacity in [0u8, 55, 100] {
+        let image = with(LayerStyle {
+            fill_opacity: opacity,
+            ..opened
+        });
+        let expected = mixed(RED, BACKGROUND, f64::from(opacity) / 100.0);
+        assert!(image.is(center.0, center.1, expected), "{opacity} %");
+        assert!(!image.is(edge.0, edge.1, expected), "le contour reste");
+    }
+    let image = with(LayerStyle {
+        fill_opacity: 100,
+        outline: BLUE,
+        outline_width: 9.0,
+        ..opened
+    });
+    assert!(image.is(edge.0, edge.1, BLUE));
+    assert!(
+        image.is(near_edge.0 - 3, near_edge.1, BLUE),
+        "à cheval, dedans"
+    );
+    assert!(image.is(outside.0 + 3, outside.1, BLUE), "à cheval, dehors");
+    assert!(image.is(near_edge.0, near_edge.1, RED));
+    assert!(image.is(outside.0, outside.1, BACKGROUND));
+    let image = with(LayerStyle {
+        fill_opacity: 0,
+        outline_width: 0.0,
+        ..opened
+    });
+    for x in 140..340 {
+        assert!(image.is(x, 160, BACKGROUND), "ni intérieur ni contour");
+    }
+
+    let symbols = VectorData {
+        points: vec![[0.0, 0.0]],
+        lines: vec![vec![[-5.0, 2.0], [5.0, 2.0]]],
+        ..VectorData::default()
+    };
+    gpu.layers.clear();
+    gpu.add_layer(&symbols, RED);
+    gpu.layers[0].style = LayerStyle {
+        line_width: 11.0,
+        point_size: 30.0,
+        ring: BLUE,
+        ring_width: 4.0,
+        ..opened
+    };
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    let line = 69;
+    assert!(image.is(240, line - 4, RED) && image.is(240, line + 4, RED));
+    assert!(image.is(240, line - 8, BACKGROUND) && image.is(240, line + 8, BACKGROUND));
+    assert!(image.is(240 + 13, 160, RED), "le point");
+    assert!(image.is(240 + 17, 160, BLUE), "son contour");
+    assert!(image.is(240 + 21, 160, BACKGROUND));
+
+    // Sans contour, aucune trace de sa couleur au bord du point.
+    gpu.layers[0].style.ring_width = 0.0;
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    for x in 240..262 {
+        let [red, _, blue] = image.at(x, 160);
+        let ([least, _, _], [_, _, most]) = (RED, BACKGROUND);
+        assert!(
+            red >= least.min(BACKGROUND[0]) - 2 && blue <= most + 2,
+            "{x}"
+        );
+    }
+}
+
+#[test]
 fn in_3d_lines_stay_on_the_ground_even_behind_the_viewer() {
     let Some(mut gpu) = Gpu::new() else { return };
     // Méridien qui traverse toute la vue et passe derrière l'observateur.
@@ -577,7 +668,7 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
     gpu.renderer.duplicate_layer(&gpu.device, 0, 1);
     let copy = DrawnLayer {
         id: 1,
-        color: BLUE,
+        style: LayerStyle::new(BLUE),
         opacity: 100,
     };
     let camera = above(0.0, 0.0, 6.0);

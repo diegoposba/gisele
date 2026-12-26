@@ -9,6 +9,7 @@ mod measure;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
+use gisele_core::style::LayerStyle;
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
@@ -125,6 +126,11 @@ fn duplicate_layer(
 #[tauri::command]
 fn set_layer_opacity(id: u32, opacity: u8, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_opacity(&app, id, opacity);
+}
+
+#[tauri::command]
+fn set_layer_style(id: u32, style: LayerStyle, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_style(&app, id, style);
 }
 
 /// Change une couche de place, et de groupe. `to` : rang dans l'ordre de dessin, 0 tout en bas.
@@ -324,6 +330,7 @@ fn main() {
             remove_layer,
             set_layer_visible,
             set_layer_opacity,
+            set_layer_style,
             move_layer,
             move_group,
             join_group,

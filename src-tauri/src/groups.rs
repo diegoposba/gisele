@@ -1,4 +1,4 @@
-//! Groupes de couches : ordre, visibilité et opacité de la liste.
+//! Groupes de couches : ordre, visibilité et aspect de la liste.
 //!
 //! La liste reste plate, de bas en haut, comme le dessin. Les couches d'un groupe s'y suivent
 //! toujours : c'est ce que garantissent les fonctions ci-dessous. Un groupe sans couche disparaît.
@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use gisele_core::style::LayerStyle;
 use serde::Serialize;
 
 use crate::layers::LayerList;
@@ -44,6 +45,7 @@ impl LayerList {
         let layers = self.layers.iter();
         let placed = layers.map(|layer| Placed {
             id: layer.id,
+            style: layer.style,
             visible: layer.visible && !layer.group.is_some_and(hidden),
             opacity: layer.opacity,
         });
@@ -75,6 +77,12 @@ impl LayerList {
     pub fn set_opacity(&mut self, id: u32, opacity: u8) {
         if let Some(rank) = self.rank(id) {
             self.layers[rank].opacity = opacity.min(100);
+        }
+    }
+
+    pub fn set_style(&mut self, id: u32, style: LayerStyle) {
+        if let Some(rank) = self.rank(id) {
+            self.layers[rank].style = style.settled();
         }
     }
 
@@ -326,12 +334,31 @@ mod tests {
         let mut list = grouped();
         list.set_visible(2, false);
         list.set_opacity(2, 40);
+        let style = LayerStyle::new([1, 2, 3]);
+        list.set_style(2, style);
         assert!(list.duplicate(2, 7, "x".into()));
         assert_eq!(shape(&list), "a(bcx)d");
         let copy = &list.layers[3];
         assert_eq!((copy.id, copy.visible, copy.opacity), (7, false, 40));
+        assert_eq!(copy.style, style);
+        assert_eq!(copy.first_style, list.layers[2].first_style);
         assert!(!list.duplicate(42, 8, "absente".into()));
         assert_eq!(list.layers.len(), 5);
+    }
+
+    #[test]
+    fn a_style_from_the_interface_is_checked() {
+        let mut list = list(&["a", "b"]);
+        let style = LayerStyle {
+            color: [200; 3],
+            line_width: 500.0,
+            ..list.layers[1].style
+        };
+        list.set_style(1, style);
+        list.set_style(42, style);
+        assert_eq!(list.layers[1].style, style.settled());
+        assert_eq!(list.placed()[1].style, style.settled());
+        assert_eq!(list.layers[0].style, list.layers[0].first_style);
     }
 
     #[test]

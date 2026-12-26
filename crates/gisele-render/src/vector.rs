@@ -5,9 +5,10 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gisele_core::camera::{FixedArea, GroundView};
+use gisele_core::style::{LayerStyle, srgb_to_linear};
 
+use crate::DEPTH_FORMAT;
 use crate::mesh::{Kind, LayerMesh, MAX_CORNERS, Mesh};
-use crate::{DEPTH_FORMAT, srgb_to_linear};
 
 /// Écart entre deux réglages, ou deux listes, dans un même tampon : les cartes graphiques
 /// l'imposent.
@@ -18,27 +19,16 @@ const PAINT_SIZE: u64 = 48;
 const PACKET: u64 = 1 << 20;
 /// Taille des cases d'une version simplifiée, au plus, en pixels de l'écran. Au premier réglage,
 /// l'écart ne se voit pas ; les suivants servent si l'image demande trop de travail.
-const TOLERANCES: [f64; 4] = [1.0, 1.5, 2.0, 3.0];
+const TOLERANCES: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
 /// Triangles que la plus modeste des cartes graphiques visées dessine en une image, soixante
 /// fois par seconde.
-const MAX_WORK: usize = 3_000_000;
-
-/// Opacité de l'intérieur des polygones : le fond de carte reste lisible dessous.
-const FILL_OPACITY: f64 = 0.55;
-const OUTLINE_WIDTH: f64 = 1.0;
-const LINE_WIDTH: f64 = 2.0;
-const POINT_SIZE: f64 = 9.0;
-const POINT_RING: f64 = 1.5;
-const RING_COLOR: [u8; 3] = [252, 249, 240];
-/// Le contour reprend la couleur de la couche, assombrie.
-const OUTLINE_SHADE: f64 = 0.35;
+const MAX_WORK: f64 = 3e6;
 
 /// Couche à dessiner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawnLayer {
     pub id: u32,
-    /// En sRGB.
-    pub color: [u8; 3],
+    pub style: LayerStyle,
     /// En pour cent, pour la couche entière. À 100, elle garde ses propres transparences.
     pub opacity: u8,
 }
@@ -63,29 +53,34 @@ impl Part {
         }
     }
 
-    /// Couleur, liseré, taille et épaisseur du liseré, comme `Paint` dans vector.wgsl.
-    fn paint(self, color: [u8; 3]) -> [f64; 12] {
-        let [r, g, b] = srgb_to_linear(color);
-        let [ring_r, ring_g, ring_b] = srgb_to_linear(RING_COLOR);
-        let (shade, opacity, size) = match self {
-            Self::Fill => (1.0, FILL_OPACITY, 0.0),
-            Self::Outline => (OUTLINE_SHADE, 1.0, OUTLINE_WIDTH),
-            Self::Line => (1.0, 1.0, LINE_WIDTH),
-            Self::Point => (1.0, 1.0, POINT_SIZE),
+    /// Faux si le style ne laisse rien à voir.
+    fn is_seen(self, style: &LayerStyle) -> bool {
+        match self {
+            Self::Fill => style.fill_opacity > 0,
+            Self::Outline => style.outline_width > 0.0,
+            Self::Line | Self::Point => true,
+        }
+    }
+
+    /// Couleur, contour, taille et épaisseur du contour, comme `Paint` dans vector.wgsl.
+    fn paint(self, style: &LayerStyle) -> [f64; 12] {
+        let (color, opacity, size) = match self {
+            Self::Fill => (style.color, f64::from(style.fill_opacity) / 100.0, 0.0),
+            Self::Outline => (style.outline, 1.0, style.outline_width),
+            Self::Line => (style.color, 1.0, style.line_width),
+            Self::Point => (style.color, 1.0, style.point_size),
         };
+        // Sans épaisseur, le contour teinterait quand même le bord lissé du point.
+        let ring = if style.ring_width > 0.0 {
+            style.ring
+        } else {
+            color
+        };
+        let [r, g, b] = srgb_to_linear(color);
+        let [ring_r, ring_g, ring_b] = srgb_to_linear(ring);
+        let (size, ring_size) = (f64::from(size), f64::from(style.ring_width));
         [
-            r * shade,
-            g * shade,
-            b * shade,
-            opacity,
-            ring_r,
-            ring_g,
-            ring_b,
-            1.0,
-            size,
-            POINT_RING,
-            0.0,
-            0.0,
+            r, g, b, opacity, ring_r, ring_g, ring_b, 1.0, size, ring_size, 0.0, 0.0,
         ]
     }
 }
@@ -150,6 +145,16 @@ struct Waiting {
     mesh: Mesh,
 }
 
+/// Écart que l'on peut accepter, en pixels. Au-delà de 3, il se verrait, sauf sous un trait épais.
+fn coarsest(kind: Kind, style: &LayerStyle) -> f64 {
+    let width = match kind {
+        Kind::Polygons => style.outline_width,
+        Kind::Lines => style.line_width,
+        Kind::Points => 0.0,
+    };
+    (f64::from(width) * 0.6).max(3.0)
+}
+
 /// Géométries d'une couche, partagées avec ses copies.
 struct Geometry {
     groups: Vec<GpuGroup>,
@@ -196,11 +201,12 @@ impl Geometry {
     }
 
     /// Ce qui est à l'écran, dans la version qui convient à son éloignement, paquet par paquet.
-    fn shown(&self, ground: &GroundView, tolerance: f64) -> Vec<Shown> {
+    fn shown(&self, ground: &GroundView, style: &LayerStyle, tolerance: f64) -> Vec<Shown> {
         let mut shown = Vec::new();
         for (copy, turn) in (0..).zip(ground.copies.clone()) {
             for group in &self.groups {
                 let size = ground.unit_size(group.area, turn);
+                let tolerance = tolerance.min(coarsest(group.kind, style));
                 let Some(level) = size.and_then(|size| group.level(size, tolerance)) else {
                     continue;
                 };
@@ -346,14 +352,22 @@ impl Shown {
         joined
     }
 
-    /// Travail demandé à la carte graphique, en triangles. Un trait de ligne ou un point couvre
-    /// plus de pixels.
-    fn work(&self) -> usize {
+    /// Travail demandé à la carte graphique, en triangles. Un trait épais ou un gros point en
+    /// vaut plusieurs, selon les pixels qu'il couvre : de loin, un trait est plus large que long.
+    fn work(&self, style: &LayerStyle) -> f64 {
         let mesh = &self.mesh;
+        let strokes = |width: f32| match width {
+            0.0 => 0.0,
+            // Avec le pixel qui lisse chaque bord.
+            width => mesh.strokes.len() as f64 * (f64::from(width + 2.0) / 3.0).powi(2),
+        };
         match self.kind {
-            Kind::Polygons => mesh.strokes.len() + mesh.triangles.len() / 3,
-            Kind::Lines => mesh.strokes.len() * 2,
-            Kind::Points => mesh.corners.len() * 8,
+            Kind::Polygons => strokes(style.outline_width) + mesh.triangles.len() as f64 / 3.0,
+            Kind::Lines => strokes(style.line_width),
+            Kind::Points => {
+                let width = f64::from(style.point_size + 2.0 * style.ring_width);
+                mesh.corners.len() as f64 * (width * width / 18.0).max(1.0)
+            }
         }
     }
 }
@@ -539,21 +553,23 @@ impl VectorLayers {
         for tolerance in TOLERANCES {
             let known = layers.iter().filter_map(|layer| {
                 let geometry = &self.geometries[&self.layers.get(&layer.id)?.geometry];
-                Some((*layer, geometry.shown(ground, tolerance)))
+                Some((*layer, geometry.shown(ground, &layer.style, tolerance)))
             });
             // Une couche hors de l'écran ne coûte rien, même transparente.
             self.order = known.filter(|(_, shown)| !shown.is_empty()).collect();
-            let shown = self.order.iter().flat_map(|(_, shown)| shown);
-            if shown.map(Shown::work).sum::<usize>() <= MAX_WORK {
+            let work = |(layer, shown): &(DrawnLayer, Vec<Shown>)| -> f64 {
+                shown.iter().map(|shown| shown.work(&layer.style)).sum()
+            };
+            if self.order.iter().map(work).sum::<f64>() <= MAX_WORK {
                 break;
             }
         }
-        for DrawnLayer { id, color, .. } in layers {
+        for DrawnLayer { id, style, .. } in layers {
             let Some(layer) = self.layers.get(id) else {
                 continue;
             };
             for (i, part) in PARTS.iter().enumerate() {
-                let paint = floats(&part.paint(*color));
+                let paint = floats(&part.paint(style));
                 queue.write_buffer(&layer.paints, i as u64 * UNIFORM_STEP, &paint);
             }
         }
@@ -588,10 +604,11 @@ impl VectorLayers {
     /// Dessine des couches, désignées par leur rang dans [`Self::opacities`], sans tenir compte
     /// de leur opacité.
     pub fn draw(&self, pass: &mut wgpu::RenderPass, ranks: Range<usize>) {
-        for (layer, shown) in &self.order[ranks] {
-            let layer = &self.layers[&layer.id];
+        for (drawn, shown) in &self.order[ranks] {
+            let layer = &self.layers[&drawn.id];
             let packets = &self.geometries[&layer.geometry].packets;
-            for (i, part) in PARTS.iter().enumerate() {
+            let parts = PARTS.iter().enumerate();
+            for (i, part) in parts.filter(|(_, part)| part.is_seen(&drawn.style)) {
                 let mut shown = shown
                     .iter()
                     .filter(|shown| shown.kind == part.kind())
@@ -700,4 +717,52 @@ fn uniforms(
         }],
     });
     (buffer, group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_thick_stroke_hides_a_coarser_version() {
+        let mut style = LayerStyle::new([0; 3]);
+        assert_eq!(coarsest(Kind::Polygons, &style), 3.0);
+        style.line_width = 20.0;
+        assert_eq!(coarsest(Kind::Lines, &style), 12.0);
+        // Dans une couche mélangée, des lignes épaisses ne cachent rien des polygones.
+        assert_eq!(coarsest(Kind::Polygons, &style), 3.0);
+        style.outline_width = 10.0;
+        assert_eq!(coarsest(Kind::Polygons, &style), 6.0);
+    }
+
+    #[test]
+    fn thick_strokes_and_big_points_count_as_more_work() {
+        let shown = |kind| Shown {
+            copy: 0,
+            kind,
+            mesh: GpuMesh {
+                area: FixedArea::point([0; 2]),
+                packet: 0,
+                base: 0,
+                corners: 0..100,
+                strokes: 0..100,
+                triangles: 0..300,
+            },
+        };
+        let thin = LayerStyle::new([0; 3]);
+        let thick = LayerStyle {
+            outline_width: 10.0,
+            line_width: 20.0,
+            point_size: 40.0,
+            ..thin
+        };
+        let bare = LayerStyle {
+            outline_width: 0.0,
+            ..thin
+        };
+        for kind in [Kind::Polygons, Kind::Lines, Kind::Points] {
+            assert!(shown(kind).work(&thick) > 5.0 * shown(kind).work(&thin));
+        }
+        assert!(shown(Kind::Polygons).work(&bare) < shown(Kind::Polygons).work(&thin));
+    }
 }

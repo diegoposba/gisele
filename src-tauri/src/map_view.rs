@@ -14,6 +14,7 @@ use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, unique_ids};
 use gisele_core::layer::WorldBounds;
 use gisele_core::projection::Projection;
+use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileShapes};
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
 use gisele_render::{
@@ -81,7 +82,7 @@ pub enum Message {
     /// Nouvelle couche, dessinée par-dessus les autres.
     AddLayer {
         id: u32,
-        color: [u8; 3],
+        style: LayerStyle,
         mesh: LayerMesh,
     },
     /// Une couche a changé de système de coordonnées : ses géométries sont placées autrement.
@@ -101,7 +102,7 @@ pub enum Message {
         copy: u32,
     },
     RemoveLayer(u32),
-    /// Ordre, visibilité et opacité de toutes les couches, de bas en haut.
+    /// Ordre, visibilité et aspect de toutes les couches, de bas en haut.
     ArrangeLayers(Vec<Placed>),
     /// Cadre la carte sur des couches, dans une zone de l'écran : gauche, haut, droite, bas.
     ShowLayers {
@@ -111,9 +112,10 @@ pub enum Message {
 }
 
 /// Façon de montrer une couche.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placed {
     pub id: u32,
+    pub style: LayerStyle,
     pub visible: bool,
     /// En pour cent.
     pub opacity: u8,
@@ -462,11 +464,11 @@ impl MapState {
                 }
                 upload(Upload::Tile(event));
             }
-            Message::AddLayer { id, color, mesh } => {
+            Message::AddLayer { id, style, mesh } => {
                 self.layers.push(MapLayer {
                     drawn: DrawnLayer {
                         id,
-                        color,
+                        style,
                         opacity: 100,
                     },
                     bounds: mesh.bounds,
@@ -510,8 +512,13 @@ impl MapState {
                 self.layers.sort_by_key(|layer| rank(layer.drawn.id));
                 for layer in &mut self.layers {
                     if let Some(rank) = rank(layer.drawn.id) {
-                        layer.visible = placed[rank].visible;
-                        layer.drawn.opacity = placed[rank].opacity;
+                        let place = placed[rank];
+                        layer.visible = place.visible;
+                        layer.drawn = DrawnLayer {
+                            id: place.id,
+                            style: place.style,
+                            opacity: place.opacity,
+                        };
                     }
                 }
                 self.dirty |= self.drawn_layers() != before;
@@ -770,7 +777,7 @@ mod tests {
         let mut messages: Vec<Message> = (0..2)
             .map(|id| Message::AddLayer {
                 id,
-                color: [id as u8; 3],
+                style: LayerStyle::new([id as u8; 3]),
                 mesh: mesh(&data, Projection::WebMercator),
             })
             .collect();
@@ -780,7 +787,7 @@ mod tests {
         }
         let drawn = |map: &MapState| -> Vec<(u32, u8)> {
             let layers = map.drawn_layers();
-            layers.iter().map(|l| (l.id, l.color[0])).collect()
+            layers.iter().map(|l| (l.id, l.style.color[0])).collect()
         };
         assert_eq!(
             drawn(&map),
@@ -793,6 +800,7 @@ mod tests {
             map.dirty = false;
             let placed = places.map(|(id, visible, opacity)| Placed {
                 id,
+                style: LayerStyle::new([id as u8 % 2; 3]),
                 visible,
                 opacity,
             });
@@ -819,6 +827,25 @@ mod tests {
             [(2, true, 100), (1, true, 100), (0, true, 100)]
         ));
         assert_eq!(drawn(&map), [(2, 0), (1, 1), (0, 0)], "tout en haut");
+
+        // Changer l'aspect d'une couche redessine, sans renvoyer ses géométries.
+        let mut style = map.drawn_layers()[0].style;
+        style.outline_width = 4.0;
+        let placed = map.layers.iter().map(|layer| Placed {
+            id: layer.drawn.id,
+            style: if layer.drawn.id == 2 {
+                style
+            } else {
+                layer.drawn.style
+            },
+            visible: true,
+            opacity: 100,
+        });
+        let placed = placed.collect();
+        map.dirty = false;
+        map.apply(Message::ArrangeLayers(placed), |_| panic!());
+        assert!(map.dirty);
+        assert_eq!(map.drawn_layers()[0].style, style);
 
         map.apply(Message::RemoveLayer(0), |upload| uploads.push(upload));
         assert_eq!(drawn(&map), [(2, 0), (1, 1)]);
@@ -870,8 +897,9 @@ mod tests {
             ..VectorData::default()
         };
         for (id, data) in [(0, &apt), (1, &antarctica)] {
-            let (color, mesh) = ([0; 3], mesh(data, Projection::WebMercator));
-            map.apply(Message::AddLayer { id, color, mesh }, |_| {});
+            let style = LayerStyle::new([0; 3]);
+            let mesh = mesh(data, Projection::WebMercator);
+            map.apply(Message::AddLayer { id, style, mesh }, |_| {});
         }
         map.apply(Message::DuplicateLayer { id: 0, copy: 2 }, |_| {});
 

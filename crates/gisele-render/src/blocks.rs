@@ -1,8 +1,9 @@
 //! Couche de volumes. Le tampon de profondeur décide de ce qui cache quoi.
 
 use gisele_core::block::LocalBlock;
+use gisele_core::style::srgb_to_linear;
 
-use crate::{DEPTH_FORMAT, instance_buffer, srgb_to_linear, view_group};
+use crate::{DEPTH_FORMAT, instance_buffer, view_group};
 
 /// Rectangle au sol, puis couleur et hauteur : huit nombres de 4 octets.
 const INSTANCE_SIZE: u64 = 32;
