@@ -1,10 +1,9 @@
-// Couleurs : codes hexadécimaux, cercle colorimétrique et palettes de Gisèle.
-import { m } from './paraglide/messages.js';
+// Couleurs : codes hexadécimaux, repère du sélecteur, couleurs par défaut et pipette.
 
 /** En sRGB, de 0 à 255. */
 export type Rgb = [number, number, number];
 
-/** Teinte en degrés, saturation et luminosité de 0 à 1 : le repère du cercle. */
+/** Teinte en degrés, saturation et luminosité de 0 à 1 : le repère du sélecteur. */
 export type Hsv = { hue: number; saturation: number; value: number };
 
 export function sameColor(a: Rgb, b: Rgb): boolean {
@@ -48,30 +47,26 @@ export function toRgb({ hue, saturation, value }: Hsv): Rgb {
   return [part(5), part(3), part(1)];
 }
 
-/** Des gris un peu chauds, comme le reste de Gisèle, entre le blanc et le noir. */
-const NEUTRALS = ['#ffffff', '#dcd6cc', '#aca498', '#756d63', '#3b342e', '#000000'];
-
-export type Palette = { id: string; name: string; colors: Rgb[] };
-
-/** Les catégories, puis les palettes progressives. Leurs couleurs viennent de design/tokens.css. */
-export function palettes(): Palette[] {
+/** Les huit couleurs que Gisèle donne aux nouvelles couches. Elles viennent de design/tokens.css. */
+export function defaultColors(): Rgb[] {
   const styles = getComputedStyle(document.documentElement);
-  const read = (id: string, name: string, count: number) => {
-    const codes = Array.from({ length: count }, (_, i) =>
-      styles.getPropertyValue(`--carto-${id}-${i + 1}`),
-    );
-    return { id, name, colors: known(codes) };
-  };
-  return [
-    read('categorie', m.palette_categories(), 8),
-    read('ocre', m.palette_ochre(), 6),
-    read('racine', m.palette_root(), 6),
-    read('sauge', m.palette_sage(), 6),
-    read('marne', m.palette_marl(), 6),
-    { id: 'neutre', name: m.palette_neutral(), colors: known(NEUTRALS) },
-  ];
+  return Array.from({ length: 8 }, (_, i) =>
+    fromHex(styles.getPropertyValue(`--carto-categorie-${i + 1}`)),
+  ).filter((color) => color !== null);
 }
 
-function known(codes: string[]): Rgb[] {
-  return codes.map(fromHex).filter((color) => color !== null);
+/** Fonction du navigateur, encore absente des types de TypeScript, et de Safari donc du Mac. */
+type EyeDropper = { open: () => Promise<{ sRGBHex: string }> };
+const { EyeDropper } = window as { EyeDropper?: new () => EyeDropper };
+
+export const canPickFromScreen = EyeDropper !== undefined;
+
+/** Pipette : couleur d'un point de l'écran, carte comprise. Rien si on y renonce avec Échap. */
+export async function pickFromScreen(): Promise<Rgb | null> {
+  if (!EyeDropper) return null;
+  try {
+    return fromHex((await new EyeDropper().open()).sRGBHex);
+  } catch {
+    return null;
+  }
 }

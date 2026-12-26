@@ -195,15 +195,11 @@
   "style_match": "Match the layer color",
   "style_reset": "Restore original look",
   "color_of": "{section}: color {code}",
-  "color_code": "Code",
-  "color_swatch": "{palette}, {rank}",
-  "color_wheel": "Color wheel",
-  "color_wheel_value": "Hue {hue}°, saturation {saturation}",
-  "color_brightness": "Brightness",
-  "palette_categories": "Categories",
-  "palette_ochre": "Ochre",
-  "palette_root": "Root",
-  "palette_sage": "Sage",
-  "palette_marl": "Marl",
-  "palette_neutral": "Neutrals"
+  "color_code": "{section}: color code",
+  "color_defaults": "Default colors",
+  "color_default": "Default color {rank}, {code}",
+  "color_shade": "Shade",
+  "color_shade_value": "Saturation {saturation}, brightness {brightness}",
+  "color_hue": "Hue",
+  "color_from_screen": "Pick a color from the screen"
 }

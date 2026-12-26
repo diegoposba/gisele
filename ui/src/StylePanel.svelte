@@ -89,7 +89,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 9px;
-    padding: 11px 0 14px;
+    padding: 10px 0 12px;
     border-top: 1px solid var(--couleur-filet);
   }
 

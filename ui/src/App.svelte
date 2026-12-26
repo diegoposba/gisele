@@ -242,6 +242,8 @@
       list={layerList}
       bind:selected={selectedId}
       bind:renaming={renamingId}
+      {styleOpen}
+      ontogglestyle={context.toggleStyle}
       onstyle={toggleStyleOf}
       onmenu={openLayerMenu}
     />

@@ -1,13 +1,7 @@
-<script module lang="ts">
-  /** Cercle déplié : il le reste d'une couleur à l'autre. */
-  let wheelOpen = $state(false);
-</script>
-
 <script lang="ts">
   // Une couleur : son code, et de quoi la changer juste en dessous.
-  import { tick } from 'svelte';
-  import { fromHex, palettes, sameColor, toHex, type Rgb } from './color';
-  import ColorWheel from './ColorWheel.svelte';
+  import { defaultColors, fromHex, sameColor, toHex, type Rgb } from './color';
+  import ColorPicker from './ColorPicker.svelte';
   import Icon from './Icon.svelte';
   import { m } from './paraglide/messages.js';
 
@@ -26,8 +20,7 @@
   let { label, section, color, open, matched, ontoggle, oncolor, onmatch }: Props = $props();
 
   const id = $props.id();
-  const all = palettes();
-  let wheel = $state<HTMLElement>();
+  const defaults = defaultColors();
   /** Code en cours de saisie. */
   let draft = $state<string | null>(null);
   const code = $derived(draft ?? toHex(color));
@@ -52,27 +45,35 @@
     event.stopPropagation();
     draft = null;
   }
-
-  async function toggleWheel() {
-    wheelOpen = !wheelOpen;
-    await tick();
-    wheel?.scrollIntoView({ block: 'nearest' });
-  }
 </script>
 
 <div class="row">
   <span class="name" aria-hidden="true">{label}</span>
-  <button
-    class="current"
-    aria-label={m.color_of({ section, code: toHex(color) })}
-    aria-expanded={open}
-    aria-controls="{id}-chooser"
-    onclick={ontoggle}
-  >
-    <span class="sample" style:background="rgb({color.join(' ')})"></span>
-    <span class="mono">{toHex(color)}</span>
-    <span class={['chevron', { open }]}><Icon name="chevron-bas" size={14} /></span>
-  </button>
+  <div class="field">
+    <button
+      aria-label={m.color_of({ section, code: toHex(color) })}
+      aria-expanded={open}
+      aria-controls="{id}-chooser"
+      onclick={ontoggle}
+    >
+      <span class="sample" style:background="rgb({color.join(' ')})"></span>
+      <span class={['chevron', { open }]}><Icon name="chevron-bas" size={14} /></span>
+    </button>
+    <!-- Posé sur le bouton : le clic déplie aussi le choix. -->
+    <input
+      class="mono"
+      aria-label={m.color_code({ section })}
+      value={code}
+      maxlength="9"
+      spellcheck="false"
+      autocomplete="off"
+      onclick={() => open || ontoggle()}
+      onfocus={(event) => event.currentTarget.select()}
+      oninput={type}
+      onblur={typed}
+      onkeydown={keydown}
+    />
+  </div>
 </div>
 
 {#if open}
@@ -87,42 +88,17 @@
         {m.style_match()}
       </label>
     {/if}
-    <div class="palettes">
-      {#each all as { id: palette, name, colors } (palette)}
-        <div class={['palette', { apart: palette === 'categorie' }]} role="group" aria-label={name}>
-          {#each colors as swatch, i (i)}
-            <button
-              aria-label={m.color_swatch({ palette: name, rank: i + 1 })}
-              title={m.color_swatch({ palette: name, rank: i + 1 })}
-              aria-pressed={sameColor(swatch, color)}
-              style:background="rgb({swatch.join(' ')})"
-              onclick={() => oncolor(swatch)}
-            ></button>
-          {/each}
-        </div>
+    <div class="defaults" role="group" aria-label={m.color_defaults()}>
+      {#each defaults as choice, i (i)}
+        <button
+          aria-label={m.color_default({ rank: i + 1, code: toHex(choice) })}
+          aria-pressed={sameColor(choice, color)}
+          style:background="rgb({choice.join(' ')})"
+          onclick={() => oncolor(choice)}
+        ></button>
       {/each}
-      <label class="code">
-        {m.color_code()}
-        <input
-          class="mono"
-          value={code}
-          maxlength="9"
-          spellcheck="false"
-          autocomplete="off"
-          onfocus={(event) => event.currentTarget.select()}
-          oninput={type}
-          onblur={typed}
-          onkeydown={keydown}
-        />
-      </label>
     </div>
-    <button class="toggle" aria-expanded={wheelOpen} onclick={toggleWheel}>
-      {m.color_wheel()}
-      <span class={['chevron', { open: wheelOpen }]}><Icon name="chevron-bas" size={14} /></span>
-    </button>
-    {#if wheelOpen}
-      <div class="wheel" bind:this={wheel}><ColorWheel {color} {oncolor} /></div>
-    {/if}
+    <ColorPicker {color} {oncolor} />
   </div>
 {/if}
 
@@ -138,17 +114,34 @@
     width: var(--nom-largeur, auto);
   }
 
-  .current {
-    display: flex;
+  .field {
+    position: relative;
     flex: 1;
+    min-width: 0;
+  }
+
+  .field button {
+    display: flex;
     align-items: center;
-    gap: 9px;
+    justify-content: space-between;
+    width: 100%;
     padding: 3px 7px 3px 3px;
     border: 1px solid var(--couleur-filet-fort);
   }
 
-  .current:hover {
+  .field:hover button {
     background: var(--couleur-retrait);
+  }
+
+  .field input {
+    position: absolute;
+    inset: 1px 30px 1px 46px;
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 12px;
+    user-select: text;
   }
 
   .sample {
@@ -166,16 +159,11 @@
     transform: rotate(180deg);
   }
 
-  .current .chevron {
-    margin-left: auto;
-  }
-
   .chooser {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-    margin-top: 2px;
-    padding: 12px;
+    gap: 8px;
+    padding: 10px;
     background: var(--couleur-retrait);
     font: 400 var(--texte-legende) var(--police-texte);
   }
@@ -187,82 +175,29 @@
     cursor: pointer;
   }
 
-  .palettes {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 10px;
-  }
-
-  /* D'un seul tenant, comme les strates du panneau Couches. */
-  .palette {
+  .defaults {
     display: flex;
-    height: 24px;
-  }
-
-  .palette.apart {
-    grid-column: 1 / -1;
     gap: 4px;
-    height: 26px;
   }
 
-  .palette button {
-    position: relative;
+  .defaults button {
     flex: 1;
+    height: 22px;
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
   }
 
-  .palette button:hover {
-    z-index: 1;
+  .defaults button:hover {
     outline: 1px solid var(--couleur-texte);
   }
 
-  .palette [aria-pressed='true'],
-  .palette button:focus-visible {
-    z-index: 1;
+  .defaults [aria-pressed='true'],
+  .defaults button:focus-visible {
     outline: 2px solid var(--couleur-texte);
     outline-offset: 1px;
   }
 
-  .palette button:focus-visible {
+  .defaults button:focus-visible {
     outline-color: var(--couleur-accent-texte);
-  }
-
-  /* À côté des neutres, dans la case qui reste. */
-  .code {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .code input {
-    flex: 1;
-    min-width: 0;
-    height: 24px;
-    padding: 0 7px;
-    border: 1px solid var(--couleur-filet-fort);
-    background: var(--couleur-surface);
-    color: inherit;
-    font-size: 12px;
-    user-select: text;
-  }
-
-  .toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    color: var(--couleur-accent-texte);
-    font-weight: 600;
-  }
-
-  .toggle:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  .wheel {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
   }
 
   @media (prefers-reduced-motion: reduce) {

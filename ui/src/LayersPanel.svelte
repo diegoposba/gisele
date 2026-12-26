@@ -13,6 +13,9 @@
     selected: number | null;
     /** Couche ou groupe dont on saisit le nom. */
     renaming: number | null;
+    /** Panneau Symbologie ouvert. */
+    styleOpen: boolean;
+    ontogglestyle: () => void;
     /** Clic sur la couleur d'une couche. */
     onstyle: (id: number) => void;
     onmenu: (id: number, x: number, y: number) => void;
@@ -22,6 +25,8 @@
     list,
     selected = $bindable(),
     renaming = $bindable(),
+    styleOpen,
+    ontogglestyle,
     onstyle,
     onmenu,
   }: Props = $props();
@@ -30,10 +35,16 @@
 <section class="panel" style:top="{PANEL_TOP}px" aria-labelledby="layers-title">
   <header>
     <h2 id="layers-title">{m.layers_title()}</h2>
-    <button aria-label={m.layers_add()} onclick={chooseLayers}>
-      <Icon name="couche-ajouter" />
-      <span class="tip" aria-hidden="true">{m.layers_add()}</span>
-    </button>
+    <div class="actions">
+      <button aria-label={m.layer_style()} aria-expanded={styleOpen} onclick={ontogglestyle}>
+        <Icon name="style" />
+        <span class="tip" aria-hidden="true">{m.layer_style()}</span>
+      </button>
+      <button aria-label={m.layers_add()} onclick={chooseLayers}>
+        <Icon name="couche-ajouter" />
+        <span class="tip" aria-hidden="true">{m.layers_add()}</span>
+      </button>
+    </div>
   </header>
   <!-- Seule cette partie défile : le fond de carte reste toujours en bas du panneau. -->
   {#if list.layers.length}
@@ -65,16 +76,22 @@
     padding: 13px 18px 9px;
   }
 
+  .actions {
+    display: flex;
+    gap: 2px;
+    margin-right: -8px;
+  }
+
   button {
     position: relative;
     display: grid;
     place-items: center;
     width: 36px;
     height: 36px;
-    margin-right: -8px;
   }
 
-  button:hover {
+  button:hover,
+  [aria-expanded='true'] {
     background: var(--couleur-retrait);
   }
 
