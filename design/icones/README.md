@@ -1,6 +1,6 @@
 # Icônes de Gisèle
 
-80 icônes de 20 × 20 px, dessinées pour Gisèle.
+81 icônes de 20 × 20 px, dessinées pour Gisèle.
 
 | Fichier | Rôle |
 |---|---|

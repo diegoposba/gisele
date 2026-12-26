@@ -1,6 +1,6 @@
 # Icônes de Gisèle
 
-Les 80 icônes sont dessinées et l'application les utilise. Ce document garde la liste et le rôle de chacune. Pour le reste, dans `design/icones/` :
+Les 81 icônes sont dessinées et l'application les utilise. Ce document garde la liste et le rôle de chacune. Pour le reste, dans `design/icones/` :
 
 - `catalogue.html` : les voir toutes, d'un double-clic
 - `ICON_ART_DIRECTION.md` : comment les dessiner. Elle remplace les réglages de trait donnés ici auparavant (bouts droits, angles vifs) : les icônes ont des bouts ronds
@@ -87,7 +87,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `dupliquer` | Dupliquer | B |
 | `opacite` | Opacité | B |
 | `style` | Symbologie | B |
-| `pipette` | Prendre une couleur à l'écran ; pas encore dessinée | B |
+| `pipette` | Prendre une couleur à l'écran | B |
 | `projection` | Système de coordonnées | B |
 | `annuler` | Annuler | B |
 | `retablir` | Rétablir | B |
