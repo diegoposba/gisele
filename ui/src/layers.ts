@@ -2,12 +2,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
+import type { LayerStyle } from './style';
 
 /** Mêmes champs que `LayerInfo`, dans src-tauri/src/layers.rs. */
 export type Layer = {
   id: number;
   name: string;
-  color: [number, number, number];
+  style: LayerStyle;
+  /** Aspect à l'ouverture du fichier. */
+  firstStyle: LayerStyle;
   kind: 'points' | 'lines' | 'polygons' | 'mixed';
   features: number;
   visible: boolean;
@@ -105,6 +108,16 @@ export function ungroup(id: number) {
 
 export function openGroup(id: number, open: boolean) {
   void invoke('open_group', { id, open });
+}
+
+/** « 55 % » en français, « 55% » en anglais. */
+export function formatPercent(percent: number): string {
+  const options = { style: 'percent', maximumFractionDigits: 0 } as const;
+  return (percent / 100).toLocaleString(getLocale(), options);
+}
+
+export function formatSize(pixels: number): string {
+  return `${pixels.toLocaleString(getLocale())} px`;
 }
 
 /** Sans `kind`, le fichier ne dit pas de quelles géométries il s'agit. */

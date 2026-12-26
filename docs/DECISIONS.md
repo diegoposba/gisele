@@ -99,7 +99,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Décision** : celle de Diego.
   - **Menus déroulants** dans la barre du haut, ouverts au survol : Projet, Couche, Sélection, Vue.
   - **Barre de raccourcis** plus étroite, cachée sous la barre du haut, dont un bord dépasse ; elle descend au survol. 12 emplacements en pointillés, en attendant les icônes de Diego. Elle est plus sombre que les panneaux en thème clair, plus claire en thème sombre, et ne recouvre ni le panneau Couches ni ceux de droite. Couleurs exactes à revoir.
-  - **Clic droit sur une couche** : menu classique (zoomer, symbologie, table, exporter). Un clic simple n'ouvre pas de panneau.
+  - **Clic droit sur une couche** : menu classique (zoomer, symbologie, table, exporter). Un clic simple n'ouvre pas de panneau, sauf sur la colonne de couleur (M2.8).
   - **Boîte à outils** en modal, avec recherche : taper au clavier hors d'un champ de texte suffit à l'ouvrir, comme dans FME. Elle a aussi son raccourci dans la barre.
   - **Réglages d'un outil** (tampon, intersection) : en modal aussi. À l'essai : un panneau à droite les remplacera si Diego n'est pas convaincu.
   - **Table attributaire** : sort du bas, sur la carte. Tout le reste s'ouvre en panneau.
@@ -109,7 +109,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Petite fenêtre : le dernier emplacement devient un bouton à trois points, qui déroule vers le bas les icônes qui ne tiennent pas.
   - Panneaux de droite : les actions d'une couche passent par le clic droit, seule la symbologie ouvre un panneau. Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
   - Mention d'OpenStreetMap : en petit dans le coin bas gauche de la carte, et non dans la barre du bas ni dans un panneau. Ses règles demandent qu'elle soit visible sans clic et acceptent la forme courte « © OpenStreetMap ».
-  - Symbologie : panneau réduit, toujours ouvert en bas à droite, avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
+  - Symbologie : panneau réduit, toujours ouvert en haut à droite (d'abord prévu en bas, où il aurait couvert le zoom), avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
 - **Contenu choisi par Diego en M2.2** (même jour). Liste exacte dans `ui/src/menus.ts`.
   - Quatre menus : Projet, Vue, Couche, Panneau. Panneau remplace Sélection : la sélection passe par la barre de raccourcis.
   - Barre, dans l'ordre : Enregistrer, Ajouter une couche, Navigation, Sélectionner, Interroger une entité, Toolbox, Table d'attributs, Ajouter à la carte, Dashboards, Revenir en arrière, Revenir en avant, Rafraîchir. Sélectionner, Table, Ajouter à la carte et Dashboards déroulent un choix.
@@ -212,3 +212,18 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Conséquences** :
   - Mesuré en version finale, machine de Diego, avec les parcelles et les bâtiments du Cher (1,08 million de polygones) : 60 images par seconde avec les deux couches opaques, et 60 aussi avec les deux transparentes. Le délai entre le geste et l'image passe de 24 à 34 ms, sous le seuil de 50 ms.
   - Chaque couche transparente visible ajoute deux passes de dessin et partage une seule image à la taille de l'écran, libérée quand plus aucune couche n'est transparente.
+
+## D023. Symbologie simple (validée, 2026-12-26)
+- **Contexte** : régler l'aspect d'une couche sans quitter la carte des yeux, et sans la profusion de réglages de QGIS.
+- **Options** : pour la couleur, le sélecteur du système ou le nôtre ; pour le contour des polygones, une couleur à part ou celle de la couche assombrie.
+- **Décision** :
+  - Un panneau en haut à droite, qui suit la couche choisie. Il s'ouvre par un bouton en haut du panneau Couches, par le clic droit, par les menus Couche et Panneau, ou d'un clic sur la colonne de couleur. Il ne montre que ce qui sert à la couche : intérieur et contour des polygones, trait des lignes, point et contour des points. Une couche de géométries mélangées montre tout.
+  - Chaque réglage se voit tout de suite sur la carte. Il n'y a rien à valider ; un bouton rétablit l'aspect d'origine.
+  - Couleurs : un sélecteur demandé par Diego (un carré pour la nuance, une barre pour la teinte), les huit couleurs par défaut des couches, et un code que l'on écrit dans le champ. La pipette du navigateur n'apparaît que là où elle existe, donc sans doute pas sur Mac. Le sélecteur du système change avec la machine.
+  - Essayés puis retirés à la demande de Diego : un cercle colorimétrique, et les palettes progressives, qui ne servent qu'avec une discrétisation (M3).
+  - Le contour des polygones suit la couleur de la couche, assombrie, tant qu'on n'en choisit pas une autre.
+  - Deux opacités, avec l'accord de Diego : celle de l'intérieur des polygones, dans ce panneau, et celle de la couche entière, dans la liste.
+  - Le style est un seul bloc de réglages (`LayerStyle`, dans `gisele-core`), envoyé en entier à chaque changement. Rust vérifie les bornes et calcule le contour assorti. Une copie de couche garde le style de l'original.
+- **Conséquences** :
+  - Un trait épais couvre bien plus de pixels qu'un trait fin. Avec les 690 890 parcelles et un contour de 10 px, le dessin montait à 32 ms. Le moteur compte maintenant la surface des traits et des points dans le travail d'une image, et accepte une version plus simple sous un trait épais. Mesuré hors fenêtre, en 1920 × 1080, sur la machine de Diego : 13 ms au plus en 2D comme en 3D, et 8 ms avec l'aspect d'origine. Au plus 1 % des pixels diffèrent nettement du dessin exact.
+  - Pas de tirets, ni d'autres formes de points, ni de réglages avancés : le grand panneau prévu par D015 viendra avec les cartes thématiques (M3).

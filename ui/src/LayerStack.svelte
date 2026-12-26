@@ -12,9 +12,11 @@
     selected: number | null;
     /** Couche ou groupe dont on saisit le nom. */
     renaming: number | null;
+    /** Clic sur la couleur d'une couche. */
+    onstyle: (id: number) => void;
     onmenu: (id: number, x: number, y: number) => void;
   };
-  let { list, selected = $bindable(), renaming = $bindable(), onmenu }: Props = $props();
+  let { list, selected = $bindable(), renaming = $bindable(), onstyle, onmenu }: Props = $props();
 
   /** En dessous, c'est un clic un peu tremblé, pas un déplacement. */
   const THRESHOLD = 4;
@@ -191,6 +193,7 @@
           held={isHeld(rank)}
           shift={shift(rank)}
           onselect={() => (selected = line.id)}
+          onstyle={() => onstyle(line.id)}
           onmenu={(x, y) => onmenu(line.id, x, y)}
           onkeydown={(event) => shortcut(event, rank)}
           onrenamed={(name, refocus) => renamed(line.id, name, refocus)}

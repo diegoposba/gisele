@@ -18,7 +18,7 @@ struct View {
 
 struct Paint {
     color: vec4<f32>,
-    // Liseré des points.
+    // Contour des points.
     ring: vec4<f32>,
     // Épaisseur d'un trait ou diamètre d'un point.
     size: f32,

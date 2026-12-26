@@ -10,6 +10,7 @@ use std::thread;
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::{GeometryKind, VectorData};
 use gisele_core::projection::Projection;
+use gisele_core::style::LayerStyle;
 use gisele_io::{
     Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table, without_companions,
 };
@@ -39,7 +40,9 @@ const COLORS: [[u8; 3]; 8] = [
 pub struct LayerInfo {
     pub id: u32,
     pub name: String,
-    pub color: [u8; 3],
+    pub style: LayerStyle,
+    /// Aspect à l'ouverture du fichier, pour y revenir.
+    pub first_style: LayerStyle,
     pub kind: GeometryKind,
     pub features: usize,
     pub visible: bool,
@@ -233,6 +236,10 @@ impl Layers {
     /// `opacity` : en pour cent.
     pub fn set_opacity(&self, app: &AppHandle, id: u32, opacity: u8) {
         self.change(app, |list| list.set_opacity(id, opacity));
+    }
+
+    pub fn set_style(&self, app: &AppHandle, id: u32, style: LayerStyle) {
+        self.change(app, |list| list.set_style(id, style));
     }
 
     /// Ajoute une couche à un groupe.
@@ -505,12 +512,13 @@ fn add(
         }
     };
     let UnplacedFile { id, name, data, .. } = file;
-    let color = COLORS[id as usize % COLORS.len()];
+    let style = LayerStyle::new(COLORS[id as usize % COLORS.len()]);
     layers.change(app, |list| {
         list.layers.push(LayerInfo {
             id,
             name,
-            color,
+            style,
+            first_style: style,
             kind: data.kind()?,
             features: data.features,
             visible: true,
@@ -521,7 +529,7 @@ fn add(
             data,
         });
         app.state::<MapView>()
-            .send(Message::AddLayer { id, color, mesh });
+            .send(Message::AddLayer { id, style, mesh });
         Some(id)
     })
 }
@@ -544,7 +552,8 @@ pub mod tests {
         LayerInfo {
             id,
             name: name.into(),
-            color: COLORS[0],
+            style: LayerStyle::new(COLORS[0]),
+            first_style: LayerStyle::new(COLORS[0]),
             kind: GeometryKind::Polygons,
             features: 151,
             visible: true,
@@ -623,7 +632,10 @@ pub mod tests {
                 path: PathBuf::new(),
             }],
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","color":[213,149,48],"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"offMap":false}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}]}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"offMap":false}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}]}"#;
+        // Le détail d'un style est figé dans gisele-core.
+        let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
+        let expected = expected.replace("STYLE", &style);
         assert_eq!(serde_json::to_string(&list).unwrap(), expected);
     }
 }

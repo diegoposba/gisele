@@ -38,15 +38,18 @@ export type Context = {
   selected: Layer | undefined;
   is3d: boolean;
   layersOpen: boolean;
+  styleOpen: boolean;
   preferencesOpen: boolean;
   shortcutsPinned: boolean;
   toggleLayers: () => void;
+  toggleStyle: () => void;
   togglePreferences: () => void;
   togglePin: () => void;
   duplicate: (layer: Layer) => void;
   rename: (id: number) => void;
   /** Crée un groupe autour d'une couche, et demande son nom. */
   wrap: (layer: Layer) => void;
+  openStyle: (layer: Layer) => void;
   chooseMapCrs: () => void;
   chooseLayerCrs: (layer: Layer) => void;
 };
@@ -106,7 +109,12 @@ export function mainMenus(context: Context): MenuContent[] {
       groups: [
         { items: [{ text: m.layer_import(), run: chooseLayers }, later(m.layer_export())] },
         { items: [{ text: m.layer_duplicate_one(), run: onLayer(selected, context.duplicate) }] },
-        { items: [later(m.layer_style()), later(m.layer_table())] },
+        {
+          items: [
+            { text: m.layer_style(), run: onLayer(selected, context.openStyle) },
+            later(m.layer_table()),
+          ],
+        },
         { items: [{ text: m.layer_crs_menu(), run: onLayer(selected, context.chooseLayerCrs) }] },
       ],
     },
@@ -117,6 +125,7 @@ export function mainMenus(context: Context): MenuContent[] {
         {
           items: [
             { text: m.layers_title(), checked: context.layersOpen, run: context.toggleLayers },
+            { text: m.layer_style(), checked: context.styleOpen, run: context.toggleStyle },
             later(m.toolbox_title()),
             {
               text: m.shortcuts_pin(),
@@ -185,7 +194,7 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
 
 /** Menu du clic droit sur une couche. */
 export function layerMenu(layer: Layer, context: Context): Group[] {
-  const { duplicate, rename, chooseLayerCrs } = context;
+  const { duplicate, rename, openStyle, chooseLayerCrs } = context;
   return [
     {
       items: [
@@ -195,7 +204,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     },
     {
       items: [
-        later(m.layer_style()),
+        { text: m.layer_style(), run: () => openStyle(layer) },
         later(m.layer_table()),
         { text: m.layer_crs(), run: () => chooseLayerCrs(layer) },
       ],

@@ -1,4 +1,4 @@
-// Les 80 icônes, dans l'ordre du cahier des charges. Le nom est celui du fichier SVG.
+// Les 81 icônes, dans l'ordre du cahier des charges. Le nom est celui du fichier SVG.
 // Priorité A ou B ; vide pour celles qui ne figurent que dans la barre de raccourcis.
 const icone = (nom, role, priorite, idee) => ({ nom, role, priorite, idee });
 
@@ -66,6 +66,12 @@ export const groupes = [
       icone('dupliquer', 'Dupliquer', 'B', 'Un losange plein et son double, creux.'),
       icone('opacite', 'Opacité', 'B', 'Un disque plein qui se défait en perles.'),
       icone('style', 'Symbologie', 'B', 'Un pinceau chargé.'),
+      icone(
+        'pipette',
+        'Prendre une couleur à l’écran',
+        'B',
+        'Une poire pleine, une goutte à la pointe.',
+      ),
       icone('projection', 'Système de coordonnées', 'B', 'Un globe, deux méridiens, l’équateur.'),
       icone('annuler', 'Annuler', 'B', 'Une flèche qui s’enroule vers la gauche.'),
       icone('retablir', 'Rétablir', 'B', 'La même, vers la droite.'),

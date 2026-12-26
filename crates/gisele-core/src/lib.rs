@@ -5,6 +5,7 @@ pub mod camera;
 pub mod crs;
 pub mod layer;
 pub mod projection;
+pub mod style;
 pub mod tile;
 mod wkt;
 

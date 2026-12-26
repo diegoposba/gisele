@@ -6,16 +6,18 @@ import type { BasemapId } from './basemaps';
 export const PANEL_TOP = 84;
 /** Vide laissé autour des données quand la carte se cadre dessus. */
 const FIT_MARGIN = 40;
-/** Ce que le panneau Couches couvre à gauche, avec sa marge. */
-const LAYERS_WIDTH = 336;
+/** Ce qu'un panneau couvre sur un côté, avec sa marge. */
+const PANEL_WIDTH = 336;
 /** Ce que la barre d'état couvre en bas. */
 const COVERED_BOTTOM = 29;
 
-let coveredLeft = LAYERS_WIDTH;
+let coveredLeft = PANEL_WIDTH;
+let coveredRight = 0;
 
-/** À appeler quand le panneau Couches s'ouvre ou se ferme : le centre de la carte visible change. */
-export function setLayersPanel(open: boolean) {
-  coveredLeft = open ? LAYERS_WIDTH : 0;
+/** À appeler quand un panneau s'ouvre ou se ferme : le centre de la carte visible change. */
+export function setPanels(left: boolean, right: boolean) {
+  coveredLeft = left ? PANEL_WIDTH : 0;
+  coveredRight = right ? PANEL_WIDTH : 0;
 }
 
 let gesture = { dx: 0, dy: 0, zoom: 0, x: 0, y: 0 };
@@ -67,7 +69,7 @@ export function flush() {
 /** Centre de la partie visible de la carte, entre les panneaux. */
 function visibleCenter(): [number, number] {
   return [
-    (coveredLeft + window.innerWidth) / 2,
+    (coveredLeft + window.innerWidth - coveredRight) / 2,
     (PANEL_TOP + window.innerHeight - COVERED_BOTTOM) / 2,
   ];
 }
@@ -145,7 +147,7 @@ export function showLayers(ids: number[]) {
   const area = [
     coveredLeft + FIT_MARGIN,
     PANEL_TOP + FIT_MARGIN,
-    window.innerWidth - FIT_MARGIN,
+    window.innerWidth - coveredRight - FIT_MARGIN,
     window.innerHeight - COVERED_BOTTOM - FIT_MARGIN,
   ];
   void invoke('show_layers', { ids, area });
