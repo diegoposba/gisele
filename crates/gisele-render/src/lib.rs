@@ -22,13 +22,14 @@ use veil::Veil;
 
 pub use mesh::LayerMesh;
 pub use tiles::TileFilter;
-pub use vector::DrawnLayer;
+pub use vector::{Chosen, DrawnLayer};
 
 /// Couleur de la carte vide, en sRGB 8 bits, selon le thème.
 pub const BACKGROUND: [u8; 3] = [233, 228, 216];
 pub const DARK_BACKGROUND: [u8; 3] = [48, 42, 37];
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Profondeur, pour les volumes, et pochoir, pour l'entité choisie.
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
 /// Ce que le moteur doit dessiner. Les positions sont locales : voir `gisele_core::camera`.
 #[derive(Debug, Clone, Copy)]
@@ -42,6 +43,7 @@ pub struct Scene<'a> {
     pub ground: &'a GroundView,
     /// Couches vecteur, de bas en haut.
     pub layers: &'a [DrawnLayer],
+    pub chosen: Option<Chosen>,
     pub blocks: &'a [LocalBlock],
 }
 
@@ -71,7 +73,8 @@ fn view_group(
     })
 }
 
-/// Commence à dessiner dans `view`. La profondeur, qui ne sert qu'aux volumes, repart de zéro.
+/// Commence à dessiner dans `view`. La profondeur, qui ne sert qu'aux volumes, et le pochoir
+/// repartent de zéro.
 fn begin_pass<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
@@ -95,7 +98,10 @@ fn begin_pass<'a>(
                 load: wgpu::LoadOp::Clear(1.0),
                 store: wgpu::StoreOp::Discard,
             }),
-            stencil_ops: None,
+            stencil_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0),
+                store: wgpu::StoreOp::Discard,
+            }),
         }),
         timestamp_writes: None,
         occlusion_query_set: None,
@@ -210,8 +216,14 @@ impl Renderer {
             .collect();
         queue.write_buffer(&self.matrix, 0, &matrix);
         self.tiles.prepare(device, queue, scene.tiles, scene.filter);
-        self.vectors
-            .prepare(device, queue, &matrix, scene.ground, scene.layers);
+        self.vectors.prepare(
+            device,
+            queue,
+            &matrix,
+            scene.ground,
+            scene.layers,
+            scene.chosen,
+        );
         self.blocks.prepare(device, queue, scene.blocks);
         let size = view.texture().size();
         let depth = self.depth_view(device, size);

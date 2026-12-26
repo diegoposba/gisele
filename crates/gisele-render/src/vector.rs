@@ -24,6 +24,8 @@ const TOLERANCES: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
 /// Triangles que la plus modeste des cartes graphiques visées dessine en une image, soixante
 /// fois par seconde.
 const MAX_WORK: f64 = 3e6;
+/// Valeur du pochoir là où l'entité choisie est découpée ; zéro ailleurs.
+const CUT: u32 = 1;
 
 /// Couche à dessiner.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,6 +34,17 @@ pub struct DrawnLayer {
     pub style: LayerStyle,
     /// En pour cent, pour la couche entière. À 100, elle garde ses propres transparences.
     pub opacity: u8,
+}
+
+/// Entité à montrer autrement que le reste de sa couche. Elle y prend la place de l'originale,
+/// avec la même opacité de couche.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chosen {
+    /// Couche où elle se trouve.
+    pub layer: u32,
+    /// Couche qui ne contient qu'elle.
+    pub id: u32,
+    pub style: LayerStyle,
 }
 
 /// Ce que chaque réglage de couleur sert à peindre, dans l'ordre du dessin.
@@ -375,6 +388,8 @@ impl Shown {
 
 pub struct VectorLayers {
     fill: wgpu::RenderPipeline,
+    /// Découpe un polygone dans le pochoir, sans rien peindre.
+    stencil: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     point: wgpu::RenderPipeline,
     view_layout: wgpu::BindGroupLayout,
@@ -388,6 +403,7 @@ pub struct VectorLayers {
     next_geometry: u32,
     /// Couches à dessiner, de bas en haut, et leurs maillages à l'écran.
     order: Vec<(DrawnLayer, Vec<Shown>)>,
+    chosen: Option<(Chosen, Vec<Shown>)>,
 }
 
 impl VectorLayers {
@@ -420,7 +436,7 @@ impl VectorLayers {
             ],
             immediate_size: 0,
         });
-        let pipeline = |vertex, fragment, topology, buffers: &[_]| {
+        let pipeline = |vertex, fragment, topology, buffers: &[_], stencil, write_mask| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vertex),
                 layout: Some(&layout),
@@ -439,7 +455,12 @@ impl VectorLayers {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: Some(false),
                     depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: Default::default(),
+                    stencil: wgpu::StencilState {
+                        front: stencil,
+                        back: stencil,
+                        read_mask: 0xff,
+                        write_mask: 0xff,
+                    },
                     bias: Default::default(),
                 }),
                 multisample: Default::default(),
@@ -450,7 +471,7 @@ impl VectorLayers {
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask,
                     })],
                 }),
                 multiview_mask: None,
@@ -470,11 +491,35 @@ impl VectorLayers {
             wgpu::PrimitiveTopology::TriangleList,
             wgpu::PrimitiveTopology::TriangleStrip,
         );
+        let (ignore, all) = (wgpu::StencilFaceState::IGNORE, wgpu::ColorWrites::ALL);
+        let cut = wgpu::StencilFaceState {
+            pass_op: wgpu::StencilOperation::Replace,
+            ..ignore
+        };
+        let inside = wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::Equal,
+            ..ignore
+        };
         let (views, view_group) = uniforms(device, &view_layout, VIEW_SIZE, 4);
         Self {
-            fill: pipeline("vs_fill", "fs_fill", list, &[places(each)]),
-            line: pipeline("vs_line", "fs_line", list, &[]),
-            point: pipeline("vs_point", "fs_point", strip, &[places(shared)]),
+            fill: pipeline("vs_fill", "fs_fill", list, &[places(each)], inside, all),
+            stencil: pipeline(
+                "vs_fill",
+                "fs_fill",
+                list,
+                &[places(each)],
+                cut,
+                wgpu::ColorWrites::empty(),
+            ),
+            line: pipeline("vs_line", "fs_line", list, &[], ignore, all),
+            point: pipeline(
+                "vs_point",
+                "fs_point",
+                strip,
+                &[places(shared)],
+                ignore,
+                all,
+            ),
             view_layout,
             paint_layout,
             strokes_layout,
@@ -484,6 +529,7 @@ impl VectorLayers {
             geometries: HashMap::new(),
             next_geometry: 0,
             order: Vec::new(),
+            chosen: None,
         }
     }
 
@@ -550,6 +596,7 @@ impl VectorLayers {
         matrix: &[u8],
         ground: &GroundView,
         layers: &[DrawnLayer],
+        chosen: Option<Chosen>,
     ) {
         for tolerance in TOLERANCES {
             let known = layers.iter().filter_map(|layer| {
@@ -561,11 +608,18 @@ impl VectorLayers {
             let work = |(layer, shown): &(DrawnLayer, Vec<Shown>)| -> f64 {
                 shown.iter().map(|shown| shown.work(&layer.style)).sum()
             };
+            // Une seule entité : son travail ne compte pas.
+            self.chosen = chosen.and_then(|chosen| {
+                let geometry = &self.geometries[&self.layers.get(&chosen.id)?.geometry];
+                Some((chosen, geometry.shown(ground, &chosen.style, tolerance)))
+            });
             if self.order.iter().map(work).sum::<f64>() <= MAX_WORK {
                 break;
             }
         }
-        for DrawnLayer { id, style, .. } in layers {
+        let styles = layers.iter().map(|layer| (&layer.id, &layer.style));
+        let chosen = chosen.iter().map(|chosen| (&chosen.id, &chosen.style));
+        for (id, style) in styles.chain(chosen) {
             let Some(layer) = self.layers.get(id) else {
                 continue;
             };
@@ -605,39 +659,77 @@ impl VectorLayers {
     /// Dessine des couches, désignées par leur rang dans [`Self::opacities`], sans tenir compte
     /// de leur opacité.
     pub fn draw(&self, pass: &mut wgpu::RenderPass, ranks: Range<usize>) {
-        for (drawn, shown) in &self.order[ranks] {
-            let layer = &self.layers[&drawn.id];
-            let packets = &self.geometries[&layer.geometry].packets;
-            let parts = PARTS.iter().enumerate();
-            for (i, part) in parts.filter(|(_, part)| part.is_seen(&drawn.style)) {
-                let mut shown = shown
-                    .iter()
-                    .filter(|shown| shown.kind == part.kind())
-                    .peekable();
-                if shown.peek().is_none() {
-                    continue;
-                }
-                pass.set_pipeline(match part {
-                    Part::Fill => &self.fill,
-                    Part::Outline | Part::Line => &self.line,
-                    Part::Point => &self.point,
-                });
-                pass.set_bind_group(1, &layer.paint_group, &[i as u32 * UNIFORM_STEP as u32]);
-                let (mut copy, mut packet) = (None, None);
-                for Shown {
-                    mesh, copy: turn, ..
-                } in shown
-                {
-                    // Changer de réglage coûte plus cher que dessiner.
-                    if copy.replace(*turn) != Some(*turn) {
-                        pass.set_bind_group(0, &self.view_group, &[turn * UNIFORM_STEP as u32]);
-                    }
-                    if packet.replace(mesh.packet) != Some(mesh.packet) {
-                        packets[mesh.packet].bind(pass, *part);
-                    }
-                    mesh.draw(pass, *part);
-                }
+        for (layer, shown) in &self.order[ranks] {
+            let chosen = self.chosen.as_ref();
+            let Some((chosen, own)) = chosen.filter(|(chosen, _)| chosen.layer == layer.id) else {
+                self.draw_parts(pass, layer.id, &layer.style, shown);
+                continue;
+            };
+            // L'intérieur de la couche s'arrête au bord de l'entité choisie : le sien n'est pas
+            // posé par-dessus un autre, et le fond se voit autant qu'ailleurs.
+            let cut = |pass: &mut wgpu::RenderPass, reference| {
+                pass.set_stencil_reference(reference);
+                self.draw_part(pass, chosen.id, own, Part::Fill, &self.stencil);
+            };
+            cut(pass, CUT);
+            pass.set_stencil_reference(0);
+            self.draw_parts(pass, layer.id, &layer.style, shown);
+            pass.set_stencil_reference(CUT);
+            // Un trait ou un point est opaque : il recouvre l'original.
+            self.draw_parts(pass, chosen.id, &chosen.style, own);
+            cut(pass, 0);
+        }
+    }
+
+    fn draw_parts(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        id: u32,
+        style: &LayerStyle,
+        shown: &[Shown],
+    ) {
+        for part in PARTS.into_iter().filter(|part| part.is_seen(style)) {
+            let pipeline = match part {
+                Part::Fill => &self.fill,
+                Part::Outline | Part::Line => &self.line,
+                Part::Point => &self.point,
+            };
+            self.draw_part(pass, id, shown, part, pipeline);
+        }
+    }
+
+    fn draw_part(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        id: u32,
+        shown: &[Shown],
+        part: Part,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        let mut shown = shown
+            .iter()
+            .filter(|shown| shown.kind == part.kind())
+            .peekable();
+        if shown.peek().is_none() {
+            return;
+        }
+        let layer = &self.layers[&id];
+        let packets = &self.geometries[&layer.geometry].packets;
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, &layer.paint_group, &[part as u32 * UNIFORM_STEP as u32]);
+        let (mut copy, mut packet) = (None, None);
+        for Shown {
+            mesh, copy: turn, ..
+        } in shown
+        {
+            // Changer de réglage coûte plus cher que dessiner.
+            if copy.replace(*turn) != Some(*turn) {
+                pass.set_bind_group(0, &self.view_group, &[turn * UNIFORM_STEP as u32]);
             }
+            if packet.replace(mesh.packet) != Some(mesh.packet) {
+                packets[mesh.packet].bind(pass, part);
+            }
+            mesh.draw(pass, part);
         }
     }
 }

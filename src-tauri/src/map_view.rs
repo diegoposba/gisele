@@ -19,7 +19,7 @@ use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileShapes};
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
 use gisele_render::{
-    BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
+    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
@@ -41,7 +41,7 @@ const DEMO_BEARING: f64 = -0.4;
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 /// Temps passé à envoyer des couches à la carte graphique, sur chaque image.
 const UPLOAD_BUDGET: Duration = Duration::from_millis(6);
-/// Couche ajoutée pour montrer l'entité choisie. Aucune vraie couche n'atteint cet identifiant.
+/// Couche qui ne contient que l'entité choisie. Aucune vraie couche n'atteint cet identifiant.
 const HIGHLIGHT: u32 = u32::MAX;
 /// Intervalle minimal entre deux envois de mesures à l'interface.
 const STATS_INTERVAL: Duration = Duration::from_millis(100);
@@ -362,21 +362,20 @@ impl MapState {
     /// Couches à dessiner, de bas en haut.
     fn drawn_layers(&self) -> Vec<DrawnLayer> {
         let layers = self.layers.iter();
-        let mut drawn: Vec<DrawnLayer> = layers
-            .filter(|layer| layer.is_seen())
-            .map(|layer| layer.drawn)
-            .collect();
-        let chosen = self.selection.as_ref().map(|selection| selection.layer);
-        if let Some(rank) = drawn.iter().position(|layer| Some(layer.id) == chosen) {
-            // Juste au-dessus de sa couche : elle ne voile pas les couches du dessus.
-            let shown = DrawnLayer {
-                id: HIGHLIGHT,
-                style: highlight(&drawn[rank].style),
-                opacity: 100,
-            };
-            drawn.insert(rank + 1, shown);
-        }
-        drawn
+        let seen = layers.filter(|layer| layer.is_seen());
+        seen.map(|layer| layer.drawn).collect()
+    }
+
+    /// Entité choisie, à dessiner à la place de l'originale.
+    fn chosen(&self) -> Option<Chosen> {
+        let selection = self.selection.as_ref()?;
+        let mut layers = self.layers.iter();
+        let layer = layers.find(|layer| layer.drawn.id == selection.layer)?;
+        Some(Chosen {
+            layer: selection.layer,
+            id: HIGHLIGHT,
+            style: highlight(&layer.drawn.style),
+        })
     }
 
     /// Oublie l'entité choisie.
@@ -803,6 +802,7 @@ fn run(
             tiles: &tiles,
             ground: &map.camera.ground_view(map.view),
             layers: &map.drawn_layers(),
+            chosen: map.chosen(),
             blocks: &map.camera.local_blocks(&map.blocks),
         };
         renderer.render(&device, &queue, &view, &scene);
@@ -1066,29 +1066,29 @@ mod tests {
             visible,
             opacity: 100,
         };
-        for id in [4, 5] {
-            let mesh = mesh();
-            map.apply(Message::AddLayer { id, style, mesh }, |_| {});
-        }
+        map.apply(
+            Message::AddLayer {
+                id: 4,
+                style,
+                mesh: mesh(),
+            },
+            |_| {},
+        );
         let place = Projection::WebMercator.to_world(179.0, -17.0);
         let select = |map: &mut MapState, layer| {
             let mesh = mesh();
             map.apply(Message::Select { layer, place, mesh }, |_| {});
         };
-        let ids = |map: &MapState| -> Vec<u32> {
-            map.drawn_layers().iter().map(|layer| layer.id).collect()
-        };
         assert_eq!(map.anchor(), None);
         select(&mut map, 7);
         assert_eq!(map.anchor(), None, "couche retirée entre-temps");
         select(&mut map, 4);
-        assert_eq!(ids(&map), [4, HIGHLIGHT, 5], "sous la couche du dessus");
-        map.apply(Message::RemoveLayer(5), |_| {});
+        assert_eq!(map.chosen().map(|chosen| chosen.layer), Some(4));
 
         // Elle suit l'aspect de sa couche.
         style.point_size = 20.0;
         map.apply(Message::ArrangeLayers(vec![placed(true, style)]), |_| {});
-        assert!(map.drawn_layers()[1].style.point_size > 20.0);
+        assert_eq!(map.chosen().unwrap().style.point_size, 20.0);
 
         // La fiche reste sur l'entité, même quand la vue passe le 180e méridien.
         map.camera.zoom = 4.0;
@@ -1123,7 +1123,7 @@ mod tests {
             Message::ArrangeLayers(vec![placed(false, style)]),
             &mut note,
         );
-        assert!(map.anchor().is_none() && ids(&map).is_empty());
+        assert!(map.anchor().is_none() && map.chosen().is_none());
         map.apply(Message::ArrangeLayers(vec![placed(true, style)]), &mut note);
         assert_eq!(removed, [HIGHLIGHT]);
         for message in [

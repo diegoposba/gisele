@@ -13,14 +13,11 @@ use crate::map_view::{MapView, Message};
 /// Couleurs de `design/tokens.css`, `selection` et `selection-contour`, dans les deux thèmes.
 const COLOR: [u8; 3] = [0xe9, 0x1e, 0x87];
 const OUTLINE: [u8; 3] = [0x91, 0x0e, 0x52];
-/// Opacité de l'intérieur d'un polygone, en pour cent : la couleur de la couche, dessous, ne doit
-/// plus se voir, mais le fond de carte encore un peu.
-const FILL_OPACITY: u8 = 75;
-/// Contour le plus fin, en pixels.
+/// Contour le plus fin, en pixels : il recouvre celui de la couche, et se voit entre ses voisins.
 const OUTLINE_WIDTH: f32 = 1.5;
-/// Ce qu'un trait et un point gagnent en taille, en pixels.
-const LINE_GROWTH: f32 = 1.5;
-const POINT_GROWTH: f32 = 5.0;
+/// Opacité de l'intérieur, au moins, en pour cent : sinon, rien ne montrerait l'entité choisie
+/// dans une couche de contours seuls.
+const FILL_OPACITY: u8 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Hit {
@@ -38,7 +35,7 @@ pub struct Picked {
     pub hits: Vec<Hit>,
 }
 
-/// Aspect de l'entité choisie, d'après celui de sa couche. Elle est dessinée juste au-dessus.
+/// Aspect de l'entité choisie : celui de sa couche, dans d'autres couleurs.
 pub fn highlight(style: &LayerStyle) -> LayerStyle {
     LayerStyle {
         color: COLOR,
@@ -46,10 +43,10 @@ pub fn highlight(style: &LayerStyle) -> LayerStyle {
         outline: OUTLINE,
         outline_matched: false,
         outline_width: style.outline_width.max(OUTLINE_WIDTH),
-        line_width: style.line_width + LINE_GROWTH,
-        point_size: style.point_size + POINT_GROWTH,
-        ring: OUTLINE,
+        // Le blanc des points à l'ouverture d'une couche.
+        ring: LayerStyle::new(COLOR).ring,
         ring_width: style.ring_width.max(OUTLINE_WIDTH),
+        ..*style
     }
 }
 
@@ -172,17 +169,24 @@ mod tests {
         assert_eq!(serde_json::to_string(&picked).unwrap(), expected);
     }
 
-    /// Sinon, l'aspect d'origine dépasserait autour de l'entité choisie.
+    /// Trait et point recouvrent l'original ; l'intérieur garde sa transparence.
     #[test]
-    fn the_chosen_feature_covers_its_former_look() {
-        let mut bold = LayerStyle::new([0; 3]);
-        (bold.fill_opacity, bold.outline_width, bold.ring_width) = (100, 10.0, 6.0);
-        for style in [LayerStyle::new([0; 3]), bold] {
-            let shown = highlight(&style);
-            assert!(shown.fill_opacity >= style.fill_opacity);
-            assert!(shown.outline_width >= style.outline_width);
-            assert!(shown.line_width > style.line_width);
-            assert!(shown.point_size > style.point_size && shown.ring_width >= style.ring_width);
-        }
+    fn the_chosen_feature_keeps_the_shape_of_its_layer() {
+        let style = LayerStyle::new([0; 3]);
+        let shown = highlight(&style);
+        assert_eq!(shown.fill_opacity, style.fill_opacity);
+        assert_eq!(shown.line_width, style.line_width);
+        assert_eq!(
+            (shown.point_size, shown.ring_width, shown.ring),
+            (style.point_size, style.ring_width, style.ring)
+        );
+        assert_ne!(shown.color, style.color);
+        let hollow = LayerStyle {
+            fill_opacity: 0,
+            outline_width: 0.0,
+            ..style
+        };
+        let shown = highlight(&hollow);
+        assert!(shown.fill_opacity > 0 && shown.outline_width > 0.0);
     }
 }
