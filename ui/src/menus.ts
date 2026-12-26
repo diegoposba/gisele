@@ -38,9 +38,11 @@ export type Context = {
   selected: Layer | undefined;
   is3d: boolean;
   layersOpen: boolean;
+  styleOpen: boolean;
   preferencesOpen: boolean;
   shortcutsPinned: boolean;
   toggleLayers: () => void;
+  toggleStyle: () => void;
   togglePreferences: () => void;
   togglePin: () => void;
   duplicate: (layer: Layer) => void;
@@ -123,6 +125,7 @@ export function mainMenus(context: Context): MenuContent[] {
         {
           items: [
             { text: m.layers_title(), checked: context.layersOpen, run: context.toggleLayers },
+            { text: m.layer_style(), checked: context.styleOpen, run: context.toggleStyle },
             later(m.toolbox_title()),
             {
               text: m.shortcuts_pin(),

@@ -73,9 +73,11 @@
     selected,
     is3d: stats?.is3d ?? false,
     layersOpen,
+    styleOpen,
     preferencesOpen,
     shortcutsPinned,
     toggleLayers: () => (layersOpen = !layersOpen),
+    toggleStyle: () => (styleOpen = !styleOpen),
     togglePreferences: () => (preferencesOpen = !preferencesOpen),
     togglePin,
     duplicate,
@@ -113,7 +115,7 @@
   }
 
   /** Un second clic sur la couleur d'une couche referme le panneau. */
-  function toggleStyle(id: number) {
+  function toggleStyleOf(id: number) {
     styleOpen = !styleOpen || selectedId !== id;
     selectedId = id;
   }
@@ -240,7 +242,7 @@
       list={layerList}
       bind:selected={selectedId}
       bind:renaming={renamingId}
-      onstyle={toggleStyle}
+      onstyle={toggleStyleOf}
       onmenu={openLayerMenu}
     />
   {/if}

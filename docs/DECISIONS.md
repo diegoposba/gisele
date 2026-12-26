@@ -217,7 +217,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Contexte** : régler l'aspect d'une couche sans quitter la carte des yeux, et sans la profusion de réglages de QGIS.
 - **Options** : pour la couleur, le sélecteur du système ou le nôtre ; pour le contour des polygones, une couleur à part ou celle de la couche assombrie.
 - **Décision** :
-  - Un panneau en haut à droite, qui suit la couche choisie. Il s'ouvre par le clic droit, par le menu Couche, ou d'un clic sur la colonne de couleur, à l'essai. Il ne montre que ce qui sert à la couche : intérieur et contour des polygones, trait des lignes, point et contour des points. Une couche de géométries mélangées montre tout.
+  - Un panneau en haut à droite, qui suit la couche choisie. Il s'ouvre par le clic droit, par les menus Couche et Panneau, ou d'un clic sur la colonne de couleur, à l'essai. Il ne montre que ce qui sert à la couche : intérieur et contour des polygones, trait des lignes, point et contour des points. Une couche de géométries mélangées montre tout.
   - Chaque réglage se voit tout de suite sur la carte. Il n'y a rien à valider ; un bouton rétablit l'aspect d'origine.
   - Couleurs : les palettes de Gisèle et des neutres d'abord, puis un code et un cercle colorimétrique que l'on déplie, demandé par Diego. Le sélecteur du système change avec la machine et n'a pas nos palettes.
   - Le contour des polygones suit la couleur de la couche, assombrie, tant qu'on n'en choisit pas une autre.
