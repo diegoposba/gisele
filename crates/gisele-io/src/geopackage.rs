@@ -3,13 +3,14 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gisele_core::crs::Crs;
 use gisele_core::layer::{GeometryKind, VectorData};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
+use crate::attributes::{Attributes, Field, Value};
 use crate::vector::{Dataset, ReadError, Table};
 use crate::wkb;
 
@@ -147,18 +148,110 @@ pub fn read(path: &Path, table: &Table) -> Result<Dataset, ReadError> {
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let mut data = VectorData::default();
-    let query = format!("SELECT {} FROM {}", quoted(&column), quoted(&table.name));
+    let mut rows_read = Rows {
+        path: path.to_owned(),
+        table: table.name.clone(),
+        geometry: column.clone(),
+        key: key(&base, &table.name)?,
+        ids: Vec::new(),
+    };
+    let id = rows_read.key.as_deref().map_or("NULL".into(), quoted);
+    let (column, name) = (quoted(&column), quoted(&table.name));
+    let query = format!("SELECT {column}, {id} FROM {name}");
     let mut statement = base.prepare(&query)?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        data.features += 1;
         match row.get_ref(0)? {
             ValueRef::Null => {}
             ValueRef::Blob(bytes) => wkb::read(geometry(bytes)?, &mut data)?,
             _ => return Err(ReadError::Content),
         }
+        data.close_feature();
+        if rows_read.key.is_some() {
+            rows_read.ids.push(row.get(1)?);
+        }
     }
-    Dataset::new(data, find_crs(&base, srs)?)
+    Dataset::new(data, Attributes::Rows(rows_read), find_crs(&base, srs)?)
+}
+
+/// Colonne qui numérote les lignes. La norme l'impose aux tables, mais pas aux vues.
+fn key(base: &Connection, table: &str) -> Result<Option<String>, ReadError> {
+    let columns = columns(base, table)?;
+    let mut keys = columns.into_iter().filter(|column| column.key);
+    let first = keys.next().filter(|_| keys.next().is_none());
+    let integer = first.filter(|column| column.kind == "INTEGER");
+    Ok(integer.map(|column| column.name))
+}
+
+struct Column {
+    name: String,
+    /// Type déclaré, en majuscules.
+    kind: String,
+    key: bool,
+}
+
+fn columns(base: &Connection, table: &str) -> Result<Vec<Column>, ReadError> {
+    let mut statement = base.prepare("SELECT name, type, pk FROM pragma_table_info(?1)")?;
+    let columns = statement.query_map([table], |row| {
+        Ok(Column {
+            name: row.get(0)?,
+            kind: row.get::<_, String>(1)?.to_ascii_uppercase(),
+            key: row.get::<_, i64>(2)? > 0,
+        })
+    })?;
+    Ok(columns.collect::<Result<_, _>>()?)
+}
+
+/// Lignes d'une couche, à relire dans le fichier.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rows {
+    path: PathBuf,
+    table: String,
+    /// Colonne des géométries, qui n'est pas un attribut.
+    geometry: String,
+    key: Option<String>,
+    /// Numéro de la ligne de chaque entité, si une colonne les numérote.
+    ids: Vec<i64>,
+}
+
+impl Rows {
+    pub fn read(&self, feature: usize) -> Result<Vec<Field>, ReadError> {
+        let base = open(&self.path)?;
+        let columns = columns(&base, &self.table)?;
+        let table = quoted(&self.table);
+        let (condition, value) = match &self.key {
+            Some(key) => {
+                let id = self.ids.get(feature).ok_or(ReadError::Content)?;
+                (format!("WHERE {} = ?1", quoted(key)), *id)
+            }
+            // Une vue : ses lignes gardent leur ordre tant que le fichier ne change pas.
+            None => ("LIMIT 1 OFFSET ?1".into(), feature as i64),
+        };
+        let mut statement = base.prepare(&format!("SELECT * FROM {table} {condition}"))?;
+        let names: Vec<String> = statement.column_names().map(String::from).collect();
+        let mut rows = statement.query([value])?;
+        let row = rows.next()?.ok_or(ReadError::Changed)?;
+        let mut fields = Vec::new();
+        for (rank, name) in names.into_iter().enumerate() {
+            if name.eq_ignore_ascii_case(&self.geometry) {
+                continue;
+            }
+            // SQLite n'a pas de type vrai ou faux : la norme le note sur la colonne.
+            let boolean = columns
+                .iter()
+                .any(|c| c.name == name && c.kind == "BOOLEAN");
+            let value = match row.get_ref(rank)? {
+                ValueRef::Null => Value::Empty,
+                ValueRef::Integer(value) if boolean => Value::Boolean(value != 0),
+                ValueRef::Integer(value) => Value::integer(value),
+                ValueRef::Real(value) => Value::Number(value),
+                ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+                ValueRef::Blob(bytes) => Value::Binary { size: bytes.len() },
+            };
+            fields.push(Field { name, value });
+        }
+        Ok(fields)
+    }
 }
 
 /// Système déclaré par le fichier : son code EPSG ou, à défaut, son nom ou sa description.
@@ -203,7 +296,6 @@ fn geometry(bytes: &[u8]) -> Result<&[u8], ReadError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
 
     use super::*;
     use crate::vector::{Contents, read_file, read_table};
@@ -409,5 +501,75 @@ mod tests {
             .execute("INSERT INTO a VALUES (NULL, ?1)", [point(5.0, 6.0)])
             .unwrap();
         assert_eq!(only_layer(&path).data.points.len(), 2);
+    }
+
+    #[test]
+    fn attributes_are_read_back_from_the_file() {
+        let (_folder, path) = package("écoles.gpkg", |base| {
+            let rows = [Some(point(1.0, 2.0)), None, Some(point(3.0, 4.0))];
+            add(base, "écoles", 2154, &rows);
+            base.execute_batch(
+                "ALTER TABLE écoles ADD COLUMN \"Nom d'usage\" TEXT;
+                 ALTER TABLE écoles ADD COLUMN ouverte BOOLEAN;
+                 ALTER TABLE écoles ADD COLUMN surface REAL;
+                 ALTER TABLE écoles ADD COLUMN photo BLOB;
+                 UPDATE écoles SET fid = fid * 10;
+                 UPDATE écoles SET \"Nom d'usage\" = 'Élémentaire', ouverte = 1, surface = 12.5,
+                    photo = x'0102' WHERE fid = 30;",
+            )
+            .unwrap();
+        });
+        let attributes = only_layer(&path).attributes;
+        let field = |name: &str, value| Field {
+            name: name.into(),
+            value,
+        };
+        let expected = |values: [Value; 5]| {
+            let names = ["fid", "Nom d'usage", "ouverte", "surface", "photo"];
+            let fields = names.iter().zip(values);
+            fields.map(|(name, value)| field(name, value)).collect()
+        };
+        let whole = expected([
+            Value::Number(30.0),
+            Value::Text("Élémentaire".into()),
+            Value::Boolean(true),
+            Value::Number(12.5),
+            Value::Binary { size: 2 },
+        ]);
+        assert_eq!(attributes.read(2), Ok(whole));
+        let [none, photo, end, last] = [const { Value::Empty }; 4];
+        let empty = expected([Value::Number(20.0), none, photo, end, last]);
+        assert_eq!(attributes.read(1), Ok(empty));
+
+        // Modifié entre-temps : la bonne ligne est retrouvée par son numéro, ou plus du tout.
+        let base = Connection::open(&path).unwrap();
+        base.execute("DELETE FROM écoles WHERE fid = 20", [])
+            .unwrap();
+        base.close().unwrap();
+        assert_eq!(attributes.read(2).unwrap()[0].value, Value::Number(30.0));
+        assert_eq!(attributes.read(1), Err(ReadError::Changed));
+        fs::remove_file(&path).unwrap();
+        assert_eq!(attributes.read(2), Err(ReadError::File));
+    }
+
+    #[test]
+    fn a_view_has_attributes_too() {
+        let (_folder, path) = package("vue.gpkg", |base| {
+            add(
+                base,
+                "arbres",
+                2154,
+                &[Some(point(1.0, 2.0)), Some(point(3.0, 4.0))],
+            );
+            base.execute_batch(
+                "UPDATE gpkg_contents SET table_name = 'vue';
+                 UPDATE gpkg_geometry_columns SET table_name = 'vue';
+                 CREATE VIEW vue AS SELECT 'chêne n° ' || fid AS essence, * FROM arbres;",
+            )
+            .unwrap();
+        });
+        let fields = only_layer(&path).attributes.read(1).unwrap();
+        assert_eq!(fields[0].value, Value::Text("chêne n° 2".into()));
+        assert_eq!(fields.len(), 2);
     }
 }
