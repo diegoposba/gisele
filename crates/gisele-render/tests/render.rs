@@ -4,9 +4,11 @@
 use std::f64::consts::PI;
 
 use gisele_core::block::LocalBlock;
-use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, lon_lat_to_world, unique_ids};
+use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
+use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::VectorData;
-use gisele_core::tile::{TileId, TileImage};
+use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
+use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
     BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
     render_to_image,
@@ -71,8 +73,12 @@ impl Gpu {
     }
 
     fn add_layer(&mut self, data: &VectorData, color: [u8; 3]) {
+        self.add_layer_on(Projection::WebMercator, data, color);
+    }
+
+    fn add_layer_on(&mut self, projection: Projection, data: &VectorData, color: [u8; 3]) {
         let id = self.layers.len() as u32;
-        let mesh = LayerMesh::new(data).unwrap();
+        let mesh = LayerMesh::new(data, &Placer::new(Crs::WGS_84, projection)).unwrap();
         self.renderer
             .add_layer(&self.device, &self.queue, id, &mesh);
         self.layers.push(DrawnLayer { id, color });
@@ -84,7 +90,10 @@ impl Gpu {
         let shift = |[x, y]: [f64; 2]| [x - half[0], y - half[1]];
         let tiles: Vec<VisibleTile> = tiles
             .iter()
-            .map(|t| visible(t.id, shift(t.min), shift(t.max)))
+            .map(|t| VisibleTile {
+                points: t.points.iter().map(|p| shift(*p)).collect(),
+                ..t.clone()
+            })
             .collect();
         self.draw_from(&Camera::default(), pixels, size, &tiles, &[])
     }
@@ -146,7 +155,7 @@ impl Image {
 }
 
 fn visible(id: TileId, min: [f64; 2], max: [f64; 2]) -> VisibleTile {
-    VisibleTile { id, min, max }
+    VisibleTile::flat(id, min, max)
 }
 
 #[test]
@@ -245,7 +254,7 @@ fn tilted_ground_has_no_gap_between_detail_levels() {
             pitch,
             ..Camera::default()
         };
-        let tiles = camera.visible_tiles(view);
+        let tiles = camera.visible_tiles(view, &mut TileShapes::default());
         for id in unique_ids(&tiles) {
             gpu.add(id, [NW; 4]);
         }
@@ -319,7 +328,7 @@ fn ring(west: f64, south: f64, east: f64, north: f64) -> Vec<[f64; 2]> {
 /// Vue à plat centrée sur un lieu.
 fn above(lon: f64, lat: f64, zoom: f64) -> Camera {
     Camera {
-        center: lon_lat_to_world(lon, lat),
+        center: lon_lat_to_mercator(lon, lat),
         zoom,
         ..Camera::default()
     }
@@ -446,4 +455,110 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
     gpu.renderer.remove_layer(1);
     let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
     assert!(image.is(240, 160, BACKGROUND), "plus rien");
+}
+
+/// Fond et couches se superposent dans toutes les projections, même là où elles penchent.
+#[test]
+fn tiles_and_layers_agree_in_every_projection() {
+    // Une tuile en Corse, loin du méridien central du Lambert 93, et une autre à La Réunion.
+    for id in [TileId::new(8, 134, 94), TileId::new(8, 167, 143)] {
+        for projection in [
+            Projection::WebMercator,
+            Projection::Wgs84,
+            Projection::Lambert93,
+        ] {
+            let Some(mut gpu) = Gpu::new() else { return };
+            check_tile_and_layer(&mut gpu, id, projection);
+        }
+    }
+}
+
+fn check_tile_and_layer(gpu: &mut Gpu, id: TileId, projection: Projection) {
+    const QUARTERS: [[u8; 3]; 4] = [[250, 240, 80], [40, 160, 90], [70, 90, 200], [240, 150, 40]];
+    let rgba = (0..64 * 64usize).flat_map(|i| {
+        let [r, g, b] = QUARTERS[usize::from(i % 64 >= 32) + 2 * usize::from(i / 64 >= 32)];
+        [r, g, b, 255]
+    });
+    let image = TileImage {
+        width: 64,
+        height: 64,
+        rgba: rgba.collect(),
+    };
+    gpu.renderer.add_tile(&gpu.device, &gpu.queue, id, &image);
+
+    // Un endroit de la tuile, donné entre 0 et 1 depuis son coin nord-ouest.
+    let n = f64::from(id.z).exp2();
+    let place = |u: f64, v: f64| {
+        let (lon, lat) =
+            mercator_to_lon_lat([(f64::from(id.x) + u) / n, (f64::from(id.y) + v) / n]);
+        [lon, lat]
+    };
+    let data = VectorData {
+        points: vec![place(0.5, 0.5), place(0.0, 0.0), place(1.0, 1.0)],
+        ..VectorData::default()
+    };
+    gpu.add_layer_on(projection, &data, RED);
+
+    let view = Viewport {
+        width: LOGICAL[0],
+        height: LOGICAL[1],
+        scale: 1.0,
+    };
+    let [lon, lat] = place(0.5, 0.5);
+    let mut camera = Camera {
+        center: lon_lat_to_mercator(lon, lat),
+        zoom: 8.0,
+        ..Camera::default()
+    };
+    camera.switch(view, projection);
+    let tiles = camera.visible_tiles(view, &mut TileShapes::default());
+    assert!(tiles.iter().any(|t| t.id == id), "{projection:?} : tuile");
+    let screen = gpu.draw_from(&camera, SIZE, LOGICAL, &tiles, &[]);
+    let at = |u: f64, v: f64| {
+        let [lon, lat] = place(u, v);
+        let world = projection.to_world(lon, lat);
+        let size = 256.0 * camera.zoom.exp2();
+        let [x, y] = [0, 1].map(|k| (world[k] - camera.center[k]) * size);
+        [(240.0 + x).round() as u32, (160.0 + y).round() as u32]
+    };
+    for (u, v, expected) in [
+        // Les points posés au milieu et aux coins de la tuile.
+        (0.5, 0.5, RED),
+        (0.0, 0.0, RED),
+        (1.0, 1.0, RED),
+        // Chaque quart de l'image.
+        (0.25, 0.25, QUARTERS[0]),
+        (0.75, 0.25, QUARTERS[1]),
+        (0.25, 0.75, QUARTERS[2]),
+        (0.75, 0.75, QUARTERS[3]),
+        // De part et d'autre du coin.
+        (0.04, 0.04, QUARTERS[0]),
+        (-0.04, -0.04, BACKGROUND),
+        (0.96, 0.96, QUARTERS[3]),
+        (1.04, 1.04, BACKGROUND),
+    ] {
+        let [x, y] = at(u, v);
+        let color = screen.at(x, y);
+        assert!(
+            screen.is(x, y, expected),
+            "{projection:?}, {id:?}, ({u}, {v}) en ({x}, {y}) : {color:?}"
+        );
+    }
+}
+
+#[test]
+fn what_is_off_the_map_is_not_drawn() {
+    // L'Antarctique, puis une ligne de Marseille vers lui.
+    let far = VectorData {
+        points: vec![[55.5, -75.1]],
+        polygons: vec![vec![ring(55.0, -76.0, 56.0, -75.0)]],
+        ..VectorData::default()
+    };
+    let placer = Placer::new(Crs::WGS_84, Projection::Lambert93);
+    assert!(LayerMesh::new(&far, &placer).unwrap().bounds.is_none());
+    let line = VectorData {
+        lines: vec![vec![[5.4, 43.3], [55.5, -75.1]]],
+        ..far
+    };
+    assert!(LayerMesh::new(&line, &placer).unwrap().bounds.is_some());
 }

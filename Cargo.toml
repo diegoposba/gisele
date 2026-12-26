@@ -13,6 +13,9 @@ publish = false
 gisele-core = { path = "crates/gisele-core" }
 gisele-io = { path = "crates/gisele-io" }
 gisele-render = { path = "crates/gisele-render" }
+# Table des codes EPSG (CC0) et calcul des projections, en Rust pur.
+crs-definitions = "0.6.0"
+proj4rs = "0.3.1"
 earcut = "0.4.12"
 geojson = { version = "1.0.0", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png"] }

@@ -12,11 +12,10 @@ use std::time::{Duration, Instant};
 use crate::layers::move_to;
 use crate::measure::{Recorder, now_ms};
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
-use gisele_core::camera::{
-    Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, lon_lat_to_world, unique_ids,
-};
+use gisele_core::camera::{Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, unique_ids};
 use gisele_core::layer::WorldBounds;
-use gisele_core::tile::TileId;
+use gisele_core::projection::Projection;
+use gisele_core::tile::{TileId, TileShapes};
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
 use gisele_render::{
     BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
@@ -78,8 +77,18 @@ pub enum Message {
     AddLayer {
         id: u32,
         color: [u8; 3],
-        bounds: WorldBounds,
         mesh: LayerMesh,
+    },
+    /// Une couche a changé de système de coordonnées : ses géométries sont placées autrement.
+    ReplaceLayer {
+        id: u32,
+        mesh: LayerMesh,
+    },
+    /// Change la projection de la carte, avec toutes les couches déjà replacées.
+    /// Une même géométrie peut servir à plusieurs couches.
+    SetProjection {
+        projection: Projection,
+        meshes: Vec<(Vec<u32>, LayerMesh)>,
     },
     /// Copie une couche, juste au-dessus d'elle.
     DuplicateLayer {
@@ -146,9 +155,11 @@ pub struct Gesture {
 
 /// Coordonnées sous le curseur, en degrés (WGS 84).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct LonLat {
+pub struct CursorPlace {
     pub lon: f64,
     pub lat: f64,
+    /// Coordonnées dans le système de la carte, s'il est en mètres.
+    pub meters: Option<[f64; 2]>,
 }
 
 /// Mesures envoyées à l'interface.
@@ -167,6 +178,8 @@ pub struct RenderStats {
     pub pending_tiles: usize,
     pub network_error: bool,
     pub basemap: Basemap,
+    /// Code EPSG de la projection de la carte.
+    pub crs: u16,
     /// Inclinaison, en degrés.
     pub pitch: f64,
     /// Vrai en 3D ou en chemin vers la 3D.
@@ -231,7 +244,8 @@ fn start_loader(folder: PathBuf, sender: Sender<Message>) -> Result<TileLoader, 
 #[derive(Clone, Copy)]
 struct MapLayer {
     drawn: DrawnLayer,
-    bounds: WorldBounds,
+    /// `None` : la couche est entièrement hors de la carte.
+    bounds: Option<WorldBounds>,
     visible: bool,
 }
 
@@ -335,9 +349,23 @@ impl MapState {
         }
     }
 
-    fn cursor_position(&self) -> Option<LonLat> {
-        let (lon, lat) = self.camera.lon_lat_at(self.view, self.cursor?)?;
-        Some(LonLat { lon, lat })
+    fn cursor_position(&self) -> Option<CursorPlace> {
+        let world = self.camera.screen_to_world(self.view, self.cursor?);
+        let projection = self.camera.projection;
+        let (lon, lat) = projection.lon_lat(world)?;
+        Some(CursorPlace {
+            lon,
+            lat,
+            meters: projection.meters(world),
+        })
+    }
+
+    /// Envoie de nouvelles géométries pour une couche existante.
+    fn replace(&mut self, id: u32, mesh: LayerMesh, upload: &mut impl FnMut(Upload)) {
+        for layer in self.layers.iter_mut().filter(|l| l.drawn.id == id) {
+            layer.bounds = mesh.bounds;
+        }
+        upload(Upload::Layer(id, mesh));
     }
 
     fn apply(&mut self, message: Message, mut upload: impl FnMut(Upload)) {
@@ -348,7 +376,7 @@ impl MapState {
             Message::ResetView => {
                 self.zoom = ZoomAnimation::default();
                 self.turn = None;
-                self.camera = Camera::default();
+                self.camera = Camera::new(self.camera.projection);
                 self.camera.constrain(self.view);
             }
             Message::ShowBasemap(basemap) => self.chosen_basemap = Some(basemap),
@@ -376,8 +404,8 @@ impl MapState {
                 self.camera.bearing = DEMO_BEARING;
                 self.camera.pitch = MAX_PITCH;
                 let (lon, lat) = DEMO_CENTER;
-                self.camera
-                    .place(self.view, lon_lat_to_world(lon, lat), anchor);
+                let place = self.camera.projection.to_world(lon, lat);
+                self.camera.place(self.view, place, anchor);
                 self.camera.constrain(self.view);
             }
             Message::Resize {
@@ -405,18 +433,31 @@ impl MapState {
                 }
                 upload(Upload::Tile(event));
             }
-            Message::AddLayer {
-                id,
-                color,
-                bounds,
-                mesh,
-            } => {
+            Message::AddLayer { id, color, mesh } => {
                 self.layers.push(MapLayer {
                     drawn: DrawnLayer { id, color },
-                    bounds,
+                    bounds: mesh.bounds,
                     visible: true,
                 });
                 upload(Upload::Layer(id, mesh));
+            }
+            Message::ReplaceLayer { id, mesh } => self.replace(id, mesh, &mut upload),
+            Message::SetProjection { projection, meshes } => {
+                self.zoom = ZoomAnimation::default();
+                self.camera.switch(self.view, projection);
+                for (ids, mesh) in meshes {
+                    let (Some((first, copies)), bounds) = (ids.split_first(), mesh.bounds) else {
+                        continue;
+                    };
+                    self.replace(*first, mesh, &mut upload);
+                    for copy in copies {
+                        for layer in self.layers.iter_mut().filter(|l| l.drawn.id == *copy) {
+                            layer.bounds = bounds;
+                        }
+                        let (id, copy) = (*first, *copy);
+                        upload(Upload::DuplicateLayer { id, copy });
+                    }
+                }
             }
             Message::DuplicateLayer { id, copy } => {
                 if let Some(rank) = self.layers.iter().position(|l| l.drawn.id == id) {
@@ -444,7 +485,7 @@ impl MapState {
                 let shown = self.layers.iter();
                 let bounds = shown
                     .filter(|layer| ids.contains(&layer.drawn.id))
-                    .map(|layer| layer.bounds)
+                    .filter_map(|layer| layer.bounds)
                     .reduce(WorldBounds::union);
                 if let Some(bounds) = bounds {
                     self.zoom = ZoomAnimation::default();
@@ -505,7 +546,8 @@ fn run(
     let mut missing: Vec<TileId> = Vec::new();
     let mut last_step = Instant::now();
     let mut last_stats: Option<Instant> = None;
-    let mut last_cursor: Option<LonLat> = None;
+    let mut last_cursor: Option<CursorPlace> = None;
+    let mut shapes = TileShapes::default();
     loop {
         let mut messages = Vec::new();
         if !map.dirty && !map.is_animating() {
@@ -555,7 +597,7 @@ fn run(
         let tiles = if map.basemap() == Basemap::None {
             Vec::new()
         } else {
-            map.camera.visible_tiles(map.view)
+            map.camera.visible_tiles(map.view, &mut shapes)
         };
         let visible = unique_ids(&tiles);
         missing = visible
@@ -613,6 +655,7 @@ fn run(
             s.pending_tiles = missing.len();
             s.network_error = map.network_error && !missing.is_empty();
             s.basemap = map.basemap();
+            s.crs = map.camera.projection.code();
             s.pitch = map.camera.pitch.to_degrees();
             s.is_3d = map.is_3d();
             s.clone()
@@ -657,7 +700,12 @@ fn next_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gisele_core::crs::{Crs, Placer};
     use gisele_core::layer::VectorData;
+
+    fn mesh(data: &VectorData, projection: Projection) -> LayerMesh {
+        LayerMesh::new(data, &Placer::new(Crs::WGS_84, projection)).unwrap()
+    }
 
     #[test]
     fn layers_can_be_copied_hidden_and_removed() {
@@ -671,8 +719,7 @@ mod tests {
             .map(|id| Message::AddLayer {
                 id,
                 color: [id as u8; 3],
-                bounds: data.world_bounds().unwrap(),
-                mesh: LayerMesh::new(&data).unwrap(),
+                mesh: mesh(&data, Projection::WebMercator),
             })
             .collect();
         messages.push(Message::DuplicateLayer { id: 0, copy: 2 });
@@ -715,5 +762,57 @@ mod tests {
         // Une couche retirée entre-temps : rien à copier, et rien n'est envoyé.
         map.apply(Message::DuplicateLayer { id: 0, copy: 3 }, |_| panic!());
         assert_eq!(drawn(&map).len(), 2);
+    }
+
+    #[test]
+    fn a_new_projection_moves_every_layer_at_once() {
+        let mut map = MapState::new(1.0);
+        map.resize(1280, 800, 1.0);
+        let apt = VectorData {
+            points: vec![[5.4, 43.9]],
+            ..VectorData::default()
+        };
+        let antarctica = VectorData {
+            points: vec![[55.5, -75.0]],
+            ..VectorData::default()
+        };
+        for (id, data) in [(0, &apt), (1, &antarctica)] {
+            let (color, mesh) = ([0; 3], mesh(data, Projection::WebMercator));
+            map.apply(Message::AddLayer { id, color, mesh }, |_| {});
+        }
+        map.apply(Message::DuplicateLayer { id: 0, copy: 2 }, |_| {});
+
+        let lambert = Projection::Lambert93;
+        let meshes = vec![
+            (vec![0, 2], mesh(&apt, lambert)),
+            (vec![1], mesh(&antarctica, lambert)),
+        ];
+        let mut uploads = Vec::new();
+        let message = Message::SetProjection {
+            projection: lambert,
+            meshes,
+        };
+        map.apply(message, |upload| uploads.push(upload));
+        let expected = lambert.to_world(5.4, 43.9);
+        let bounds: Vec<_> = map.layers.iter().map(|l| l.bounds.map(|b| b.min)).collect();
+        assert_eq!(bounds, [Some(expected), Some(expected), None]);
+        assert!(matches!(
+            uploads[..],
+            [
+                Upload::Layer(0, _),
+                Upload::DuplicateLayer { id: 0, copy: 2 },
+                Upload::Layer(1, _)
+            ]
+        ));
+
+        // Cadrer sur tout : la couche hors de la carte ne compte pas.
+        let area = [0.0, 0.0, 1280.0, 800.0];
+        let ids = vec![0, 1, 2];
+        map.apply(Message::ShowLayers { ids, area }, |_| {});
+        map.cursor = Some([640.0, 400.0]);
+        let place = map.cursor_position().unwrap();
+        assert!((place.lon - 5.4).abs() < 1e-6 && (place.lat - 43.9).abs() < 1e-6);
+        let [x, y] = place.meters.unwrap();
+        assert!((x - 892_802.9).abs() < 1.0 && (y - 6_314_151.9).abs() < 1.0);
     }
 }

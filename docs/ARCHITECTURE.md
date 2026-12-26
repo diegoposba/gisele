@@ -76,7 +76,7 @@ Le présentateur gère aussi redimensionnement, DPI et perte du périphérique g
 
 **Performance** : les couches sont découpées en tuiles internes, simplifiées par niveau de zoom et tesselées une fois. Changer une couleur ne retouche pas la géométrie : le style est lu dans une table par entité, dans le shader. C'est aussi ce qui rend la discrétisation interactive.
 
-**CRS de la carte** : Web Mercator en M0, pour coller aux tuiles. Le CRS d'affichage est un paramètre du moteur, ce qui permettra le Lambert 93 ; les tuiles raster seront alors déformées sur un maillage.
+**CRS de la carte** : Web Mercator par défaut, pour coller aux tuiles, ou Lambert 93, ou WGS 84 (D018). La caméra et le moteur travaillent dans un repère abstrait, le « monde », de côté 1 en Web Mercator ; `projection.rs`, dans `gisele-core`, dit où chaque lieu s'y trouve. Hors Web Mercator, chaque tuile raster est découpée en facettes, replacées une à une. Quand la projection change, les couches sont recalculées en tâche de fond depuis leurs coordonnées d'origine, puis remplacées d'un coup.
 
 **Export** : PNG par rendu hors écran à la résolution voulue. SVG et PDF par un second traducteur qui lit la même scène stylée, pour garder du vrai vectoriel.
 

@@ -6,7 +6,9 @@ mod map_view;
 mod measure;
 
 use gisele_core::AppInfo;
-use layers::{LayerList, Layers};
+use gisele_core::crs::Crs;
+use gisele_core::projection::Projection;
+use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use serde::Serialize;
@@ -115,6 +117,39 @@ fn move_layer(id: u32, to: usize, app: AppHandle, layers: tauri::State<'_, Layer
 #[tauri::command]
 fn set_layer_visible(id: u32, visible: bool, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_visible(&app, id, visible);
+}
+
+/// Projection de la carte, par son code EPSG. Les autres codes que ceux proposés sont ignorés.
+#[tauri::command]
+fn set_map_crs(code: u16, app: AppHandle) {
+    if let Some(projection) = Projection::from_code(code) {
+        layers::set_projection(app, projection);
+    }
+}
+
+/// Corrige le système de coordonnées d'une couche.
+#[tauri::command]
+fn set_layer_crs(id: u32, code: u16, app: AppHandle) {
+    if let Some(crs) = Crs::from_code(code) {
+        layers::set_crs(app, id, crs);
+    }
+}
+
+/// Système choisi pour un fichier en attente. Sans code, le fichier est abandonné.
+#[tauri::command]
+fn place_file(id: u32, code: Option<u16>, app: AppHandle) {
+    layers::place_file(app, id, code.and_then(Crs::from_code));
+}
+
+/// Hors du fil principal : une grande couche demande de parcourir toutes ses positions.
+#[tauri::command(async)]
+fn crs_hints(id: u32, layers: tauri::State<'_, Layers>) -> CrsHints {
+    layers.crs_hints(id)
+}
+
+#[tauri::command(async)]
+fn search_crs(text: String) -> Vec<CrsInfo> {
+    Crs::search(&text).into_iter().map(CrsInfo::from).collect()
 }
 
 /// Fichiers glissés sur la fenêtre. Rust les reçoit du système, la page n'a pas accès au disque.
@@ -230,6 +265,11 @@ fn main() {
             remove_layer,
             set_layer_visible,
             move_layer,
+            set_map_crs,
+            set_layer_crs,
+            place_file,
+            crs_hints,
+            search_crs,
             clock,
             measure_start,
             measure_stop,

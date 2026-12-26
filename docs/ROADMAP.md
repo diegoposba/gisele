@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M1 terminé, avec la coquille de l'application, le choix du fond de carte et le fond OSM adouci (M1.5). Fonctions, ordre et organisation de l'interface décidés avec Diego le 24 décembre 2026 (D015, D016). M2.1 est validé par Diego le 24 décembre 2026, sur la branche `feat/m2-1-geojson`, pas encore fusionnée. M2.2 est validé par Diego le même jour, sur la branche `feat/m2-2-menus`, qui part de la précédente, pas encore fusionnée non plus. Ensuite : M2.3. M0 et M1 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M1 terminé, avec la coquille de l'application, le choix du fond de carte et le fond OSM adouci (M1.5). Fonctions, ordre et organisation de l'interface décidés avec Diego le 24 décembre 2026 (D015, D016). M2.1 (branche `feat/m2-1-geojson`), M2.2 (branche `feat/m2-2-menus`) et M2.3 (branche `feat/m2-3-projections`) sont validés par Diego le 24 décembre 2026 et envoyés sur GitHub, pas encore fusionnés. Les trois branches se suivent. Ensuite : M2.4. M0 et M1 sont fusionnés dans `main`, seuils tenus sous Windows (mesures de Diego du 23 décembre 2026). Il ne manque que l'essai macOS pour clore M0, sans bloquer M1 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -34,7 +34,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 
 - [x] **M2.1** Ouvrir un GeoJSON : points, lignes et polygones dessinés par le moteur, par glisser-déposer ou bouton « Ajouter une couche »
 - [x] **M2.2** Menus (Projet, Vue, Couche, Panneau), barre de 12 raccourcis repliable et menu du clic droit sur une couche : zoomer, cacher, renommer, dupliquer, retirer. Ordre des couches en les glissant
-- [ ] **M2.3** Projections : Lambert 93, CC, outre-mer, choix du CRS de la couche
+- [x] **M2.3** Projections : Lambert 93, CC, outre-mer, choix du CRS de la couche. Carte affichée en Web Mercator, Lambert 93 ou WGS 84
 - [ ] **M2.4** GeoPackage
 - [ ] **M2.5** Shapefile
 - [ ] **M2.6** Panneau Couches complet : visibilité d'un clic, opacité, groupes
@@ -97,6 +97,6 @@ Demandés par Diego en M2.2, déjà visibles mais grisés dans la barre de racco
 
 ## Plus tard
 
-FlatGeobuf, GeoParquet (Rust 1.95 requis), carte affichée en Lambert 93, Linux, raster (GeoTIFF, COG, MNT), extensions, signature des installateurs, mise à jour automatique.
+FlatGeobuf, GeoParquet (Rust 1.95 requis), autres projections pour la carte, grilles IGN (Lambert II étendu au centimètre), Linux, raster (GeoTIFF, COG, MNT), extensions, signature des installateurs, mise à jour automatique.
 
 Écartées : rangées d'icônes permanentes, panneaux à déplacer soi-même.

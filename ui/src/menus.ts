@@ -33,6 +33,8 @@ export type Context = {
   togglePin: () => void;
   duplicate: (layer: Layer) => void;
   rename: (layer: Layer) => void;
+  chooseMapCrs: () => void;
+  chooseLayerCrs: (layer: Layer) => void;
 };
 
 function later(text: string, icon?: string) {
@@ -70,12 +72,18 @@ export function mainMenus(context: Context): MenuContent[] {
           items: [
             {
               text: m.view_all_layers(),
-              run: layers.length ? () => showLayers(layers.map(({ id }) => id)) : undefined,
+              run: layers.some(({ offMap }) => !offMap)
+                ? () => showLayers(layers.map(({ id }) => id))
+                : undefined,
             },
-            { text: m.view_selected_layer(), run: onLayer(selected, ({ id }) => showLayers([id])) },
+            {
+              text: m.view_selected_layer(),
+              run: onLayer(selected?.offMap ? undefined : selected, ({ id }) => showLayers([id])),
+            },
           ],
         },
         { items: [{ text: is3d ? m.view_to_2d() : m.view_to_3d(), run: () => show3d(!is3d) }] },
+        { items: [{ text: m.map_crs_menu(), run: context.chooseMapCrs }] },
       ],
     },
     {
@@ -85,6 +93,7 @@ export function mainMenus(context: Context): MenuContent[] {
         { items: [{ text: m.layer_import(), run: chooseLayers }, later(m.layer_export())] },
         { items: [{ text: m.layer_duplicate_one(), run: onLayer(selected, context.duplicate) }] },
         { items: [later(m.layer_style()), later(m.layer_table())] },
+        { items: [{ text: m.layer_crs_menu(), run: onLayer(selected, context.chooseLayerCrs) }] },
       ],
     },
     {
@@ -113,18 +122,24 @@ export function mainMenus(context: Context): MenuContent[] {
 }
 
 /** Menu du clic droit sur une couche. */
-export function layerMenu(layer: Layer, { duplicate, rename }: Context): Group[] {
+export function layerMenu(layer: Layer, { duplicate, rename, chooseLayerCrs }: Context): Group[] {
   return [
     {
       items: [
-        { text: m.layer_zoom(), run: () => showLayers([layer.id]) },
+        { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
         {
           text: layer.visible ? m.layer_hide() : m.layer_show(),
           run: () => showLayer(layer, !layer.visible),
         },
       ],
     },
-    { items: [later(m.layer_style()), later(m.layer_table())] },
+    {
+      items: [
+        later(m.layer_style()),
+        later(m.layer_table()),
+        { text: m.layer_crs(), run: () => chooseLayerCrs(layer) },
+      ],
+    },
     {
       items: [
         { text: m.layer_rename(), run: () => rename(layer) },

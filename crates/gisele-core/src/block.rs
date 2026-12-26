@@ -1,9 +1,6 @@
 //! Volumes simples : des blocs droits posés au sol.
 
-use crate::camera::lon_lat_to_world;
-
-/// Circonférence de la Terre retenue par Web Mercator, en mètres.
-const EARTH_CIRCUMFERENCE: f64 = 40_075_016.685_578_5;
+use crate::projection::{EARTH_CIRCUMFERENCE, lon_lat_to_mercator};
 
 /// Bloc dans le carré unité Web Mercator ; la hauteur utilise la même unité.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,7 +26,7 @@ impl Block {
         let (lon, lat) = center;
         // Web Mercator agrandit les distances loin de l'équateur.
         let meter = 1.0 / (EARTH_CIRCUMFERENCE * lat.to_radians().cos());
-        let [x, y] = lon_lat_to_world(lon, lat);
+        let [x, y] = lon_lat_to_mercator(lon, lat);
         let half = side / 2.0 * meter;
         Self {
             min: [x - half, y - half],

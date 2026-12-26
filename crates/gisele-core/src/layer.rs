@@ -2,12 +2,7 @@
 
 use serde::Serialize;
 
-use crate::camera::lon_lat_to_world;
-
-/// Latitude des bords nord et sud du carré Web Mercator.
-const MAX_LATITUDE: f64 = 85.051_128_779_806_6;
-
-/// Longitude et latitude, en degrés.
+/// Position dans le système de la couche : est puis nord, ou longitude puis latitude.
 pub type Position = [f64; 2];
 
 /// Géométries d'une couche. Les objets multiples sont séparés en morceaux simples.
@@ -51,23 +46,9 @@ impl VectorData {
         let polygons = self.polygons.iter().flatten().flatten();
         self.points.iter().chain(lines).chain(polygons).copied()
     }
-
-    /// Emprise dans le carré unité Web Mercator.
-    pub fn world_bounds(&self) -> Option<WorldBounds> {
-        self.positions()
-            .map(|p| {
-                let w = to_world(p);
-                WorldBounds { min: w, max: w }
-            })
-            .reduce(WorldBounds::union)
-    }
 }
 
-/// Position dans le carré unité ; les pôles sont ramenés à ses bords.
-pub fn to_world([lon, lat]: Position) -> [f64; 2] {
-    lon_lat_to_world(lon, lat.clamp(-MAX_LATITUDE, MAX_LATITUDE)).map(|v| v.clamp(0.0, 1.0))
-}
-
+/// Emprise dans le monde de la carte.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldBounds {
     pub min: [f64; 2],
@@ -75,6 +56,13 @@ pub struct WorldBounds {
 }
 
 impl WorldBounds {
+    pub fn point(world: [f64; 2]) -> Self {
+        Self {
+            min: world,
+            max: world,
+        }
+    }
+
     pub fn union(self, other: Self) -> Self {
         Self {
             min: [self.min[0].min(other.min[0]), self.min[1].min(other.min[1])],
@@ -88,18 +76,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kind_and_bounds_describe_the_content() {
+    fn kind_describes_the_content() {
         let mut data = VectorData::default();
         assert_eq!(data.kind(), None);
-        assert_eq!(data.world_bounds(), None);
         data.points = vec![[0.0, 0.0]];
         assert_eq!(data.kind(), Some(GeometryKind::Points));
         data.lines = vec![vec![[-180.0, 90.0], [90.0, 0.0]]];
         assert_eq!(data.kind(), Some(GeometryKind::Mixed));
-        let bounds = data.world_bounds().unwrap();
-        assert_eq!(bounds.min[0], 0.0);
-        assert!(bounds.min[1].abs() < 1e-9, "le pôle est ramené au bord");
-        assert_eq!(bounds.max[0], 0.75);
-        assert!((bounds.max[1] - 0.5).abs() < 1e-9);
+        assert_eq!(data.positions().count(), 3);
     }
 }

@@ -108,6 +108,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Barre de raccourcis : on peut l'épingler pour la garder ouverte.
   - Petite fenêtre : le dernier emplacement devient un bouton à trois points, qui déroule vers le bas les icônes qui ne tiennent pas.
   - Panneaux de droite : les actions d'une couche passent par le clic droit, seule la symbologie ouvre un panneau. Préférences reste toujours en haut ; l'autre panneau descend quand elles s'ouvrent et remonte quand elles se ferment.
+  - Mention d'OpenStreetMap : en petit dans le coin bas gauche de la carte, et non dans la barre du bas ni dans un panneau. Ses règles demandent qu'elle soit visible sans clic et acceptent la forme courte « © OpenStreetMap ».
   - Symbologie : panneau réduit, toujours ouvert en bas à droite, avec l'essentiel (couleur, contour). Plus tard, un petit bouton l'élargira sur la carte pour les réglages avancés ; détail à revoir en M2.8.
 - **Contenu choisi par Diego en M2.2** (même jour). Liste exacte dans `ui/src/menus.ts`.
   - Quatre menus : Projet, Vue, Couche, Panneau. Panneau remplace Sélection : la sélection passe par la barre de raccourcis.
@@ -127,4 +128,20 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Contexte** : dessiner points, lignes et polygones avec précision partout sur Terre, sans figer la carte pendant la lecture.
 - **Options** : pour la précision, des positions relatives à une tuile ou des entiers de 32 bits ; pour les lignes, un découpage en triangles par `lyon` ou un épaississement par la carte graphique.
 - **Décision** : positions en entiers de 32 bits sur le carré du monde (un centimètre de précision) : la carte graphique en soustrait le centre de la vue sans erreur. Lignes et points sont épaissis par la carte graphique, donc de taille constante à l'écran et aux bords lisses. `earcut` découpe les polygones. `geojson` lit les fichiers. La fenêtre de choix vient de `rfd` : `tauri-plugin-dialog`, bâti dessus, demande Rust 1.94 ou entre en conflit avec notre version de Tauri.
-- **Conséquences** : pas besoin de `lyon`. Une couche est envoyée en entier à la carte graphique, 256 Mo au plus par tampon ; le découpage en tuiles et les niveaux de détail viennent en M2.7. Les attributs ne sont pas encore gardés (M2.9). Seules les coordonnées en degrés sont acceptées (WGS 84, RGF93, ETRS89) ; les autres sont refusées avec un message, jusqu'à M2.3.
+- **Conséquences** : pas besoin de `lyon`. Une couche est envoyée en entier à la carte graphique, 256 Mo au plus par tampon ; le découpage en tuiles et les niveaux de détail viennent en M2.7. Les attributs ne sont pas encore gardés (M2.9). Systèmes de coordonnées : voir D018.
+
+## D018. Systèmes de coordonnées (validée, 2026-12-24)
+- **Contexte** : ouvrir des données dans les systèmes français, et afficher la carte en Web Mercator, en Lambert 93 ou en WGS 84, à la demande de Diego.
+- **Options** : pour la carte, déformer les tuiles sur la carte graphique, ou les découper en facettes placées par le processeur ; pour le choix du système, un panneau ou un modal.
+- **Décision** :
+  - Calculs par `proj4rs`, table EPSG par `crs-definitions` (domaine public, licence CC0). Vérifiés contre PROJ 9 : moins d'un millimètre d'écart sur les communes du Vaucluse, en Lambert 93 et en CC44.
+  - Un fichier est placé d'après le système qu'il déclare. S'il n'en déclare pas, il est lu en degrés si ses valeurs s'y prêtent. Sinon, ou si le système est inconnu, Gisèle le demande et propose les plus probables d'après les coordonnées.
+  - Tuiles découpées en facettes, de 16 par côté aux petits zooms à 2 aux grands, pour un écart inférieur au pixel. Une seule façon de calculer, dans `gisele-core`, pour les tuiles, les couches et le curseur.
+  - Choix en modal, préféré au panneau par Diego : celui de la carte s'ouvre depuis la barre du bas ou le menu Vue, celui d'une couche depuis le clic droit ou le menu Couche.
+- **Conséquences** :
+  - Le fond OSM est déformé hors Web Mercator : ses textes penchent un peu et sont moins nets.
+  - En Lambert 93, la Terre se déploie en éventail autour du pôle Nord, ouvert au 180e méridien. Elle va jusqu'au cercle polaire antarctique : plus au sud, l'Antarctique prendrait plus de place que tout le reste. Une couche qui n'a rien d'autre y est signalée « Hors de la carte ». La première version s'arrêtait à l'équateur, ce qui gênait Diego.
+  - Loin de la France, le Lambert 93 agrandit les distances : 1,3 fois à l'équateur, 1,9 fois à La Réunion ; la barre d'échelle en tient compte. Les tuiles, dessinées pour le Web Mercator, y sont encore plus étirées (deux fois, deux fois et demie) : elles sont prises plus détaillées pour rester nettes.
+  - Lambert II étendu est décalé de quelques mètres, faute de la grille de l'IGN ; la fenêtre de choix le dit.
+  - Les codes récents du RGF93 (v2 et v2b), absents de la table, sont ramenés à leur équivalent v1 : l'écart est de l'ordre du centimètre.
+  - Gisèle garde en mémoire les coordonnées d'origine des couches, pour pouvoir les replacer. Le système de la carte n'est pas retenu d'une session à l'autre avant les projets (M2.11).

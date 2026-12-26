@@ -1,14 +1,13 @@
-//! Lecture du GeoJSON (RFC 7946) : longitudes et latitudes en degrés.
+//! Lecture du GeoJSON (RFC 7946). La norme impose des degrés, mais beaucoup de fichiers sont
+//! dans un autre système, annoncé ou non.
 
 use std::fs;
 use std::path::Path;
 
 use geojson::{Feature, GeoJson, Geometry, GeometryValue, JsonObject, Position as JsonPosition};
+use gisele_core::crs::Crs;
 use gisele_core::layer::{Position, VectorData};
 
-/// Systèmes en degrés confondus avec le WGS 84 : l'écart est inférieur au mètre
-/// (4171 : RGF93, 4258 : ETRS89).
-const GEOGRAPHIC_CODES: [&str; 3] = ["4326", "4171", "4258"];
 /// Dépassement toléré, dû aux arrondis.
 const TOLERANCE: f64 = 1e-6;
 
@@ -21,8 +20,6 @@ pub enum ReadError {
     Format,
     /// Le contenu n'est pas du GeoJSON correct.
     Content,
-    /// Coordonnées dans un autre système que les degrés.
-    Crs,
     /// Aucune géométrie.
     Empty,
 }
@@ -33,16 +30,23 @@ impl ReadError {
             Self::File => "file",
             Self::Format => "format",
             Self::Content => "content",
-            Self::Crs => "crs",
             Self::Empty => "empty",
         }
     }
 }
 
+/// Contenu d'un fichier.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dataset {
+    pub data: VectorData,
+    /// Système des coordonnées. `None` : le fichier ne le dit pas, ou Gisèle ne le connaît pas.
+    pub crs: Option<Crs>,
+}
+
 /// Extensions reconnues.
 pub const EXTENSIONS: [&str; 2] = ["geojson", "json"];
 
-pub fn read_file(path: &Path) -> Result<VectorData, ReadError> {
+pub fn read_file(path: &Path) -> Result<Dataset, ReadError> {
     let known = path
         .extension()
         .and_then(|e| e.to_str())
@@ -55,50 +59,46 @@ pub fn read_file(path: &Path) -> Result<VectorData, ReadError> {
     read_text(text)
 }
 
-pub fn read_text(text: &str) -> Result<VectorData, ReadError> {
+pub fn read_text(text: &str) -> Result<Dataset, ReadError> {
     // Certains logiciels ajoutent cette marque invisible au début du fichier.
     let text = text.trim_start_matches('\u{feff}');
     let json: GeoJson = text.parse().map_err(|_| ReadError::Content)?;
     let mut data = VectorData::default();
-    match &json {
+    let members = match &json {
         GeoJson::FeatureCollection(collection) => {
-            check_crs(collection.foreign_members.as_ref())?;
             for feature in &collection.features {
                 add_feature(&mut data, feature)?;
             }
+            &collection.foreign_members
         }
         GeoJson::Feature(feature) => {
-            check_crs(feature.foreign_members.as_ref())?;
             add_feature(&mut data, feature)?;
+            &feature.foreign_members
         }
         GeoJson::Geometry(geometry) => {
-            check_crs(geometry.foreign_members.as_ref())?;
             data.features = 1;
             add_geometry(&mut data, geometry)?;
+            &geometry.foreign_members
         }
-    }
+    };
     if data.kind().is_none() {
         return Err(ReadError::Empty);
     }
-    Ok(data)
+    let crs = find_crs(members.as_ref(), &data);
+    Ok(Dataset { data, crs })
 }
 
 /// `crs` ne fait plus partie de la norme, mais QGIS et GDAL l'écrivent encore.
-fn check_crs(members: Option<&JsonObject>) -> Result<(), ReadError> {
-    let Some(crs) = members.and_then(|m| m.get("crs")).filter(|c| !c.is_null()) else {
-        return Ok(());
+/// S'il manque, ce sont des degrés, à condition que les valeurs s'y prêtent.
+fn find_crs(members: Option<&JsonObject>, data: &VectorData) -> Option<Crs> {
+    let declared = members.and_then(|m| m.get("crs")).filter(|c| !c.is_null());
+    let crs = match declared {
+        Some(crs) => Crs::from_name(crs.pointer("/properties/name")?.as_str()?)?,
+        None => Crs::WGS_84,
     };
-    let name = crs
-        .pointer("/properties/name")
-        .and_then(|n| n.as_str())
-        .ok_or(ReadError::Crs)?;
-    // Exemples : « EPSG:2154 », « urn:ogc:def:crs:EPSG::2154 », « urn:ogc:def:crs:OGC:1.3:CRS84 ».
-    let code = name.rsplit([':', '/']).next().unwrap_or(name);
-    if code.eq_ignore_ascii_case("CRS84") || GEOGRAPHIC_CODES.contains(&code) {
-        Ok(())
-    } else {
-        Err(ReadError::Crs)
-    }
+    // Des valeurs trop grandes viennent d'un système en mètres, même si le fichier dit le contraire.
+    let in_degrees = |[x, y]: Position| x.abs() <= 180.0 + TOLERANCE && y.abs() <= 90.0 + TOLERANCE;
+    (crs != Crs::WGS_84 || data.positions().all(in_degrees)).then_some(crs)
 }
 
 fn add_feature(data: &mut VectorData, feature: &Feature) -> Result<(), ReadError> {
@@ -162,14 +162,10 @@ fn positions(list: &[JsonPosition]) -> Result<Vec<Position>, ReadError> {
 
 /// L'altitude éventuelle est ignorée.
 fn position(p: &JsonPosition) -> Result<Position, ReadError> {
-    let &[lon, lat, ..] = p.as_slice() else {
+    let &[x, y, ..] = p.as_slice() else {
         return Err(ReadError::Content);
     };
-    // Des valeurs trop grandes viennent d'un système en mètres, comme le Lambert 93.
-    if lon.abs() > 180.0 + TOLERANCE || lat.abs() > 90.0 + TOLERANCE {
-        return Err(ReadError::Crs);
-    }
-    Ok([lon, lat])
+    Ok([x, y])
 }
 
 #[cfg(test)]
@@ -195,7 +191,7 @@ mod tests {
             {"type":"Polygon","coordinates":[[[0,0],[9,0],[9,9],[0,0]],[[4,1],[5,1],[5,2],[4,1]]]},
             {"type":"MultiPolygon","coordinates":[[[[0,0],[1,0],[1,1],[0,0]]],[[[2,2],[3,2],[3,3],[2,2]]]]}
         ]}"#;
-        let data = read_text(text).unwrap();
+        let data = read_text(text).unwrap().data;
         assert_eq!((data.features, data.points.len()), (1, 3));
         assert_eq!((data.lines.len(), data.polygons.len()), (3, 3));
         assert_eq!(data.polygons[0].len(), 2, "le trou est gardé");
@@ -205,7 +201,7 @@ mod tests {
     #[test]
     fn tolerates_what_other_software_writes() {
         let text = format!("\u{feff}{}", collection("", POINT));
-        assert_eq!(read_text(&text).unwrap().points, [[5.4, 43.9]]);
+        assert_eq!(read_text(&text).unwrap().data.points, [[5.4, 43.9]]);
         for name in [
             "urn:ogc:def:crs:OGC:1.3:CRS84",
             "EPSG:4326",
@@ -221,17 +217,38 @@ mod tests {
         let text = r#"{"type":"FeatureCollection","features":[
             {"type":"Feature","properties":null,"geometry":null},
             {"type":"Feature","properties":null,"geometry":{"type":"Point","coordinates":[1,2]}}]}"#;
-        let data = read_text(text).unwrap();
+        let data = read_text(text).unwrap().data;
         assert_eq!((data.features, data.points.len()), (2, 1));
     }
 
     #[test]
-    fn refuses_projected_coordinates() {
-        let declared =
-            r#""crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::2154"}},"#;
-        assert_eq!(read_text(&collection(declared, POINT)), Err(ReadError::Crs));
+    fn recognises_the_coordinate_system() {
         let lambert = r#"{"type":"Point","coordinates":[892390.2,6313510.1]}"#;
-        assert_eq!(read_text(&collection("", lambert)), Err(ReadError::Crs));
+        let crs = |name: &str, geometry: &str| {
+            let declared = match name {
+                "" => String::new(),
+                _ => format!(r#""crs":{{"type":"name","properties":{{"name":"{name}"}}}},"#),
+            };
+            let dataset = read_text(&collection(&declared, geometry)).unwrap();
+            dataset.crs.map(Crs::code)
+        };
+        assert_eq!(crs("", POINT), Some(4326));
+        assert_eq!(crs("urn:ogc:def:crs:EPSG::2154", lambert), Some(2154));
+        assert_eq!(crs("EPSG:3944", lambert), Some(3944));
+        // À demander : rien d'annoncé, annonce fausse, ou système inconnu.
+        assert_eq!(crs("", lambert), None);
+        assert_eq!(crs("EPSG:4326", lambert), None);
+        assert_eq!(crs("ESRI:102110", lambert), None);
+        assert_eq!(
+            read_text(&collection("\"crs\":{},", POINT)).unwrap().crs,
+            None
+        );
+        assert!(
+            read_text(&collection("\"crs\":null,", POINT))
+                .unwrap()
+                .crs
+                .is_some()
+        );
     }
 
     #[test]
@@ -254,6 +271,6 @@ mod tests {
         fs::write(path("latin.json"), [0x7b, 0xe9]).unwrap();
         assert_eq!(read_file(&path("latin.json")), Err(ReadError::Content));
         fs::write(path("Points.GeoJSON"), collection("", POINT)).unwrap();
-        assert_eq!(read_file(&path("Points.GeoJSON")).unwrap().features, 1);
+        assert_eq!(read_file(&path("Points.GeoJSON")).unwrap().data.features, 1);
     }
 }

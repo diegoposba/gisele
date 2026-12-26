@@ -6,7 +6,7 @@ targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwi
 [licenses]
 # Uniquement des licences compatibles avec une distribution sous MIT. Aucune GPL.
 # MPL-2.0 : bibliothèques amenées par Tauri, utilisées sans modification (voir D007).
-allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "ISC", "MPL-2.0", "Unicode-3.0", "Zlib"]
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "CC0-1.0", "ISC", "MPL-2.0", "Unicode-3.0", "Zlib"]
 
 [bans]
 multiple-versions = "allow"
