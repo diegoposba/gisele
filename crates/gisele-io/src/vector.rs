@@ -1,11 +1,13 @@
 //! Fichiers vecteur, quel que soit leur format.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use gisele_core::crs::Crs;
 use gisele_core::layer::{GeometryKind, Position, VectorData};
 use serde::Serialize;
 
+use crate::attributes::Attributes;
 use crate::{geojson, geopackage, shapefile};
 
 /// Dépassement toléré en degrés, dû aux arrondis.
@@ -27,6 +29,8 @@ pub enum ReadError {
     Empty,
     /// Arcs de cercle, que le moteur ne dessine pas encore.
     Curves,
+    /// Le fichier a changé depuis son ouverture.
+    Changed,
 }
 
 impl ReadError {
@@ -37,14 +41,17 @@ impl ReadError {
             Self::Content => "content",
             Self::Empty => "empty",
             Self::Curves => "curves",
+            Self::Changed => "changed",
         }
     }
 }
 
-/// Géométries d'une couche.
+/// Contenu d'une couche.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dataset {
     pub data: VectorData,
+    /// Partagés avec les copies de la couche.
+    pub attributes: Arc<Attributes>,
     /// Système des coordonnées. `None` : le fichier ne le dit pas, ou Gisèle ne le connaît pas.
     pub crs: Option<Crs>,
 }
@@ -52,14 +59,22 @@ pub struct Dataset {
 impl Dataset {
     /// `declared` : système annoncé par le fichier. Des valeurs trop grandes pour des degrés
     /// viennent d'un système en mètres, même si le fichier dit le contraire.
-    pub(crate) fn new(data: VectorData, declared: Option<Crs>) -> Result<Self, ReadError> {
+    pub(crate) fn new(
+        data: VectorData,
+        attributes: Attributes,
+        declared: Option<Crs>,
+    ) -> Result<Self, ReadError> {
         if data.kind().is_none() {
             return Err(ReadError::Empty);
         }
         let in_degrees =
             |[x, y]: Position| x.abs() <= 180.0 + TOLERANCE && y.abs() <= 90.0 + TOLERANCE;
         let crs = declared.filter(|crs| *crs != Crs::WGS_84 || data.positions().all(in_degrees));
-        Ok(Self { data, crs })
+        Ok(Self {
+            data,
+            attributes: Arc::new(attributes),
+            crs,
+        })
     }
 }
 

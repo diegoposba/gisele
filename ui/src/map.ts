@@ -9,7 +9,7 @@ const FIT_MARGIN = 40;
 /** Ce qu'un panneau couvre sur un côté, avec sa marge. */
 const PANEL_WIDTH = 336;
 /** Ce que la barre d'état couvre en bas. */
-const COVERED_BOTTOM = 29;
+export const COVERED_BOTTOM = 29;
 
 let coveredLeft = PANEL_WIDTH;
 let coveredRight = 0;

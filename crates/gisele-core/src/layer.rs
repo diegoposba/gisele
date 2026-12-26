@@ -14,6 +14,33 @@ pub struct VectorData {
     pub lines: Vec<Vec<Position>>,
     /// Pour chaque polygone : le contour, puis les trous.
     pub polygons: Vec<Vec<Vec<Position>>>,
+    pub owners: Owners,
+}
+
+/// Rang de l'entité dont vient chaque point, ligne et polygone, par ordre croissant.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Owners {
+    points: Vec<u32>,
+    lines: Vec<u32>,
+    polygons: Vec<u32>,
+}
+
+impl Owners {
+    fn of(&self, shape: Shape) -> &[u32] {
+        match shape {
+            Shape::Points => &self.points,
+            Shape::Lines => &self.lines,
+            Shape::Polygons => &self.polygons,
+        }
+    }
+}
+
+/// Type d'une géométrie simple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Polygons,
+    Lines,
+    Points,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -41,8 +68,45 @@ impl VectorData {
         }
     }
 
+    /// Termine une entité : les géométries ajoutées depuis la précédente sont les siennes.
+    pub fn close_feature(&mut self) {
+        let rank = self.features as u32;
+        self.features += 1;
+        self.owners.points.resize(self.points.len(), rank);
+        self.owners.lines.resize(self.lines.len(), rank);
+        self.owners.polygons.resize(self.polygons.len(), rank);
+    }
+
+    /// Rang de l'entité dont vient une géométrie.
+    pub fn owner(&self, shape: Shape, rank: usize) -> Option<usize> {
+        let owner = self.owners.of(shape).get(rank)?;
+        Some(*owner as usize)
+    }
+
+    /// Géométries d'une seule entité.
+    pub fn feature(&self, rank: usize) -> Self {
+        let part = |shape| {
+            let owners = self.owners.of(shape);
+            let start = owners.partition_point(|owner| (*owner as usize) < rank);
+            start..owners.partition_point(|owner| *owner as usize <= rank)
+        };
+        let mut feature = Self {
+            points: self.points[part(Shape::Points)].to_vec(),
+            lines: self.lines[part(Shape::Lines)].to_vec(),
+            polygons: self.polygons[part(Shape::Polygons)].to_vec(),
+            ..Self::default()
+        };
+        feature.close_feature();
+        feature
+    }
+
     /// Ajoute la suite d'une couche lue en plusieurs parts.
     pub fn append(&mut self, mut next: Self) {
+        let first = self.features as u32;
+        let shifted = |owners: Vec<u32>| owners.into_iter().map(move |owner| first + owner);
+        self.owners.points.extend(shifted(next.owners.points));
+        self.owners.lines.extend(shifted(next.owners.lines));
+        (self.owners.polygons).extend(shifted(next.owners.polygons));
         self.features += next.features;
         self.points.append(&mut next.points);
         self.lines.append(&mut next.lines);
@@ -92,5 +156,25 @@ mod tests {
         data.lines = vec![vec![[-180.0, 90.0], [90.0, 0.0]]];
         assert_eq!(data.kind(), Some(GeometryKind::Mixed));
         assert_eq!(data.positions().count(), 3);
+    }
+    #[test]
+    fn each_geometry_knows_its_feature() {
+        let mut data = VectorData::default();
+        data.points.push([0.0, 0.0]);
+        data.close_feature();
+        data.close_feature(); // sans géométrie
+        let mut next = VectorData::default();
+        next.points.extend([[1.0, 1.0], [2.0, 2.0]]);
+        next.lines.push(vec![[1.0, 1.0], [2.0, 2.0]]);
+        next.close_feature();
+        data.append(next);
+        assert_eq!(data.features, 3);
+        let owners = [0, 1, 2, 3].map(|rank| data.owner(Shape::Points, rank));
+        assert_eq!(owners, [Some(0), Some(2), Some(2), None]);
+        assert_eq!(data.feature(0).points, [[0.0, 0.0]]);
+        assert_eq!(data.feature(1).kind(), None);
+        let last = data.feature(2);
+        assert_eq!((last.points.len(), last.lines.len()), (2, 1));
+        assert_eq!(data.feature(3).kind(), None);
     }
 }

@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::thread;
@@ -15,7 +16,8 @@ use std::thread;
 use earcut::Earcut;
 use gisele_core::camera::FixedArea;
 use gisele_core::crs::{Placed, Placer};
-use gisele_core::layer::{Position, VectorData, WorldBounds};
+use gisele_core::layer::{Position, Shape, VectorData, WorldBounds};
+use gisele_core::pick::{PickGroup, PickIndex};
 
 /// Mémoire maximale d'une couche sur la carte graphique, toutes versions comprises : 1 Go.
 const MAX_SIZE: usize = 1 << 30;
@@ -31,25 +33,20 @@ const SMALL: usize = 500;
 /// Au-delà, le partage du travail entre les cœurs en vaut la peine.
 const MANY: usize = 50_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Polygons,
-    Lines,
-    Points,
-}
-
 /// Géométries prêtes pour la carte graphique.
 #[derive(Debug, Default, PartialEq)]
 pub struct LayerMesh {
     pub(crate) groups: Vec<Group>,
     /// Emprise dans le monde de la carte. `None` : toute la couche est hors de la carte.
     pub bounds: Option<WorldBounds>,
+    /// Mêmes groupes, pour retrouver les entités sous un point.
+    pub index: Arc<PickIndex>,
 }
 
 /// Entités voisines, d'un même type.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Group {
-    pub kind: Kind,
+    pub kind: Shape,
     pub area: FixedArea,
     /// De la version exacte à la plus simple. Chacune a au plus 60 % des traits de la précédente.
     pub levels: Vec<Level>,
@@ -130,9 +127,24 @@ impl LayerMesh {
             }
             Some(())
         })?;
+        let members = groups.into_iter().zip(&prepared);
+        let index = members.filter_map(|((shape, members), group)| {
+            // Rien ne s'en dessine : rien à trouver.
+            let area = group.as_ref()?.area;
+            Some(PickGroup {
+                shape,
+                area,
+                members,
+            })
+        });
+        let index = Arc::new(PickIndex {
+            projection: placer.target(),
+            groups: index.collect(),
+        });
         Some(Self {
             groups: prepared.into_iter().flatten().collect(),
             bounds,
+            index,
         })
     }
 }
@@ -190,7 +202,7 @@ impl Item {
 }
 
 /// Groupes d'entités voisines, avec leurs rangs dans la couche.
-fn split_layer(data: &VectorData) -> Vec<(Kind, Vec<u32>)> {
+fn split_layer(data: &VectorData) -> Vec<(Shape, Vec<u32>)> {
     let polygons = data
         .polygons
         .iter()
@@ -205,9 +217,9 @@ fn split_layer(data: &VectorData) -> Vec<(Kind, Vec<u32>)> {
     let points = points.filter_map(|(rank, point)| Item::new(rank, 1, Some(point)));
     let mut groups = Vec::new();
     for (kind, mut items) in [
-        (Kind::Polygons, polygons.collect::<Vec<_>>()),
-        (Kind::Lines, lines.collect()),
-        (Kind::Points, points.collect()),
+        (Shape::Polygons, polygons.collect::<Vec<_>>()),
+        (Shape::Lines, lines.collect()),
+        (Shape::Points, points.collect()),
     ] {
         groups.extend(split(&mut items).into_iter().map(|ranks| (kind, ranks)));
     }
@@ -260,7 +272,7 @@ struct Corner {
 /// Géométries d'un groupe, placées sur la carte. Un sommet commun à plusieurs entités n'y figure
 /// qu'une fois.
 struct Shapes {
-    kind: Kind,
+    kind: Shape,
     corners: Vec<Corner>,
     /// Anneaux, lignes ou points, mis bout à bout : numéros de leurs sommets.
     route: Vec<u32>,
@@ -274,7 +286,7 @@ impl Shapes {
     /// Place des entités, et donne l'emprise de celles qui se voient.
     fn new(
         data: &VectorData,
-        kind: Kind,
+        kind: Shape,
         members: &[u32],
         placer: &Placer,
     ) -> (Self, Option<WorldBounds>) {
@@ -293,15 +305,15 @@ impl Shapes {
         for &rank in members {
             let rank = rank as usize;
             match kind {
-                Kind::Polygons => {
+                Shape::Polygons => {
                     let first = shapes.paths.len();
                     for ring in &data.polygons[rank] {
                         add(&mut shapes, ring);
                     }
                     shapes.polygons.push(first..shapes.paths.len());
                 }
-                Kind::Lines => add(&mut shapes, &data.lines[rank]),
-                Kind::Points => add(&mut shapes, &data.points[rank..=rank]),
+                Shape::Lines => add(&mut shapes, &data.lines[rank]),
+                Shape::Points => add(&mut shapes, &data.points[rank..=rank]),
             }
         }
         // Projeter est le plus long : une seule fois par sommet.
@@ -338,7 +350,7 @@ impl Shapes {
         (shapes, bounds)
     }
 
-    fn empty(kind: Kind) -> Self {
+    fn empty(kind: Shape) -> Self {
         Self {
             kind,
             corners: Vec::new(),
@@ -433,7 +445,7 @@ impl Shapes {
             .collect();
         let mut shapes = self.rebuilt(|corner| Some(moved[corner as usize]));
         shapes.corners = corners;
-        if self.kind == Kind::Points {
+        if self.kind == Shape::Points {
             // Le dernier de chaque case : c'est lui qui cache les autres.
             let mut seen = vec![false; shapes.corners.len()];
             shapes.paths.reverse();
@@ -449,7 +461,7 @@ impl Shapes {
     fn level(&self, grid: u32) -> Level {
         let mut builder = Builder::new(&self.corners);
         match self.kind {
-            Kind::Polygons => {
+            Shape::Polygons => {
                 let mut earcut = Earcut::new();
                 let mut triangles: Vec<u32> = Vec::new();
                 for rings in &self.polygons {
@@ -482,12 +494,12 @@ impl Shapes {
                     }
                 }
             }
-            Kind::Lines => {
+            Shape::Lines => {
                 for path in &self.paths {
                     builder.path(&self.route[path.clone()], false);
                 }
             }
-            Kind::Points => {
+            Shape::Points => {
                 for path in &self.paths {
                     for corner in &self.route[path.clone()] {
                         builder.point(*corner);
@@ -687,9 +699,9 @@ mod tests {
         data.lines = vec![vec![[0.0, 0.0]; GROUP * 3], vec![], vec![[1.0, 1.0]; 2]];
         let groups = split_layer(&data);
         for (kind, expected) in [
-            (Kind::Polygons, (0..40_000).collect::<Vec<u32>>()),
-            (Kind::Lines, vec![0, 2]),
-            (Kind::Points, (0..GROUP as u32 * 2 + 1).collect()),
+            (Shape::Polygons, (0..40_000).collect::<Vec<u32>>()),
+            (Shape::Lines, vec![0, 2]),
+            (Shape::Points, (0..GROUP as u32 * 2 + 1).collect()),
         ] {
             let mut all: Vec<u32> = Vec::new();
             for (_, ranks) in groups.iter().filter(|(k, _)| *k == kind) {

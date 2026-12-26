@@ -9,10 +9,12 @@ use std::thread;
 
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::{GeometryKind, VectorData};
+use gisele_core::pick::PickIndex;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{
-    Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table, without_companions,
+    Attributes, Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table,
+    without_companions,
 };
 use gisele_render::LayerMesh;
 use serde::Serialize;
@@ -56,7 +58,11 @@ pub struct LayerInfo {
     pub off_map: bool,
     /// Géométries dans leur système d'origine, partagées avec les copies de la couche.
     #[serde(skip)]
-    data: Arc<VectorData>,
+    pub data: Arc<VectorData>,
+    #[serde(skip)]
+    pub attributes: Arc<Attributes>,
+    #[serde(skip)]
+    pub index: Arc<PickIndex>,
 }
 
 /// Fichier lu, dont il faut demander le système de coordonnées.
@@ -68,6 +74,8 @@ pub struct UnplacedFile {
     name: String,
     #[serde(skip)]
     data: Arc<VectorData>,
+    #[serde(skip)]
+    attributes: Arc<Attributes>,
 }
 
 /// Fichier à plusieurs couches : il faut demander lesquelles ouvrir.
@@ -139,7 +147,7 @@ struct LayerError {
 
 /// Prépare les géométries d'une couche pour la carte. Des données très abîmées ne doivent pas
 /// laisser l'attente affichée pour toujours.
-fn prepare(data: &VectorData, crs: Crs, map: Projection) -> Result<LayerMesh, &'static str> {
+pub fn prepare(data: &VectorData, crs: Crs, map: Projection) -> Result<LayerMesh, &'static str> {
     let work = || LayerMesh::new(data, &Placer::new(crs, map)).ok_or("too_large");
     catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err("content"))
 }
@@ -280,7 +288,7 @@ fn in_background(
 }
 
 /// Des données très abîmées ne doivent pas arrêter la lecture des fichiers suivants.
-fn guard<T>(read: impl FnOnce() -> Result<T, ReadError>) -> Result<T, &'static str> {
+pub fn guard<T>(read: impl FnOnce() -> Result<T, ReadError>) -> Result<T, &'static str> {
     let read = catch_unwind(AssertUnwindSafe(read));
     read.map_or(Err("content"), |read| read.map_err(ReadError::code))
 }
@@ -386,6 +394,7 @@ fn receive(
         file,
         name,
         data: Arc::new(dataset.data),
+        attributes: dataset.attributes,
     };
     match dataset.crs {
         Some(crs) => add(app, layers, read, crs, projection),
@@ -423,6 +432,7 @@ pub fn set_crs(app: AppHandle, id: u32, crs: Crs) {
                     if let Some(rank) = list.rank(id) {
                         list.layers[rank].crs = crs.code();
                         list.layers[rank].off_map = mesh.bounds.is_none();
+                        list.layers[rank].index = mesh.index.clone();
                         let message = Message::ReplaceLayer { id, mesh };
                         app.state::<MapView>().send(message);
                     }
@@ -475,6 +485,7 @@ fn reproject(
             if let Some(rank) = models.iter().position(|model| same(model, layer)) {
                 meshes[rank].0.push(layer.id);
                 layer.off_map = meshes[rank].1.bounds.is_none();
+                layer.index = meshes[rank].1.index.clone();
             }
         }
         app.state::<MapView>()
@@ -511,7 +522,13 @@ fn add(
             return None;
         }
     };
-    let UnplacedFile { id, name, data, .. } = file;
+    let UnplacedFile {
+        id,
+        name,
+        data,
+        attributes,
+        ..
+    } = file;
     let style = LayerStyle::new(COLORS[id as usize % COLORS.len()]);
     layers.change(app, |list| {
         list.layers.push(LayerInfo {
@@ -527,6 +544,8 @@ fn add(
             crs: crs.code(),
             off_map: mesh.bounds.is_none(),
             data,
+            attributes,
+            index: mesh.index.clone(),
         });
         app.state::<MapView>()
             .send(Message::AddLayer { id, style, mesh });
@@ -562,6 +581,8 @@ pub mod tests {
             crs: 2154,
             off_map: false,
             data: Arc::default(),
+            attributes: Arc::default(),
+            index: Arc::default(),
         }
     }
 
@@ -621,6 +642,7 @@ pub mod tests {
                 file: "cc44.geojson".into(),
                 name: "cc44".into(),
                 data: Arc::default(),
+                attributes: Arc::default(),
             }],
             choices: vec![FileChoice {
                 id: 2,
