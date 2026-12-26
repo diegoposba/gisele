@@ -10,12 +10,17 @@ use serde::Serialize;
 use crate::layers::{LayerList, Layers, guard, prepare};
 use crate::map_view::{MapView, Message};
 
-/// Couleurs de `design/tokens.css`, `selection` et `lisere`, en thème clair puis sombre.
-const LIGHT: [[u8; 3]; 2] = [[0x4a, 0x67, 0x43], [0xfc, 0xfa, 0xf1]];
-const DARK: [[u8; 3]; 2] = [[0xa6, 0xd3, 0x97], [0x1d, 0x14, 0x0d]];
-/// Épaisseur du trait et du liseré, des deux côtés ensemble, en pixels.
-const WIDTH: f32 = 3.5;
-const EDGE: f32 = 4.5;
+/// Couleurs de `design/tokens.css`, `selection` et `selection-contour`, dans les deux thèmes.
+const COLOR: [u8; 3] = [0xe9, 0x1e, 0x87];
+const OUTLINE: [u8; 3] = [0x91, 0x0e, 0x52];
+/// Opacité de l'intérieur d'un polygone, en pour cent : la couleur de la couche, dessous, ne doit
+/// plus se voir, mais le fond de carte encore un peu.
+const FILL_OPACITY: u8 = 75;
+/// Contour le plus fin, en pixels.
+const OUTLINE_WIDTH: f32 = 1.5;
+/// Ce qu'un trait et un point gagnent en taille, en pixels.
+const LINE_GROWTH: f32 = 1.5;
+const POINT_GROWTH: f32 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Hit {
@@ -33,32 +38,19 @@ pub struct Picked {
     pub hits: Vec<Hit>,
 }
 
-/// Aspect de l'entité choisie, d'après celui de sa couche : son liseré, puis son trait.
-/// `dark` : la carte est sombre, et non seulement l'interface.
-pub fn highlight(style: &LayerStyle, dark: bool) -> [LayerStyle; 2] {
-    let [color, edge] = if dark { DARK } else { LIGHT };
-    let outline_width = style.outline_width.max(WIDTH);
-    let line_width = style.line_width + WIDTH / 2.0;
-    // L'intérieur d'un polygone ou d'un point garde sa couleur : elle peut avoir un sens.
-    let line = LayerStyle {
-        fill_opacity: 0,
-        outline: color,
-        outline_width,
-        line_width,
-        ring: color,
-        ring_width: WIDTH,
-        ..*style
-    };
-    let edge = LayerStyle {
-        color: edge,
-        outline: edge,
-        outline_width: outline_width + EDGE,
-        line_width: line_width + EDGE,
-        ring: edge,
-        ring_width: WIDTH + EDGE / 2.0,
-        ..line
-    };
-    [edge, line]
+/// Aspect de l'entité choisie, d'après celui de sa couche. Elle est dessinée juste au-dessus.
+pub fn highlight(style: &LayerStyle) -> LayerStyle {
+    LayerStyle {
+        color: COLOR,
+        fill_opacity: style.fill_opacity.max(FILL_OPACITY),
+        outline: OUTLINE,
+        outline_matched: false,
+        outline_width: style.outline_width.max(OUTLINE_WIDTH),
+        line_width: style.line_width + LINE_GROWTH,
+        point_size: style.point_size + POINT_GROWTH,
+        ring: OUTLINE,
+        ring_width: style.ring_width.max(OUTLINE_WIDTH),
+    }
 }
 
 impl LayerList {
@@ -180,17 +172,17 @@ mod tests {
         assert_eq!(serde_json::to_string(&picked).unwrap(), expected);
     }
 
+    /// Sinon, l'aspect d'origine dépasserait autour de l'entité choisie.
     #[test]
-    fn the_edge_goes_past_the_line_everywhere() {
-        for style in [LayerStyle::new([0; 3]), {
-            let mut style = LayerStyle::new([0; 3]);
-            (style.outline_width, style.line_width) = (10.0, 20.0);
-            style
-        }] {
-            let [edge, line] = highlight(&style, false);
-            assert!(edge.outline_width > line.outline_width);
-            assert!(edge.line_width > line.line_width && line.line_width > style.line_width);
-            assert!(edge.ring_width > line.ring_width);
+    fn the_chosen_feature_covers_its_former_look() {
+        let mut bold = LayerStyle::new([0; 3]);
+        (bold.fill_opacity, bold.outline_width, bold.ring_width) = (100, 10.0, 6.0);
+        for style in [LayerStyle::new([0; 3]), bold] {
+            let shown = highlight(&style);
+            assert!(shown.fill_opacity >= style.fill_opacity);
+            assert!(shown.outline_width >= style.outline_width);
+            assert!(shown.line_width > style.line_width);
+            assert!(shown.point_size > style.point_size && shown.ring_width >= style.ring_width);
         }
     }
 }

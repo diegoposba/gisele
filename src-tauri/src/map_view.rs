@@ -41,9 +41,8 @@ const DEMO_BEARING: f64 = -0.4;
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 /// Temps passé à envoyer des couches à la carte graphique, sur chaque image.
 const UPLOAD_BUDGET: Duration = Duration::from_millis(6);
-/// Couches ajoutées par-dessus les autres pour montrer l'entité choisie : son liseré, puis son
-/// trait. Aucune vraie couche n'atteint ces identifiants.
-const HIGHLIGHT: [u32; 2] = [u32::MAX - 1, u32::MAX];
+/// Couche ajoutée pour montrer l'entité choisie. Aucune vraie couche n'atteint cet identifiant.
+const HIGHLIGHT: u32 = u32::MAX;
 /// Intervalle minimal entre deux envois de mesures à l'interface.
 const STATS_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -368,14 +367,14 @@ impl MapState {
             .map(|layer| layer.drawn)
             .collect();
         let chosen = self.selection.as_ref().map(|selection| selection.layer);
-        if let Some(layer) = drawn.iter().find(|layer| Some(layer.id) == chosen) {
-            let styles = highlight(&layer.style, self.is_dark());
-            let shown = HIGHLIGHT.into_iter().zip(styles);
-            drawn.extend(shown.map(|(id, style)| DrawnLayer {
-                id,
-                style,
+        if let Some(rank) = drawn.iter().position(|layer| Some(layer.id) == chosen) {
+            // Juste au-dessus de sa couche : elle ne voile pas les couches du dessus.
+            let shown = DrawnLayer {
+                id: HIGHLIGHT,
+                style: highlight(&drawn[rank].style),
                 opacity: 100,
-            }));
+            };
+            drawn.insert(rank + 1, shown);
         }
         drawn
     }
@@ -383,9 +382,7 @@ impl MapState {
     /// Oublie l'entité choisie.
     fn unselect(&mut self, upload: &mut impl FnMut(Upload)) {
         if self.selection.take().is_some() {
-            for id in HIGHLIGHT {
-                upload(Upload::RemoveLayer(id));
-            }
+            upload(Upload::RemoveLayer(HIGHLIGHT));
         }
     }
 
@@ -423,11 +420,6 @@ impl MapState {
             (_, false) => (BACKGROUND, TileFilter::Soft),
             (_, true) => (DARK_BACKGROUND, TileFilter::SoftDark),
         }
-    }
-
-    /// La carte elle-même est sombre : le fond d'origine reste clair en thème sombre.
-    fn is_dark(&self) -> bool {
-        self.dark && self.basemap() != Basemap::OsmOriginal
     }
 
     fn is_animating(&self) -> bool {
@@ -643,12 +635,7 @@ impl MapState {
                     place,
                     center: self.camera.center[0],
                 });
-                let [edge, line] = HIGHLIGHT;
-                upload(Upload::Layer(edge, mesh));
-                upload(Upload::DuplicateLayer {
-                    id: edge,
-                    copy: line,
-                });
+                upload(Upload::Layer(HIGHLIGHT, mesh));
             }
             Message::Unselect => self.unselect(&mut upload),
         }
@@ -1079,14 +1066,10 @@ mod tests {
             visible,
             opacity: 100,
         };
-        map.apply(
-            Message::AddLayer {
-                id: 4,
-                style,
-                mesh: mesh(),
-            },
-            |_| {},
-        );
+        for id in [4, 5] {
+            let mesh = mesh();
+            map.apply(Message::AddLayer { id, style, mesh }, |_| {});
+        }
         let place = Projection::WebMercator.to_world(179.0, -17.0);
         let select = |map: &mut MapState, layer| {
             let mesh = mesh();
@@ -1099,19 +1082,13 @@ mod tests {
         select(&mut map, 7);
         assert_eq!(map.anchor(), None, "couche retirée entre-temps");
         select(&mut map, 4);
-        let [edge, line] = HIGHLIGHT;
-        assert_eq!(ids(&map), [4, edge, line]);
+        assert_eq!(ids(&map), [4, HIGHLIGHT, 5], "sous la couche du dessus");
+        map.apply(Message::RemoveLayer(5), |_| {});
 
-        // Le trait suit l'aspect de la couche, et les couleurs le fond de carte.
+        // Elle suit l'aspect de sa couche.
         style.point_size = 20.0;
         map.apply(Message::ArrangeLayers(vec![placed(true, style)]), |_| {});
-        assert_eq!(map.drawn_layers()[2].style.point_size, 20.0);
-        let ring = |map: &MapState| map.drawn_layers()[2].style.ring;
-        let light = ring(&map);
-        map.apply(Message::SetDark(true), |_| {});
-        assert_ne!(ring(&map), light);
-        map.apply(Message::ShowBasemap(Basemap::OsmOriginal), |_| {});
-        assert_eq!(ring(&map), light);
+        assert!(map.drawn_layers()[1].style.point_size > 20.0);
 
         // La fiche reste sur l'entité, même quand la vue passe le 180e méridien.
         map.camera.zoom = 4.0;
@@ -1148,7 +1125,7 @@ mod tests {
         );
         assert!(map.anchor().is_none() && ids(&map).is_empty());
         map.apply(Message::ArrangeLayers(vec![placed(true, style)]), &mut note);
-        assert_eq!(removed, HIGHLIGHT);
+        assert_eq!(removed, [HIGHLIGHT]);
         for message in [
             Message::Unselect,
             Message::RemoveLayer(4),
