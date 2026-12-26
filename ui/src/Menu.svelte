@@ -1,5 +1,6 @@
 <script lang="ts">
   // Liste d'actions : menus du haut, clic droit sur une couche, choix d'un raccourci.
+  import { tick } from 'svelte';
   import Icon from './Icon.svelte';
   import type { Group, Item } from './menus';
   import { m } from './paraglide/messages.js';
@@ -17,6 +18,9 @@
   let { label, groups, focus, opener, onclose }: Props = $props();
 
   let list = $state<HTMLElement>();
+  /** Entrée dont on montre les choix, à la place de la liste. */
+  let inner = $state<Item | null>(null);
+  const shown = $derived<Group[]>(inner?.choices ?? groups);
 
   $effect(() => {
     if (focus === 'list') list?.focus();
@@ -27,7 +31,13 @@
     return [...(list?.querySelectorAll('button') ?? [])];
   }
 
-  function choose({ run }: Item) {
+  async function choose(item: Item) {
+    const { run, choices } = item;
+    if (choices) {
+      inner = item;
+      await tick();
+      entries()[0]?.focus();
+    }
     if (!run) return;
     onclose(true);
     run();
@@ -67,14 +77,16 @@
 />
 
 <div bind:this={list} class="menu" role="menu" tabindex="-1" aria-label={label} onkeydown={keydown}>
-  {#each groups as group, i (i)}
+  {#if inner}<p class="detail inner">{inner.text}</p>{/if}
+  {#each shown as group, i (i)}
     <div class="group" role="group" aria-label={group.title}>
       {#if group.title}<p class="detail">{group.title}</p>{/if}
-      {#each group.items as item (item.text)}
+      {#each group.items as item, j (j)}
         <button
           role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
           aria-checked={item.checked}
-          aria-disabled={!item.run}
+          aria-disabled={!item.run && !item.choices}
+          aria-haspopup={item.choices && 'menu'}
           title={item.soon ? m.soon() : undefined}
           tabindex="-1"
           onclick={() => choose(item)}
@@ -82,6 +94,7 @@
           {#if item.icon}<Icon name={item.icon} />{/if}
           <span class="text">{item.text}</span>
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}
+          {#if item.choices}<span class="next"><Icon name="chevron-bas" size={14} /></span>{/if}
         </button>
       {/each}
     </div>
@@ -127,8 +140,22 @@
     text-align: left;
   }
 
+  .inner {
+    padding: 8px 16px 2px;
+  }
+
+  /* Un nom de groupe peut être long. */
   .text {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .next {
+    margin-right: -4px;
+    color: var(--couleur-texte-2);
+    transform: rotate(-90deg);
   }
 
   button:is(:hover, :focus-visible) {

@@ -7,12 +7,12 @@
   import ContextMenu from './ContextMenu.svelte';
   import { placeFile, setLayerCrs } from './crs';
   import LayerCrsDialog from './LayerCrsDialog.svelte';
-  import { duplicateLayer, type Layer, type LayerError, type LayerList } from './layers';
+  import { duplicateLayer, newGroup, type Layer, type LayerError, type LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
   import { setLayersPanel, showLayers } from './map';
   import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
-  import { layerMenu, mainMenus, shortcuts, type Context } from './menus';
+  import { groupMenu, layerMenu, mainMenus, shortcuts, type Context } from './menus';
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
@@ -40,7 +40,13 @@
   let renderError = $state<string | null>(null);
   let backendError = $state(false);
   let linkError = $state(false);
-  let layerList = $state<LayerList>({ layers: [], loading: 0, unplaced: [], choices: [] });
+  let layerList = $state<LayerList>({
+    layers: [],
+    groups: [],
+    loading: 0,
+    unplaced: [],
+    choices: [],
+  });
   let layerErrors = $state<LayerError[]>([]);
   /** Des fichiers sont tenus au-dessus de la fenêtre. */
   let filesHovering = $state(false);
@@ -49,7 +55,7 @@
   let shortcutsPinned = $state(localStorage.getItem(PIN_KEY) === 'oui');
   let selectedId = $state<number | null>(null);
   let renamingId = $state<number | null>(null);
-  /** Clic droit sur une couche. */
+  /** Clic droit sur une couche ou un groupe. */
   let layerClick = $state<{ id: number; x: number; y: number } | null>(null);
   let mapCrsOpen = $state(false);
   /** Couche dont on change le système de coordonnées. */
@@ -57,6 +63,7 @@
 
   const context = $derived<Context>({
     layers: layerList.layers,
+    groups: layerList.groups,
     selected: findLayer(selectedId),
     is3d: stats?.is3d ?? false,
     layersOpen,
@@ -66,11 +73,17 @@
     togglePreferences: () => (preferencesOpen = !preferencesOpen),
     togglePin,
     duplicate,
-    rename: (layer) => (renamingId = layer.id),
+    rename: (id) => (renamingId = id),
+    wrap,
     chooseMapCrs: () => (mapCrsOpen = true),
     chooseLayerCrs: (layer) => (layerCrsId = layer.id),
   });
-  const clicked = $derived(findLayer(layerClick?.id));
+  const clicked = $derived.by(() => {
+    const layer = findLayer(layerClick?.id);
+    if (layer) return { name: layer.name, menu: layerMenu(layer, context) };
+    const group = layerList.groups.find(({ id }) => id === layerClick?.id);
+    return group && { name: group.name, menu: groupMenu(group, context) };
+  });
   const layerCrs = $derived(findLayer(layerCrsId));
   /** Questions sur les fichiers ouverts : une à la fois, dans l'ordre où elles sont arrivées. */
   const question = $derived(
@@ -85,13 +98,17 @@
     selectedId = (await duplicateLayer(layer)) ?? selectedId;
   }
 
+  async function wrap(layer: Layer) {
+    renamingId = await newGroup(layer.id);
+  }
+
   function togglePin() {
     shortcutsPinned = !shortcutsPinned;
     localStorage.setItem(PIN_KEY, shortcutsPinned ? 'oui' : 'non');
   }
 
   function openLayerMenu(id: number, x: number, y: number) {
-    selectedId = id;
+    selectedId = findLayer(id)?.id ?? selectedId;
     layerClick = { id, x, y };
   }
 
@@ -229,7 +246,7 @@
   {#if layerClick && clicked}
     <ContextMenu
       label={m.layer_menu_label({ name: clicked.name })}
-      groups={layerMenu(clicked, context)}
+      groups={clicked.menu}
       x={layerClick.x}
       y={layerClick.y}
       onclose={closeLayerMenu}
