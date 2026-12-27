@@ -23,6 +23,7 @@ pub const MAX_PITCH: f64 = PI / 3.0;
 /// Distance de l'observateur en 3D, en hauteurs d'écran.
 const EYE_DISTANCE: f64 = 1.5;
 /// Zoom le plus fort choisi en cadrant sur des données : autour d'un point, on garde du contexte.
+/// Une emprise, même petite comme une parcelle, va jusqu'au fond le plus détaillé.
 const MAX_FIT_ZOOM: f64 = 16.0;
 /// Ce qu'un trait ou un point peut couvrir autour de sa position, en pixels au sol, même au loin
 /// en 3D.
@@ -355,11 +356,16 @@ impl Camera {
         let width = size[0] * cos + size[1] * sin;
         // L'inclinaison écrase la hauteur.
         let height = (size[0] * sin + size[1] * cos) * self.pitch.cos();
+        let most = if size == [0.0; 2] {
+            MAX_FIT_ZOOM
+        } else {
+            MAX_TILE_ZOOM
+        };
         // Pixels par unité ; infini pour un point seul, d'où la limite de zoom.
         let scale = ((right - left).max(1.0) / width).min((bottom - top).max(1.0) / height);
         // En 3D, le premier plan est agrandi : on recule un peu.
         let margin = 0.6 * self.pitch / MAX_PITCH;
-        self.zoom = self.limit(((scale / TILE_SIZE).log2() - margin).min(MAX_FIT_ZOOM));
+        self.zoom = self.limit(((scale / TILE_SIZE).log2() - margin).min(most));
         let center = [0, 1].map(|i| (bounds.min[i] + bounds.max[i]) / 2.0);
         self.place(view, center, [(left + right) / 2.0, (top + bottom) / 2.0]);
         self.constrain(view);
@@ -487,7 +493,7 @@ impl Camera {
 
 /// Vrai si le rectangle et le quadrilatère convexe se recouvrent, un simple contact exclu.
 /// Ils sont séparés s'il existe une droite entre eux, parallèle à l'un de leurs côtés.
-fn overlaps(min: [f64; 2], max: [f64; 2], quad: &[[f64; 2]; 4]) -> bool {
+pub(crate) fn overlaps(min: [f64; 2], max: [f64; 2], quad: &[[f64; 2]; 4]) -> bool {
     let rect = [min, [max[0], min[1]], max, [min[0], max[1]]];
     let sides = (0..4).map(|i| {
         let ([ax, ay], [bx, by]) = (quad[i], quad[(i + 1) % 4]);
@@ -968,6 +974,13 @@ mod tests {
         };
         camera.fit(VIEW, point, area);
         assert_eq!(camera.zoom, MAX_FIT_ZOOM);
+        // Une parcelle de quelques mètres se voit mieux de plus près.
+        let small = WorldBounds {
+            min: point.min,
+            max: point.min.map(|x| x + 2e-7),
+        };
+        camera.fit(VIEW, small, area);
+        assert_eq!(camera.zoom, MAX_TILE_ZOOM);
     }
 
     const PROJECTIONS: [Projection; 3] = [

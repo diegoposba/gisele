@@ -1,8 +1,8 @@
-// Entité choisie d'un clic. Rust la cherche et la montre sur la carte ; ici, de quoi remplir sa
-// fiche et la garder accrochée au lieu du clic.
+// Entité choisie, d'un clic sur la carte ou dans la table. Rust la cherche et la montre sur la
+// carte ; ici, de quoi remplir sa fiche et la garder accrochée au lieu du clic.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { flush } from './map';
+import { flush, freeArea } from './map';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 
@@ -16,7 +16,9 @@ type Hit = { layer: number; feature: number };
 /** Mêmes champs que `Picked`, au même endroit. */
 type Picked = { place: [number, number]; hits: Hit[] };
 
-type Chosen = Picked & {
+type Chosen = Omit<Picked, 'place'> & {
+  /** `null` : elle vient de la table, qui montre déjà ses attributs. */
+  place: Picked['place'] | null;
   /** Rang de l'entité montrée, parmi celles du clic. */
   rank: number;
   fields: Field[];
@@ -33,6 +35,10 @@ let turn = 0;
 export const feature = {
   get chosen() {
     return chosen;
+  },
+  /** L'entité elle-même, et sa couche. */
+  get hit() {
+    return chosen && chosen.hits[chosen.rank];
   },
   get position() {
     return position;
@@ -51,7 +57,7 @@ export async function pickAt(x: number, y: number) {
 
 /** Passe à une autre entité du même clic. */
 export function step(by: number) {
-  if (!chosen) return;
+  if (!chosen?.place) return;
   const { place, hits, rank } = chosen;
   void show({ place, hits }, (rank + by + hits.length) % hits.length);
 }
@@ -69,9 +75,35 @@ async function show({ place, hits }: Picked, rank: number) {
   if (mine === turn) chosen = { place, hits, rank, fields, error };
 }
 
+/** Entité de la table que la carte doit encore montrer. */
+let waiting: { hit: Hit; zoom: boolean } | null = null;
+let showing = false;
+
+/** Choisit une entité dans la table. La carte glisse jusqu'à elle si elle ne se voit pas.
+    `zoom` : la cadrer dans tous les cas. */
+export async function chooseRow(hit: Hit, zoom: boolean) {
+  turn += 1;
+  chosen = { place: null, hits: [hit], rank: 0, fields: [], error: null };
+  waiting = { hit, zoom };
+  // Une demande à la fois, sinon une flèche gardée enfoncée les ferait arriver dans le désordre.
+  if (showing) return;
+  showing = true;
+  while (waiting) {
+    const next: { hit: Hit; zoom: boolean } = waiting;
+    waiting = null;
+    flush();
+    // Une couche retirée entre-temps : la table se ferme d'elle-même.
+    const { hit, zoom } = next;
+    await invoke('select_row', { ...hit, area: freeArea(), zoom }).catch(() => {});
+  }
+  showing = false;
+  if (!chosen) unselect();
+}
+
 export function unselect() {
   turn += 1;
   chosen = null;
+  waiting = null;
   void invoke('unselect_feature');
 }
 

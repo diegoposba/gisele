@@ -6,6 +6,7 @@ pub mod crs;
 pub mod layer;
 pub mod pick;
 pub mod projection;
+pub mod seen;
 pub mod style;
 pub mod tile;
 mod wkt;

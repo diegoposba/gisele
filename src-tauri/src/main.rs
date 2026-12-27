@@ -6,6 +6,7 @@ mod layers;
 mod map_view;
 mod measure;
 mod selection;
+mod table;
 
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
@@ -17,6 +18,7 @@ use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use selection::{Hit, Picked};
 use serde::Serialize;
+use table::{Rows, Seen, Survey};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent};
 
 const OSM_COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
@@ -203,6 +205,53 @@ fn select_feature(
     layers.select(&view, Hit { layer, feature }, place)
 }
 
+/// Montre une entité choisie dans la table. Voir [`Layers::select_row`].
+#[tauri::command(async)]
+fn select_row(
+    layer: u32,
+    feature: usize,
+    area: [f64; 4],
+    zoom: bool,
+    layers: tauri::State<'_, Layers>,
+    view: tauri::State<'_, MapView>,
+) -> Result<(), &'static str> {
+    layers.select_row(&view, Hit { layer, feature }, area, zoom)
+}
+
+/// Relève les entités d'une couche visibles dans des zones de l'écran (gauche, haut, droite, bas).
+#[tauri::command(async)]
+fn survey_features(
+    layer: u32,
+    zones: Vec<[f64; 4]>,
+    layers: tauri::State<'_, Layers>,
+    view: tauri::State<'_, MapView>,
+    seen: tauri::State<'_, Seen>,
+) -> Option<Survey> {
+    let (camera, viewport) = view.camera()?;
+    Some(seen.keep(layers.list().seen(layer, &camera, viewport, &zones)))
+}
+
+/// Rangées de la table d'une couche, ou un code d'erreur. `turn` : relevé des entités visibles ;
+/// sans lui, toute la couche.
+#[tauri::command(async)]
+fn table_rows(
+    layer: u32,
+    turn: Option<u32>,
+    start: usize,
+    count: usize,
+    layers: tauri::State<'_, Layers>,
+    seen: tauri::State<'_, Seen>,
+) -> Result<Rows, &'static str> {
+    let layer = layers.layer(layer).ok_or("content")?;
+    seen.rows(&layer, turn, start, count)
+}
+
+/// Place d'une entité dans un relevé, si elle y est.
+#[tauri::command]
+fn table_position(turn: u32, feature: usize, seen: tauri::State<'_, Seen>) -> Option<usize> {
+    seen.position(turn, feature)
+}
+
 #[tauri::command]
 fn unselect_feature(view: tauri::State<'_, MapView>) {
     view.send(Message::Unselect);
@@ -318,6 +367,7 @@ fn main() {
             let view = map_view::start(app.handle().clone(), window, cache);
             app.manage(view);
             app.manage(Layers::default());
+            app.manage(Seen::default());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -370,6 +420,10 @@ fn main() {
             open_group,
             pick_features,
             select_feature,
+            select_row,
+            survey_features,
+            table_rows,
+            table_position,
             unselect_feature,
             set_map_crs,
             set_layer_crs,

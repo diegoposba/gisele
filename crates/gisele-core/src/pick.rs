@@ -102,7 +102,7 @@ struct Found {
 
 /// Partage un travail entre les cœurs, sauf un, laissé à l'affichage. De très loin, une couche
 /// entière tient sous le curseur.
-fn share<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> Vec<R> + Sync) -> Vec<R> {
+pub(crate) fn share<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> Vec<R> + Sync) -> Vec<R> {
     let cores = thread::available_parallelism().map_or(1, |cores| cores.get() - 1);
     let part = items.len().div_ceil(cores.max(1));
     if items.len() <= 1 {
@@ -169,18 +169,30 @@ impl PickIndex {
     }
 }
 
-impl PickGroup {
-    fn search(
+/// Géométries d'un groupe, placées sur la carte.
+pub(crate) struct Outlines {
+    placed: Vec<Option<Placed>>,
+    /// Fin de chaque tracé, et fin des tracés de chaque géométrie.
+    paths: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl Outlines {
+    /// Tracés de chaque géométrie, dans l'ordre du groupe. Un point est un tracé d'une position.
+    pub(crate) fn each(
         &self,
-        data: &VectorData,
-        placer: &Placer,
-        spot: &Spot,
-        style: &LayerStyle,
-    ) -> Vec<Found> {
-        let half = half_width(self.shape, style);
-        let mut found = Vec::new();
+    ) -> impl Iterator<Item = impl Iterator<Item = &[Option<Placed>]> + Clone> {
+        let start = |ends: &[usize], rank: usize| rank.checked_sub(1).map_or(0, |last| ends[last]);
+        (0..self.ends.len()).map(move |rank| {
+            let paths = start(&self.ends, rank)..self.ends[rank];
+            paths.map(move |path| &self.placed[start(&self.paths, path)..self.paths[path]])
+        })
+    }
+}
+
+impl PickGroup {
+    pub(crate) fn outlines(&self, data: &VectorData, placer: &Placer) -> Outlines {
         let mut positions = Vec::new();
-        // Fin de chaque tracé, et fin des tracés de chaque géométrie.
         let (mut paths, mut ends) = (Vec::new(), Vec::new());
         for &rank in &self.members {
             let rank = rank as usize;
@@ -202,12 +214,27 @@ impl PickGroup {
             }
             ends.push(paths.len());
         }
-        let placed = placer.place(&positions);
-        let (mut path, mut first) = (0, 0);
-        for (&rank, &end) in self.members.iter().zip(&ends) {
+        Outlines {
+            placed: placer.place(&positions),
+            paths,
+            ends,
+        }
+    }
+
+    fn search(
+        &self,
+        data: &VectorData,
+        placer: &Placer,
+        spot: &Spot,
+        style: &LayerStyle,
+    ) -> Vec<Found> {
+        let half = half_width(self.shape, style);
+        let mut found = Vec::new();
+        let outlines = self.outlines(data, placer);
+        for (&rank, paths) in self.members.iter().zip(outlines.each()) {
             let (mut gap, mut inside) = (f64::INFINITY, false);
-            for &last in &paths[path..end] {
-                let corners = placed[first..last].iter().flatten();
+            for path in paths {
+                let corners = path.iter().flatten();
                 let corners: Vec<(Placed, [f64; 2])> =
                     corners.map(|p| (*p, spot.to(p.world))).collect();
                 let closed = self.shape == Shape::Polygons;
@@ -215,9 +242,7 @@ impl PickGroup {
                 gap = gap.min(near);
                 // Un trou fait ressortir du polygone.
                 inside ^= around;
-                first = last;
             }
-            path = end;
             let (gap, reach) = match self.shape {
                 Shape::Polygons if inside => (0.0, MARGIN),
                 Shape::Polygons => (gap, half + MARGIN),

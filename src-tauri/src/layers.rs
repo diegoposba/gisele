@@ -161,6 +161,11 @@ impl Layers {
         self.list.lock().unwrap().clone()
     }
 
+    pub fn layer(&self, id: u32) -> Option<LayerInfo> {
+        let list = self.list.lock().unwrap();
+        list.layers.iter().find(|layer| layer.id == id).cloned()
+    }
+
     /// La carte ne se cadre que sur les premières couches ouvertes : ensuite, la vue de
     /// l'utilisateur ne bouge plus toute seule.
     fn none_yet(&self) -> bool {

@@ -10,7 +10,7 @@ use gisele_core::layer::{GeometryKind, VectorData};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
-use crate::attributes::{Attributes, Field, Value};
+use crate::attributes::{self, Attributes, Page, Value};
 use crate::vector::{Dataset, ReadError, Table};
 use crate::wkb;
 
@@ -215,42 +215,70 @@ pub struct Rows {
 }
 
 impl Rows {
-    pub fn read(&self, feature: usize) -> Result<Vec<Field>, ReadError> {
+    pub fn page(&self, features: &[usize]) -> Result<Page, ReadError> {
         let base = open(&self.path)?;
-        let columns = columns(&base, &self.table)?;
-        let table = quoted(&self.table);
-        let (condition, value) = match &self.key {
-            Some(key) => {
-                let id = self.ids.get(feature).ok_or(ReadError::Content)?;
-                (format!("WHERE {} = ?1", quoted(key)), *id)
-            }
-            // Une vue : ses lignes gardent leur ordre tant que le fichier ne change pas.
-            None => ("LIMIT 1 OFFSET ?1".into(), feature as i64),
+        let declared = columns(&base, &self.table)?;
+        let kind = |name: &str| {
+            let mut columns = declared.iter();
+            let found = columns.find(|column| column.name == name);
+            found.map_or("", |column| column.kind.as_str())
         };
-        let mut statement = base.prepare(&format!("SELECT * FROM {table} {condition}"))?;
-        let names: Vec<String> = statement.column_names().map(String::from).collect();
-        let mut rows = statement.query([value])?;
-        let row = rows.next()?.ok_or(ReadError::Changed)?;
-        let mut fields = Vec::new();
-        for (rank, name) in names.into_iter().enumerate() {
-            if name.eq_ignore_ascii_case(&self.geometry) {
-                continue;
-            }
-            // SQLite n'a pas de type vrai ou faux : la norme le note sur la colonne.
-            let boolean = columns
-                .iter()
-                .any(|c| c.name == name && c.kind == "BOOLEAN");
-            let value = match row.get_ref(rank)? {
-                ValueRef::Null => Value::Empty,
-                ValueRef::Integer(value) if boolean => Value::Boolean(value != 0),
-                ValueRef::Integer(value) => Value::integer(value),
-                ValueRef::Real(value) => Value::Number(value),
-                ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
-                ValueRef::Blob(bytes) => Value::Binary { size: bytes.len() },
+        let (table, key) = (quoted(&self.table), self.key.as_deref().map(quoted));
+        // Une vue n'a pas de numéros de ligne, mais ses lignes gardent leur ordre tant que le
+        // fichier ne change pas.
+        let place = match &key {
+            Some(key) => format!("WHERE {key} = ?1 LIMIT ?2"),
+            None => "LIMIT ?2 OFFSET ?1".into(),
+        };
+        let mut statement = base.prepare(&format!("SELECT * FROM {table} {place}"))?;
+        let names = statement.column_names().map(String::from);
+        let kept: Vec<(usize, String)> = (names.enumerate())
+            .filter(|(_, name)| !name.eq_ignore_ascii_case(&self.geometry))
+            .collect();
+        // SQLite n'a pas de type vrai ou faux : la norme le note sur la colonne.
+        let boolean: Vec<bool> = (kept.iter())
+            .map(|(_, name)| kind(name) == "BOOLEAN")
+            .collect();
+        let mut rows = Vec::with_capacity(features.len());
+        // Sans numéros, atteindre une ligne oblige à parcourir les précédentes : celles qui se
+        // suivent sont lues d'un coup.
+        let runs = features.chunk_by(|a, b| key.is_none() && a + 1 == *b);
+        for run in runs {
+            let first = match &key {
+                Some(_) => *self.ids.get(run[0]).ok_or(ReadError::Content)?,
+                None => run[0] as i64,
             };
-            fields.push(Field { name, value });
+            let mut found = statement.query([first, run.len() as i64])?;
+            for _ in run {
+                let row = found.next()?.ok_or(ReadError::Changed)?;
+                let value = |((rank, _), boolean): (&(usize, String), &bool)| {
+                    Ok(match row.get_ref(*rank)? {
+                        ValueRef::Null => Value::Empty,
+                        ValueRef::Integer(value) if *boolean => Value::Boolean(value != 0),
+                        ValueRef::Integer(value) => Value::integer(value),
+                        ValueRef::Real(value) => Value::Number(value),
+                        ValueRef::Text(text) => {
+                            Value::Text(String::from_utf8_lossy(text).into_owned())
+                        }
+                        ValueRef::Blob(bytes) => Value::Binary { size: bytes.len() },
+                    })
+                };
+                let values = kept.iter().zip(&boolean).map(value);
+                rows.push(values.collect::<Result<_, ReadError>>()?);
+            }
         }
-        Ok(fields)
+        let numeric = |kind: &str| {
+            let numbers = ["INT", "REAL", "FLOA", "DOUB", "NUMERIC", "DECIMAL"];
+            numbers.iter().any(|number| kind.contains(number))
+        };
+        let columns = kept.into_iter().map(|(_, name)| attributes::Column {
+            numeric: numeric(kind(&name)),
+            name,
+        });
+        Ok(Page {
+            columns: columns.collect(),
+            rows,
+        })
     }
 }
 
@@ -298,6 +326,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::attributes::Field;
     use crate::vector::{Contents, read_file, read_table};
     use crate::wkb::tests::{geometry as wkb, numbers};
 
@@ -540,6 +569,11 @@ mod tests {
         let [none, photo, end, last] = [const { Value::Empty }; 4];
         let empty = expected([Value::Number(20.0), none, photo, end, last]);
         assert_eq!(attributes.read(1), Ok(empty));
+        let page = attributes.page(&[2, 0]).unwrap();
+        let numeric: Vec<_> = page.columns.iter().map(|c| c.numeric).collect();
+        assert_eq!(numeric, [true, false, false, true, false]);
+        let first: Vec<_> = page.rows.iter().map(|row| row[0].clone()).collect();
+        assert_eq!(first, [Value::Number(30.0), Value::Number(10.0)]);
 
         // Modifié entre-temps : la bonne ligne est retrouvée par son numéro, ou plus du tout.
         let base = Connection::open(&path).unwrap();
@@ -568,8 +602,13 @@ mod tests {
             )
             .unwrap();
         });
-        let fields = only_layer(&path).attributes.read(1).unwrap();
+        let attributes = only_layer(&path).attributes;
+        let fields = attributes.read(1).unwrap();
         assert_eq!(fields[0].value, Value::Text("chêne n° 2".into()));
         assert_eq!(fields.len(), 2);
+        let both = attributes.page(&[0, 1]).unwrap().rows;
+        let apart = attributes.page(&[1, 0]).unwrap().rows;
+        assert_eq!(both, [apart[1].clone(), apart[0].clone()]);
+        assert_eq!(attributes.page(&[1, 2]), Err(ReadError::Changed));
     }
 }

@@ -246,3 +246,21 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Montrer l'entité choisie ajoute 0,2 à 0,5 ms par image, avec les parcelles à tous les zooms, en 2D et en 3D.
   - Textes des Shapefile : UTF-8, Windows (Europe de l'Ouest) et ancien MS-DOS. Les autres alphabets, comme le cyrillique, s'affichent mal s'ils ne sont pas en UTF-8.
   - Une seule entité à la fois. La table et son lien avec la sélection viennent en M2.10, la modification des attributs en M4.5.
+
+## D025. Table d'attributs (validée, 2026-12-27)
+- **Contexte** : parcourir les attributs d'une couche, même de plusieurs centaines de milliers d'entités, sans attendre et sans perdre la carte de vue.
+- **Options** : toute la largeur du bas, ou entre les panneaux ; une table seule, ou aussi une grande fenêtre ; toutes les rangées dans l'interface, ou seulement celles qui se voient ; une bibliothèque de table, ou notre propre composant.
+- **Décision** :
+  - La table sort du bas de la carte et prend la place entre les panneaux de gauche et de droite. Un bouton l'agrandit en une fenêtre au milieu, assez grande pour tout voir en gardant un peu de carte autour. Un autre choix, « Toutes » ou « Visibles », garde seulement les entités qui se voient sur la carte. Trois demandes de Diego.
+  - Elle s'ouvre par le clic droit sur une couche, les menus Couche et Panneau et la barre de raccourcis. Elle montre la couche choisie dans la liste et la suit.
+  - Son titre déroule la liste des couches, dans l'ordre du panneau Couches : on change de table sans quitter la grande fenêtre. La couche choisie change alors partout, panneau Couches et Symbologie compris. Demande de Diego.
+  - Un clic sur une rangée choisit l'entité : même rose que d'un clic sur la carte (D024), sans la fiche, qui répéterait la rangée. La carte ne glisse que si l'entité ne se voit pas dans la partie libre de la carte. Un double-clic zoome dessus, et réduit la table si elle est en grand. Dans l'autre sens, un clic sur la carte fait défiler la table jusqu'à la rangée.
+  - « Visibles » compte les entités dont une partie se voit là où aucun panneau ne couvre la carte, table comprise, en 2D comme en 3D. La liste se refait quand la carte s'arrête. Une couche cachée n'en a aucune.
+  - Rust garde la liste des entités visibles et lit le fichier. L'interface ne demande que les rangées proches de celles qui se voient, par paquets de 100, et n'en garde que 4 000. Seules les rangées et les colonnes à l'écran existent dans la page.
+  - Aucune bibliothèque de plus.
+- **Conséquences** :
+  - Mesuré avec les 690 890 parcelles, machine de Diego, version finale, hors fenêtre : 1,4 ms pour lire 100 rangées, au début comme à la fin du fichier ; de 7 à 190 ms pour trouver les entités visibles, selon le zoom.
+  - En lecture seule : le tri et les filtres viennent en M3.1, la modification en M4.5. Une seule entité choisie à la fois.
+  - Un texte de plus de 300 caractères est coupé dans la table. La fiche le montre en entier.
+  - Zoomer sur une emprise très petite, comme une parcelle, va maintenant jusqu'au niveau 19 au lieu de 16. Un point seul reste à 16.
+  - Au-delà d'environ un million de rangées, le défilement à la souris saute des rangées, faute de hauteur dans la page. Les flèches du clavier les atteignent toutes.

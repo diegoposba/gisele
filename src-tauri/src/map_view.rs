@@ -114,13 +114,23 @@ pub enum Message {
     },
     /// Demande la vue actuelle, gestes compris.
     Where(Sender<(Camera, Viewport)>),
-    /// Montre une entité d'une couche. `place` : lieu du clic, que sa fiche suit.
+    /// Montre une entité d'une couche. `place` : lieu du clic, que sa fiche suit. Une entité
+    /// choisie dans la table n'en a pas.
     Select {
         layer: u32,
-        place: [f64; 2],
+        place: Option<[f64; 2]>,
         mesh: LayerMesh,
+        focus: Option<Focus>,
     },
     Unselect,
+}
+
+/// Façon d'amener une emprise dans une zone de l'écran : gauche, haut, droite, bas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Focus {
+    pub area: [f64; 4],
+    /// Change le zoom pour la montrer au mieux. Sinon, la carte glisse seulement.
+    pub zoom: bool,
 }
 
 /// Façon de montrer une couche.
@@ -307,7 +317,8 @@ impl MapLayer {
 /// Entité choisie.
 struct Selection {
     layer: u32,
-    place: [f64; 2],
+    /// Lieu du clic. `None` : l'entité vient de la table, sans fiche sur la carte.
+    place: Option<[f64; 2]>,
     /// Centre de la vue, d'est en ouest, à la dernière image.
     center: f64,
 }
@@ -390,9 +401,12 @@ impl MapState {
         let center = self.camera.center[0];
         let selection = self.selection.as_mut()?;
         // Passer le bord du monde fait sauter le centre d'une copie à l'autre : l'entité suit.
-        selection.place[0] += (center - selection.center).round();
+        if let Some(place) = &mut selection.place {
+            place[0] += (center - selection.center).round();
+        }
         selection.center = center;
-        let position = self.camera.world_to_screen(self.view, selection.place);
+        let place = selection.place;
+        let position = place.and_then(|place| self.camera.world_to_screen(self.view, place));
         Some(Anchor { position })
     }
 
@@ -461,6 +475,24 @@ impl MapState {
             lat,
             meters: projection.meters(world),
         })
+    }
+
+    /// Amène une emprise dans une zone de l'écran.
+    fn focus(&mut self, bounds: WorldBounds, Focus { area, zoom }: Focus) {
+        self.zoom = ZoomAnimation::default();
+        // Une bascule 2D/3D en cours fausserait le cadrage : on la termine.
+        if let Some(mut turn) = self.turn.take() {
+            turn.step(&mut self.camera, self.view, f64::INFINITY);
+        }
+        if zoom {
+            self.camera.fit(self.view, bounds, area);
+        } else {
+            let [left, top, right, bottom] = area;
+            let center = [0, 1].map(|k| (bounds.min[k] + bounds.max[k]) / 2.0);
+            let middle = [(left + right) / 2.0, (top + bottom) / 2.0];
+            self.camera.place(self.view, center, middle);
+            self.camera.constrain(self.view);
+        }
     }
 
     /// Envoie de nouvelles géométries pour une couche existante.
@@ -617,18 +649,21 @@ impl MapState {
                     .filter_map(|layer| layer.bounds)
                     .reduce(WorldBounds::union);
                 if let Some(bounds) = bounds {
-                    self.zoom = ZoomAnimation::default();
-                    // Une bascule 2D/3D en cours fausserait le cadrage : on la termine.
-                    if let Some(mut turn) = self.turn.take() {
-                        turn.step(&mut self.camera, self.view, f64::INFINITY);
-                    }
-                    self.camera.fit(self.view, bounds, area);
+                    self.focus(bounds, Focus { area, zoom: true });
                 }
             }
             Message::Where(sender) => {
                 let _ = sender.send((self.camera, self.view));
             }
-            Message::Select { layer, place, mesh } => {
+            Message::Select {
+                layer,
+                place,
+                mesh,
+                focus,
+            } => {
+                if let Some((bounds, focus)) = mesh.bounds.zip(focus) {
+                    self.focus(bounds, focus);
+                }
                 self.selection = Some(Selection {
                     layer,
                     place,
@@ -638,10 +673,11 @@ impl MapState {
             }
             Message::Unselect => self.unselect(&mut upload),
         }
-        // Une couche retirée ou cachée emporte son entité choisie.
-        if let Some(selection) = &self.selection {
+        // Une couche retirée emporte son entité choisie. Une couche cachée aussi, pour fermer la
+        // fiche, sauf si l'entité vient de la table, qui reste ouverte.
+        if let Some(Selection { layer, place, .. }) = &self.selection {
             let mut layers = self.layers.iter();
-            if !layers.any(|l| l.drawn.id == selection.layer && l.is_seen()) {
+            if !layers.any(|l| l.drawn.id == *layer && (l.is_seen() || place.is_none())) {
                 self.unselect(&mut upload);
             }
         }
@@ -703,6 +739,7 @@ fn run(
     let mut last_cursor: Option<CursorPlace> = None;
     let mut last_orientation = map.orientation();
     let mut last_anchor: Option<Anchor> = None;
+    let mut last_view = (map.camera, map.view);
     let mut shapes = TileShapes::default();
     loop {
         let mut messages = Vec::new();
@@ -836,6 +873,11 @@ fn run(
         {
             last_stats = Some(Instant::now());
             let _ = app.emit("render-stats", snapshot);
+            // La table suit ce qui se voit à l'écran.
+            if last_view != (map.camera, map.view) {
+                last_view = (map.camera, map.view);
+                let _ = app.emit("view-moved", ());
+            }
         }
     }
 }
@@ -1076,8 +1118,13 @@ mod tests {
         );
         let place = Projection::WebMercator.to_world(179.0, -17.0);
         let select = |map: &mut MapState, layer| {
-            let mesh = mesh();
-            map.apply(Message::Select { layer, place, mesh }, |_| {});
+            let select = Message::Select {
+                layer,
+                place: Some(place),
+                mesh: mesh(),
+                focus: None,
+            };
+            map.apply(select, |_| {});
         };
         assert_eq!(map.anchor(), None);
         select(&mut map, 7);
@@ -1150,5 +1197,59 @@ mod tests {
             map.apply(message, |_| {});
             assert_eq!(map.anchor(), None);
         }
+    }
+
+    /// Une entité choisie dans la table vient à l'écran, et la couche cachée ne l'oublie pas.
+    #[test]
+    fn a_feature_chosen_in_the_table_comes_into_view() {
+        let mut map = MapState::new(1.0);
+        map.resize(1280, 800, 1.0);
+        map.camera.zoom = 9.0;
+        let data = VectorData {
+            lines: vec![vec![[5.0, 44.0], [5.2, 44.2]]],
+            ..VectorData::default()
+        };
+        let mesh = || mesh(&data, Projection::WebMercator);
+        let style = LayerStyle::new([10; 3]);
+        let layer = Message::AddLayer {
+            id: 4,
+            style,
+            mesh: mesh(),
+        };
+        map.apply(layer, |_| {});
+        let area = [400.0, 100.0, 1200.0, 500.0];
+        let mut select = |zoom: Option<bool>| {
+            let select = Message::Select {
+                layer: 4,
+                place: None,
+                mesh: mesh(),
+                focus: zoom.map(|zoom| Focus { area, zoom }),
+            };
+            map.apply(select, |_| {});
+            let ends = [[5.0, 44.0], [5.2, 44.2]].map(|[lon, lat]| {
+                let place = Projection::WebMercator.to_world(lon, lat);
+                map.camera.world_to_screen(map.view, place).unwrap()
+            });
+            let middle = [0, 1].map(|k| (ends[0][k] + ends[1][k]) / 2.0);
+            (map.camera.zoom, middle, ends[1][0] - ends[0][0])
+        };
+        let far = select(None).1;
+        assert!(far[0] > 1280.0 || far[1] < 0.0, "hors de vue au départ");
+        let (zoom, [x, y], _) = select(Some(false));
+        assert_eq!(zoom, 9.0, "la carte glisse sans changer de zoom");
+        assert!((x - 800.0).abs() < 1.0 && (y - 300.0).abs() < 1.0);
+        let (zoom, [x, y], width) = select(Some(true));
+        assert!(zoom > 9.0 && width > 200.0);
+        assert!((x - 800.0).abs() < 1.0 && (y - 300.0).abs() < 1.0);
+
+        assert_eq!(map.anchor(), Some(Anchor { position: None }), "sans fiche");
+        let hidden = Placed {
+            id: 4,
+            style,
+            visible: false,
+            opacity: 100,
+        };
+        map.apply(Message::ArrangeLayers(vec![hidden]), |_| {});
+        assert!(map.anchor().is_some() && map.drawn_layers().is_empty());
     }
 }

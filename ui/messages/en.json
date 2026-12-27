@@ -210,7 +210,20 @@
   "feature_no_fields": "This feature has no attributes.",
   "feature_error_file": "Attributes unavailable: the file cannot be found, or another program is using it.",
   "feature_error_changed": "The file has changed since you opened it. Open it again to read its attributes.",
-  "feature_error_content": "The attributes of this feature cannot be read.",
+  "feature_error_content": "These attributes cannot be read.",
   "yes": "yes",
-  "no": "no"
+  "no": "no",
+  "table_label": "Attributes of layer “{layer}”",
+  "table_scope": "Features in the table",
+  "table_scope_hint": "“Visible” keeps only the features you can see on the map",
+  "table_all": "All",
+  "table_seen": "Visible",
+  "table_seen_count": "Visible: {seen} of {all}",
+  "table_none_seen": "No feature of this layer is visible on the map.",
+  "table_enlarge": "Enlarge",
+  "table_reduce": "Reduce",
+  "table_height": "Table height",
+  "table_no_layer": "Pick a layer in the list to see its attributes.",
+  "table_no_fields": "The features of this layer have no attributes.",
+  "table_change_layer": "Change layer"
 }

@@ -1,14 +1,18 @@
-//! Entité choisie d'un clic : la retrouver, la montrer sur la carte, lire ses attributs.
+//! Entité choisie, d'un clic sur la carte ou dans la table : la retrouver, la montrer sur la
+//! carte, lire ses attributs.
 
 use gisele_core::camera::{Camera, Viewport};
 use gisele_core::crs::{Crs, Placer};
+use gisele_core::layer::VectorData;
 use gisele_core::pick::Spot;
+use gisele_core::seen::Sight;
 use gisele_core::style::LayerStyle;
 use gisele_io::Field;
+use gisele_render::LayerMesh;
 use serde::Serialize;
 
-use crate::layers::{LayerList, Layers, guard, prepare};
-use crate::map_view::{MapView, Message};
+use crate::layers::{LayerInfo, LayerList, Layers, guard, prepare};
+use crate::map_view::{Focus, MapView, Message};
 
 /// Couleurs de `design/tokens.css`, `selection` et `selection-contour`, dans les deux thèmes.
 const COLOR: [u8; 3] = [0xe9, 0x1e, 0x87];
@@ -76,7 +80,28 @@ impl LayerList {
     }
 }
 
+/// Entité prête à être montrée.
+struct Shown {
+    layer: LayerInfo,
+    crs: Crs,
+    shape: VectorData,
+    mesh: LayerMesh,
+}
+
 impl Layers {
+    fn shown(&self, hit: Hit) -> Result<Shown, &'static str> {
+        let layer = self.layer(hit.layer).ok_or("content")?;
+        let crs = Crs::from_code(layer.crs).ok_or("content")?;
+        let shape = layer.data.feature(hit.feature);
+        let mesh = prepare(&shape, crs, layer.index.projection)?;
+        Ok(Shown {
+            layer,
+            crs,
+            shape,
+            mesh,
+        })
+    }
+
     /// Montre une entité sur la carte, puis lit ses attributs. `place` : voir [`Picked`].
     pub fn select(
         &self,
@@ -84,18 +109,41 @@ impl Layers {
         hit: Hit,
         place: [f64; 2],
     ) -> Result<Vec<Field>, &'static str> {
-        let layers = self.list().layers;
-        let layer = layers.into_iter().find(|layer| layer.id == hit.layer);
-        let layer = layer.ok_or("content")?;
-        let crs = Crs::from_code(layer.crs).ok_or("content")?;
-        let shape = layer.data.feature(hit.feature);
-        let mesh = prepare(&shape, crs, layer.index.projection)?;
+        let Shown { layer, mesh, .. } = self.shown(hit)?;
         view.send(Message::Select {
             layer: hit.layer,
-            place,
+            place: Some(place),
             mesh,
+            focus: None,
         });
         guard(|| layer.attributes.read(hit.feature))
+    }
+
+    /// Montre une entité choisie dans la table. Si elle ne se voit pas dans `area`, la carte glisse
+    /// pour l'y amener. `zoom` : la cadrer dans tous les cas.
+    pub fn select_row(
+        &self,
+        view: &MapView,
+        hit: Hit,
+        area: [f64; 4],
+        zoom: bool,
+    ) -> Result<(), &'static str> {
+        let shown = self.shown(hit)?;
+        let (camera, viewport) = view.camera().ok_or("content")?;
+        let hidden = || {
+            let placer = Placer::new(shown.crs, camera.projection);
+            let sight = Sight::new(&camera, viewport, &[area]);
+            let seen = shown.mesh.index.seen(&shown.shape, &placer, &sight);
+            seen.is_empty()
+        };
+        let focus = (zoom || hidden()).then_some(Focus { area, zoom });
+        view.send(Message::Select {
+            layer: hit.layer,
+            place: None,
+            mesh: shown.mesh,
+            focus,
+        });
+        Ok(())
     }
 }
 

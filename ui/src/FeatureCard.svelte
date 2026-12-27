@@ -13,7 +13,7 @@
   } from './feature.svelte';
   import Icon from './Icon.svelte';
   import type { Layer } from './layers';
-  import { COVERED_BOTTOM, PANEL_TOP } from './map';
+  import { PANEL_TOP } from './map';
   import { m } from './paraglide/messages.js';
 
   type Props = {
@@ -26,8 +26,10 @@
     /** Ce que les panneaux couvrent de chaque côté, marges comprises. */
     left: number;
     right: number;
+    /** Où commence ce qui couvre le bas de la carte. */
+    bottom: number;
   };
-  let { layer, fields, error, rank, count, position, left, right }: Props = $props();
+  let { layer, fields, error, rank, count, position, left, right, bottom }: Props = $props();
 
   const WIDTH = 288;
   /** Entre le lieu du clic et la fiche, pointe comprise. */
@@ -37,12 +39,10 @@
 
   let height = $state(0);
   let innerWidth = $state(window.innerWidth);
-  let innerHeight = $state(window.innerHeight);
   /** Côté gardé tant que la fiche y tient : elle ne saute pas pendant un déplacement. */
   let above = true;
 
   const name = $derived(nameOf(fields));
-  const bottom = $derived(innerHeight - COVERED_BOTTOM);
   /** Au plus la moitié de la hauteur libre : la fiche tient toujours d'un côté du clic. */
   const most = $derived(Math.max((bottom - PANEL_TOP) / 2 - GAP - 8, 120));
   const place = $derived.by(() => {
@@ -60,10 +60,11 @@
   });
 </script>
 
-<svelte:window bind:innerWidth bind:innerHeight />
+<svelte:window bind:innerWidth />
 
 <section
   class={['panel', { away: !place }]}
+  data-passing
   aria-label={m.feature_label({ layer: layer.name })}
   aria-live="polite"
   style:width="{WIDTH}px"

@@ -1,6 +1,6 @@
 # Icônes de Gisèle
 
-Les 81 icônes sont dessinées et l'application les utilise. Ce document garde la liste et le rôle de chacune. Pour le reste, dans `design/icones/` :
+Les 83 icônes sont dessinées et l'application les utilise. Ce document garde la liste et le rôle de chacune. Pour le reste, dans `design/icones/` :
 
 - `catalogue.html` : les voir toutes, d'un double-clic
 - `ICON_ART_DIRECTION.md` : comment les dessiner. Elle remplace les réglages de trait donnés ici auparavant (bouts droits, angles vifs) : les icônes ont des bouts ronds
@@ -43,6 +43,8 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `vue-2d` | Vue à plat | A |
 | `vue-3d` | Vue inclinée | A |
 | `fermer` | Fermer un panneau | A |
+| `agrandir` | Passer la table d'attributs du bas de la carte à une grande fenêtre | A |
+| `reduire` | Remettre la table d'attributs en bas de la carte | A |
 | `options` | Autres actions | A |
 | `chevron-bas` | Déplier (tourné par le code dans les autres sens) | A |
 | `rechercher` | Rechercher | A |
