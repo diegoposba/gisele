@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M2.11, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#26](https://github.com/diegoposba/gisele/pull/26)), chaque branche étant gardée. M2.bis (branches `feat/m2-bis-retouches`, puis `feat/m2-bis-annuler`) et le logo temporaire (`feat/logo`) sont validés, leurs demandes de fusion sont ouvertes, à fusionner dans cet ordre. Ensuite : vue d'ensemble de M3 avec Diego, puis M3.1. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, M2.bis et logo temporaire compris, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#30](https://github.com/diegoposba/gisele/pull/30)), chaque branche étant gardée. Ensuite : confirmer avec Diego le découpage de M3 (`docs/M3.md`), puis M3.1. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -49,24 +49,28 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 
 ## M3. Explorer et représenter
 
-- [ ] **M3.1** Tri, filtres et requêtes dans la table
-- [ ] **M3.2** Choroplèthes : quantiles, intervalles égaux, Jenks, moyenne et écart-type, manuelle, avec histogramme
-- [ ] **M3.3** Étiquettes avec halo et collisions
-- [ ] **M3.4** Catégories et symboles proportionnels
-- [ ] **M3.5** Carte de chaleur
-- [ ] **M3.6** Légende
-- [ ] **M3.7** WMTS et WMS (dont GeoServer), catalogue Géoplateforme
-- [ ] **M3.8** WFS (dont GeoServer)
-- [ ] **M3.9** Export SVG, sans fond de carte
-- [ ] **M3.10** Tuiles vectorielles MVT, et fonds de carte vectoriels dans le choix du fond (souhait de Diego)
+Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 décembre 2026, à confirmer par Diego.
+
+- [ ] **M3.1** Table : tri, filtres et requêtes, qui agissent aussi sur la carte
+- [ ] **M3.2** Ouvrir un CSV et le relier à une couche par un champ (avancé de M4.3)
+- [ ] **M3.3** Catégories : une couleur par valeur. Base des cartes thématiques, avec la légende dans le panneau Couches
+- [ ] **M3.4** Choroplèthes : quantiles, intervalles égaux, Jenks, moyenne et écart-type, manuelle, avec histogramme
+- [ ] **M3.5** Symboles proportionnels
+- [ ] **M3.6** Carte de chaleur
+- [ ] **M3.7** Étiquettes avec halo et collisions
+- [ ] **M3.8** WMTS et WMS (dont GeoServer), catalogue Géoplateforme
+- [ ] **M3.9** WFS (dont GeoServer)
+- [ ] **M3.10** Export SVG, sans fond de carte
 
 **Première version publique (0.1)** : installateurs Windows et macOS, et notice.
+
+- [ ] **Après la 0.1** Tuiles vectorielles MVT, et fonds de carte vectoriels dans le choix du fond (souhait de Diego)
 
 ## M4. Traiter et modifier
 
 - [ ] **M4.1** Boîte à outils : recherche en tapant au clavier, réglages dans un modal, progression, annulation, couche résultat
 - [ ] **M4.2** Tampon, intersection, découpage, fusion
-- [ ] **M4.3** Jointures attributaires et spatiales
+- [ ] **M4.3** Jointure spatiale (celle par champ est en M3.2)
 - [ ] **M4.4** Statistiques simples
 - [ ] **M4.5** Créer et modifier des champs, annuler et rétablir
 - [ ] **M4.6** Enregistrement et export vers les formats pris en charge
@@ -96,7 +100,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 
 ## À placer
 
-Demandés par Diego en M2.2, déjà visibles mais grisés dans la barre de raccourcis : ajouter à la carte (pin, ligne, route, polygone, carré, cercle, texte), dashboards (statistiques, bar chart, histogramme, line chart), sélection par localisation, copier une couche, revenir en arrière et en avant, rafraîchir.
+Demandés par Diego en M2.2, déjà visibles mais grisés dans la barre de raccourcis : ajouter à la carte (pin, ligne, route, polygone, carré, cercle, texte), dashboards (statistiques, bar chart, histogramme, line chart), choix de plusieurs entités (rectangle, inverser, vider, par localisation).
 
 ## Plus tard
 
