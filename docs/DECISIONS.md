@@ -285,7 +285,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Sur Mac, Cmd+Q pose aussi la question, mais pas « Quitter » dans le menu du Dock. À vérifier sur un Mac.
   - Pas d'enregistrement automatique. Ouvrir un projet par un double-clic dans l'explorateur attend le programme d'installation.
 
-## D027. Retouches de M2 (première partie à valider, 2026-12-27)
+## D027. Retouches de M2 (première partie validée, 2026-12-27)
 - **Contexte** : liste de Diego après avoir tout essayé, avant de passer à M3.
 - **Décision** :
   - Tout ce qui se ferme a la même croix en haut à droite : panneaux, messages, fenêtres. Elle remplace « Fermer », « Annuler » et « Plus tard ». Il ne reste en bas d'une fenêtre que les boutons qui répondent à sa question. Échap fait la même chose que la croix.
