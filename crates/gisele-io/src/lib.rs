@@ -16,7 +16,9 @@ pub use cache::TileCache;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
 pub use loader::{TileEvent, TileLoader};
 pub use shapefile::without_companions;
-pub use vector::{Contents, Dataset, EXTENSIONS, ReadError, Table, read_file, read_table};
+pub use vector::{
+    Contents, Dataset, EXTENSIONS, ReadError, Table, read_again, read_file, read_table,
+};
 
 use gisele_core::tile::TileId;
 

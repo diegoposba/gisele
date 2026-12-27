@@ -10,6 +10,8 @@ use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::block::{Block, LocalBlock};
 use crate::layer::WorldBounds;
 use crate::projection::{Projection, mercator_to_lon_lat};
@@ -168,6 +170,16 @@ impl Default for Camera {
     }
 }
 
+/// Vue de la carte telle qu'un projet la retient, en degrés.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    /// Longitude et latitude au centre de l'écran.
+    pub center: [f64; 2],
+    pub zoom: f64,
+    pub bearing: f64,
+    pub pitch: f64,
+}
+
 impl Camera {
     /// Vue de départ : la France métropolitaine.
     pub fn new(projection: Projection) -> Self {
@@ -178,6 +190,30 @@ impl Camera {
             bearing: 0.0,
             pitch: 0.0,
         }
+    }
+
+    /// Vue à retenir. `None` : le centre de l'écran n'est nulle part sur Terre.
+    pub fn view(&self) -> Option<View> {
+        let (lon, lat) = self.projection.lon_lat(self.center)?;
+        Some(View {
+            center: [lon, lat],
+            zoom: self.zoom,
+            bearing: self.bearing.to_degrees(),
+            pitch: self.pitch.to_degrees(),
+        })
+    }
+
+    /// Reprend une vue retenue. Un lieu impossible ramène à la vue de départ.
+    pub fn from_view(projection: Projection, view: View) -> Self {
+        let mut camera = Self::new(projection);
+        let [lon, lat] = view.center;
+        if projection.contains(lon, lat) {
+            camera.center = projection.to_world(lon, lat);
+            camera.zoom = camera.limit(view.zoom);
+            camera.bearing = view.bearing.to_radians();
+            camera.pitch = view.pitch.to_radians().clamp(0.0, MAX_PITCH);
+        }
+        camera
     }
 
     /// Change la projection de la carte, en gardant le même lieu au centre et la même échelle.
@@ -617,6 +653,47 @@ mod tests {
 
     fn close(a: f64, b: f64, tolerance: f64) -> bool {
         (a - b).abs() < tolerance
+    }
+
+    #[test]
+    fn a_saved_view_comes_back() {
+        for projection in [
+            Projection::WebMercator,
+            Projection::Wgs84,
+            Projection::Lambert93,
+        ] {
+            let camera = Camera {
+                center: projection.to_world(5.4, 43.9),
+                zoom: 13.7,
+                bearing: -1.2,
+                pitch: 0.8,
+                ..Camera::new(projection)
+            };
+            let view = camera.view().unwrap();
+            assert!(close(view.center[0], 5.4, 1e-9) && close(view.center[1], 43.9, 1e-9));
+            let back = Camera::from_view(projection, view);
+            assert!((0..2).all(|k| close(back.center[k], camera.center[k], 1e-12)));
+            assert!(close(back.bearing, camera.bearing, 1e-12));
+            assert!(close(back.pitch, camera.pitch, 1e-12));
+            assert_eq!(back.zoom, camera.zoom);
+
+            // Un fichier retouché à la main ne mène jamais hors de la carte.
+            let wrong = View {
+                center: [5.4, 120.0],
+                ..view
+            };
+            assert_eq!(
+                Camera::from_view(projection, wrong),
+                Camera::new(projection)
+            );
+            let far = View {
+                zoom: 99.0,
+                pitch: 170.0,
+                ..view
+            };
+            let far = Camera::from_view(projection, far);
+            assert_eq!((far.zoom, far.pitch), (MAX_ZOOM, MAX_PITCH));
+        }
     }
 
     #[test]
