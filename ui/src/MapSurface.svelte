@@ -5,6 +5,8 @@
 
   /** Vitesse de déplacement au clavier, en pixels par seconde. */
   const KEY_SPEED = 700;
+  /** Un clic peut trembler un peu ; au-delà, en pixels, c'est un déplacement. */
+  const STILL = 4;
   /** Sens de déplacement de la carte : aller à droite la fait glisser vers la gauche. */
   const ARROWS: Record<string, [number, number]> = {
     ArrowLeft: [1, 0],
@@ -13,7 +15,12 @@
     ArrowDown: [0, -1],
   };
 
+  /** `onpick` : un clic sur la carte, sans la déplacer. */
+  let { onpick }: { onpick: (x: number, y: number) => void } = $props();
+
   let last: { id: number; x: number; y: number; turning: boolean } | null = null;
+  /** Où le bouton a été enfoncé, tant que ce peut être un clic. */
+  let pressed: [number, number] | null = null;
   let dragging = $state(false);
   let held: string[] = [];
   let lastTick = 0;
@@ -25,6 +32,7 @@
     // La carte continue de suivre même si le curseur passe sur le panneau ou sort de la fenêtre.
     event.currentTarget.setPointerCapture(event.pointerId);
     last = { id: event.pointerId, x: event.clientX, y: event.clientY, turning };
+    pressed = turning ? null : [event.clientX, event.clientY];
     dragging = true;
   }
 
@@ -32,6 +40,7 @@
     setCursor([event.clientX, event.clientY]);
     if (last?.id !== event.pointerId) return;
     const [x, y] = [event.clientX, event.clientY];
+    if (pressed && Math.hypot(x - pressed[0], y - pressed[1]) > STILL) pressed = null;
     if (last.turning) turnBy(x - last.x, y - last.y);
     else panBy(x - last.x, y - last.y, x, y);
     last = { ...last, x, y };
@@ -41,6 +50,8 @@
     if (last?.id !== event.pointerId) return;
     last = null;
     dragging = false;
+    if (pressed && event.type === 'pointerup') onpick(...pressed);
+    pressed = null;
   }
 
   function wheel(event: WheelEvent) {

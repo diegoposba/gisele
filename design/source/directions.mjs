@@ -15,9 +15,9 @@ export const directions = [
     id: 'gisele',
     nom: 'Gisèle',
     phrase:
-      'La franchise d’une carte géologique, posée légèrement sur le terrain : ocre, terre, angles vifs, et la sauge pour dire « c’est ici ».',
+      'La franchise d’une carte géologique, posée légèrement sur le terrain : ocre, terre, angles vifs, et un rose vif pour dire « c’est ici ».',
     esprit:
-      'La base d’Affleurement, avec deux emprunts à Herbier : les panneaux flottants et les palettes Sauge et Racine. L’ocre est réservé aux actions, la sauge à la sélection.',
+      'La base d’Affleurement, avec deux emprunts à Herbier : les panneaux flottants et les palettes Sauge et Racine. L’ocre est réservé aux actions, un rose vif à la sélection.',
     polices: {
       titre: {
         nom: 'Young Serif',
@@ -52,10 +52,7 @@ export const directions = [
       ['Angles', 'Vifs partout.'],
       ['Profondeur', 'Une ombre très légère sous ce qui flotte sur la carte, sans contour.'],
       ['Filets', '1 px entre les rangées des panneaux.'],
-      [
-        'Couleur',
-        'Ocre pour agir, sauge pour ce qui est sélectionné, sur la carte comme dans la table.',
-      ],
+      ['Couleur', 'Ocre pour agir, rose vif pour ce qui est sélectionné sur la carte.'],
     ],
     themes: {
       clair: {
@@ -72,9 +69,10 @@ export const directions = [
         barre: [0.972, 0.01, 75],
         'sur-barre': [0.25, 0.035, 45],
         choix: [0.89, 0.075, 82],
-        selection: [0.48, 0.065, 140],
+        // #e91e87 et #910e52, choisis par Diego
+        selection: [0.6164, 0.2388, 357.02],
+        'selection-contour': [0.4333, 0.1681, 356.95],
         'selection-fond': [0.885, 0.045, 130],
-        lisere: [0.985, 0.012, 95],
         succes: [0.47, 0.095, 145],
         alerte: [0.5, 0.11, 62],
         erreur: [0.49, 0.17, 25],
@@ -93,9 +91,9 @@ export const directions = [
         barre: [0.235, 0.024, 45],
         'sur-barre': [0.93, 0.02, 78],
         choix: [0.375, 0.065, 62],
-        selection: [0.82, 0.095, 138],
+        selection: [0.6164, 0.2388, 357.02],
+        'selection-contour': [0.4333, 0.1681, 356.95],
         'selection-fond': [0.36, 0.045, 138],
-        lisere: [0.2, 0.02, 60],
         succes: [0.79, 0.11, 140],
         alerte: [0.86, 0.12, 95],
         erreur: [0.73, 0.14, 25],

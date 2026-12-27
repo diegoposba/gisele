@@ -155,6 +155,10 @@ impl FixedArea {
             max: [0, 1].map(|k| self.max[k].max(other.max[k])),
         }
     }
+
+    pub fn overlaps(self, other: Self) -> bool {
+        (0..2).all(|k| self.min[k] <= other.max[k] && other.min[k] <= self.max[k])
+    }
 }
 
 impl Default for Camera {
@@ -243,6 +247,22 @@ impl Camera {
         let size = self.world_size();
         let [x, y] = self.screen_to_ground(view, position);
         [self.center[0] + x / size, self.center[1] + y / size]
+    }
+
+    /// Inverse de [`Self::screen_to_world`]. `None` : ce lieu est derrière l'observateur.
+    pub fn world_to_screen(&self, view: Viewport, world: [f64; 2]) -> Option<[f64; 2]> {
+        let size = self.world_size();
+        let [x, y] = [0, 1].map(|k| (world[k] - self.center[k]) * size);
+        let (sin, cos) = self.bearing.sin_cos();
+        let [right, forward] = [x * cos + y * sin, y * cos - x * sin];
+        let (sin, cos) = self.pitch.sin_cos();
+        let distance = 1.0 - self.perspective(view) * sin * forward;
+        (distance > 0.05).then(|| {
+            [
+                view.width / 2.0 + right / distance,
+                view.height / 2.0 + forward * cos / distance,
+            ]
+        })
     }
 
     /// Matrice (par colonnes) des positions locales vers la carte graphique, profondeur comprise.
@@ -664,6 +684,30 @@ mod tests {
                 assert!((0.0..1.0).contains(&depth), "profondeur {depth}");
             }
         }
+    }
+
+    #[test]
+    fn a_place_is_found_back_on_the_screen() {
+        for (bearing, pitch) in [(0.0, 0.0), (1.2, 0.4), (-2.5, MAX_PITCH)] {
+            let camera = Camera {
+                bearing,
+                pitch,
+                ..Camera::default()
+            };
+            for position in [[0.0, 0.0], [1000.0, 30.0], [420.0, 700.0]] {
+                let world = camera.screen_to_world(VIEW, position);
+                let [x, y] = camera.world_to_screen(VIEW, world).unwrap();
+                assert!((x - position[0]).hypot(y - position[1]) < 1e-6);
+            }
+        }
+        // En 3D, un lieu loin derrière l'observateur n'est nulle part à l'écran.
+        let camera = Camera {
+            pitch: MAX_PITCH,
+            zoom: 12.0,
+            ..Camera::default()
+        };
+        let behind = [camera.center[0], camera.center[1] + 0.1];
+        assert_eq!(camera.world_to_screen(VIEW, behind), None);
     }
 
     #[test]

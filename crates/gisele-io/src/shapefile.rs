@@ -1,9 +1,9 @@
 //! Lecture d'un Shapefile. Il tient en plusieurs fichiers voisins : les géométries (`.shp`), leurs
 //! emplacements (`.shx`), les attributs (`.dbf`) et le système de coordonnées (`.prj`). Seul le
-//! premier est indispensable ; les attributs ne sont pas encore lus.
+//! premier est indispensable.
 
-use std::fs::{self, File};
-use std::io::{BufReader, Cursor, Read};
+use std::fs;
+use std::io::Cursor;
 use std::num::NonZero;
 use std::ops::Range;
 use std::panic::resume_unwind;
@@ -14,6 +14,8 @@ use gisele_core::crs::Crs;
 use gisele_core::layer::{Position, VectorData};
 use shapefile::{Error, Patch, Point, PointM, PointZ, PolygonRing, Shape, ShapeReader};
 
+use crate::attributes::Attributes;
+use crate::dbf::Dbf;
 use crate::vector::{Dataset, ReadError};
 
 /// Extensions des fichiers qui accompagnent un `.shp`.
@@ -52,13 +54,15 @@ pub fn without_companions(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 pub fn read(path: &Path) -> Result<Dataset, ReadError> {
     // En mémoire : l'index fait sauter d'un objet à l'autre, ce que le disque rend très lent.
     let bytes = fs::read(path).map_err(|_| ReadError::File)?;
-    let deleted = deleted(path);
+    let dbf = Dbf::open(path);
+    let deleted = dbf.as_ref().map_or(&[][..], Dbf::deleted);
     let index = fs::read(path.with_extension("shx")).unwrap_or_default();
     // Un index abîmé, ou resté d'une ancienne version, n'empêche pas de lire la suite des objets.
-    let data = read_indexed(&bytes, &index, &deleted)
-        .or_else(|_| read_in_order(&bytes, &deleted))
+    let data = read_indexed(&bytes, &index, deleted)
+        .or_else(|_| read_in_order(&bytes, deleted))
         .map_err(|_| ReadError::Content)?;
-    Dataset::new(data, find_crs(path))
+    let attributes = dbf.map_or(Attributes::None, Attributes::Dbf);
+    Dataset::new(data, attributes, find_crs(path))
 }
 
 /// Système décrit par le `.prj` ou, à défaut, par le `.qpj` des anciennes versions de QGIS.
@@ -67,31 +71,6 @@ fn find_crs(path: &Path) -> Option<Crs> {
         let text = fs::read(path.with_extension(extension)).ok()?;
         Crs::from_wkt(String::from_utf8_lossy(&text).trim_start_matches('\u{feff}'))
     })
-}
-
-/// Objets supprimés : ils restent dans le `.shp`, et seul le `.dbf` le dit.
-fn deleted(path: &Path) -> Vec<bool> {
-    let read = || -> std::io::Result<Vec<bool>> {
-        let mut file = BufReader::new(File::open(path.with_extension("dbf"))?);
-        let mut header = [0; 32];
-        file.read_exact(&mut header)?;
-        let short = |i: usize| i64::from(u16::from_le_bytes([header[i], header[i + 1]]));
-        let (start, length) = (short(8), short(10));
-        file.seek_relative(start - 32)?;
-        let mut marks = Vec::new();
-        let mut mark = [0];
-        let count = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
-        for _ in 0..count {
-            // Un `.dbf` coupé : le reste n'est pas marqué.
-            if length == 0 || file.read_exact(&mut mark).is_err() {
-                break;
-            }
-            marks.push(mark == *b"*");
-            file.seek_relative(length - 1)?;
-        }
-        Ok(marks)
-    };
-    read().unwrap_or_default()
 }
 
 /// L'index donne la place de chaque objet : tous les cœurs lisent le fichier en même temps.
@@ -141,7 +120,6 @@ fn read_in_order(bytes: &[u8], deleted: &[bool]) -> Result<VectorData, Error> {
 }
 
 fn add(data: &mut VectorData, shape: Shape) {
-    data.features += 1;
     match shape {
         // Objet sans géométrie.
         Shape::NullShape => {}
@@ -159,6 +137,7 @@ fn add(data: &mut VectorData, shape: Shape) {
         Shape::PolygonZ(polygon) => add_rings(data, polygon.rings()),
         Shape::Multipatch(surfaces) => add_patches(data, surfaces.patches()),
     }
+    data.close_feature();
 }
 
 /// Est et nord d'un point, avec ou sans altitude et mesure.

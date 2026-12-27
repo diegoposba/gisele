@@ -5,14 +5,17 @@ mod groups;
 mod layers;
 mod map_view;
 mod measure;
+mod selection;
 
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
+use gisele_io::Field;
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
+use selection::{Hit, Picked};
 use serde::Serialize;
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent};
 
@@ -177,6 +180,34 @@ fn open_group(id: u32, open: bool, app: AppHandle, layers: tauri::State<'_, Laye
     layers.set_open(&app, id, open);
 }
 
+/// Entités sous un point de l'écran.
+#[tauri::command(async)]
+fn pick_features(
+    position: [f64; 2],
+    layers: tauri::State<'_, Layers>,
+    view: tauri::State<'_, MapView>,
+) -> Option<Picked> {
+    let (camera, viewport) = view.camera()?;
+    Some(layers.list().pick(&camera, viewport, position))
+}
+
+/// Montre une entité sur la carte et donne ses attributs, ou un code d'erreur.
+#[tauri::command(async)]
+fn select_feature(
+    layer: u32,
+    feature: usize,
+    place: [f64; 2],
+    layers: tauri::State<'_, Layers>,
+    view: tauri::State<'_, MapView>,
+) -> Result<Vec<Field>, &'static str> {
+    layers.select(&view, Hit { layer, feature }, place)
+}
+
+#[tauri::command]
+fn unselect_feature(view: tauri::State<'_, MapView>) {
+    view.send(Message::Unselect);
+}
+
 /// Projection de la carte, par son code EPSG. Les autres codes que ceux proposés sont ignorés.
 #[tauri::command]
 fn set_map_crs(code: u16, app: AppHandle) {
@@ -337,6 +368,9 @@ fn main() {
             new_group,
             ungroup,
             open_group,
+            pick_features,
+            select_feature,
+            unselect_feature,
             set_map_crs,
             set_layer_crs,
             place_file,

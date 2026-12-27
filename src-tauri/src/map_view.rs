@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::measure::{Recorder, now_ms};
+use crate::selection::highlight;
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, unique_ids};
 use gisele_core::layer::WorldBounds;
@@ -18,7 +19,7 @@ use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileShapes};
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
 use gisele_render::{
-    BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
+    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
@@ -40,6 +41,8 @@ const DEMO_BEARING: f64 = -0.4;
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 /// Temps passé à envoyer des couches à la carte graphique, sur chaque image.
 const UPLOAD_BUDGET: Duration = Duration::from_millis(6);
+/// Couche qui ne contient que l'entité choisie. Aucune vraie couche n'atteint cet identifiant.
+const HIGHLIGHT: u32 = u32::MAX;
 /// Intervalle minimal entre deux envois de mesures à l'interface.
 const STATS_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -109,6 +112,15 @@ pub enum Message {
         ids: Vec<u32>,
         area: [f64; 4],
     },
+    /// Demande la vue actuelle, gestes compris.
+    Where(Sender<(Camera, Viewport)>),
+    /// Montre une entité d'une couche. `place` : lieu du clic, que sa fiche suit.
+    Select {
+        layer: u32,
+        place: [f64; 2],
+        mesh: LayerMesh,
+    },
+    Unselect,
 }
 
 /// Façon de montrer une couche.
@@ -119,6 +131,12 @@ pub struct Placed {
     pub visible: bool,
     /// En pour cent.
     pub opacity: u8,
+}
+
+impl Placed {
+    pub fn is_seen(&self) -> bool {
+        self.visible && self.opacity > 0
+    }
 }
 
 /// Ce qui doit partir vers la carte graphique.
@@ -179,6 +197,13 @@ pub struct Orientation {
     pub pitch: f64,
 }
 
+/// Où se trouve à l'écran le lieu cliqué d'une entité choisie.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Anchor {
+    /// En pixels logiques. `None` : derrière l'observateur, en 3D.
+    pub position: Option<[f64; 2]>,
+}
+
 /// Mesures envoyées à l'interface.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,6 +240,13 @@ impl MapView {
     pub fn send(&self, message: Message) {
         // Si le fil de rendu s'est arrêté, l'erreur a déjà été signalée : on ignore.
         let _ = self.sender.send(message);
+    }
+
+    /// Vue actuelle. `None` : la carte ne répond plus.
+    pub fn camera(&self) -> Option<(Camera, Viewport)> {
+        let (sender, receiver) = mpsc::channel();
+        self.send(Message::Where(sender));
+        receiver.recv_timeout(Duration::from_secs(1)).ok()
     }
 }
 
@@ -266,6 +298,20 @@ struct MapLayer {
     visible: bool,
 }
 
+impl MapLayer {
+    fn is_seen(&self) -> bool {
+        self.visible && self.drawn.opacity > 0
+    }
+}
+
+/// Entité choisie.
+struct Selection {
+    layer: u32,
+    place: [f64; 2],
+    /// Centre de la vue, d'est en ouest, à la dernière image.
+    center: f64,
+}
+
 /// État de la carte, modifié par les messages.
 struct MapState {
     camera: Camera,
@@ -274,6 +320,7 @@ struct MapState {
     blocks: Vec<Block>,
     /// Couches vecteur, de bas en haut.
     layers: Vec<MapLayer>,
+    selection: Option<Selection>,
     view: Viewport,
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
@@ -296,6 +343,7 @@ impl MapState {
             turn: None,
             blocks: demo_blocks(),
             layers: Vec::new(),
+            selection: None,
             view: Viewport {
                 width: 1.0,
                 height: 1.0,
@@ -314,8 +362,38 @@ impl MapState {
     /// Couches à dessiner, de bas en haut.
     fn drawn_layers(&self) -> Vec<DrawnLayer> {
         let layers = self.layers.iter();
-        let visible = layers.filter(|layer| layer.visible && layer.drawn.opacity > 0);
-        visible.map(|layer| layer.drawn).collect()
+        let seen = layers.filter(|layer| layer.is_seen());
+        seen.map(|layer| layer.drawn).collect()
+    }
+
+    /// Entité choisie, à dessiner à la place de l'originale.
+    fn chosen(&self) -> Option<Chosen> {
+        let selection = self.selection.as_ref()?;
+        let mut layers = self.layers.iter();
+        let layer = layers.find(|layer| layer.drawn.id == selection.layer)?;
+        Some(Chosen {
+            layer: selection.layer,
+            id: HIGHLIGHT,
+            style: highlight(&layer.drawn.style),
+        })
+    }
+
+    /// Oublie l'entité choisie.
+    fn unselect(&mut self, upload: &mut impl FnMut(Upload)) {
+        if self.selection.take().is_some() {
+            upload(Upload::RemoveLayer(HIGHLIGHT));
+        }
+    }
+
+    /// Où accrocher la fiche de l'entité choisie.
+    fn anchor(&mut self) -> Option<Anchor> {
+        let center = self.camera.center[0];
+        let selection = self.selection.as_mut()?;
+        // Passer le bord du monde fait sauter le centre d'une copie à l'autre : l'entité suit.
+        selection.place[0] += (center - selection.center).round();
+        selection.center = center;
+        let position = self.camera.world_to_screen(self.view, selection.place);
+        Some(Anchor { position })
     }
 
     fn resize(&mut self, width: u32, height: u32, scale: f64) {
@@ -395,7 +473,10 @@ impl MapState {
 
     fn apply(&mut self, message: Message, mut upload: impl FnMut(Upload)) {
         // Le curseur seul ne change pas la carte, et la liste des couches pas toujours.
-        self.dirty |= !matches!(message, Message::Cursor(_) | Message::ArrangeLayers(_));
+        self.dirty |= !matches!(
+            message,
+            Message::Cursor(_) | Message::ArrangeLayers(_) | Message::Where(_)
+        );
         match message {
             Message::Cursor(position) => self.cursor = position,
             Message::ResetView => {
@@ -476,8 +557,14 @@ impl MapState {
                 });
                 upload(Upload::Layer(id, mesh));
             }
-            Message::ReplaceLayer { id, mesh } => self.replace(id, mesh, &mut upload),
+            Message::ReplaceLayer { id, mesh } => {
+                if self.selection.as_ref().is_some_and(|s| s.layer == id) {
+                    self.unselect(&mut upload);
+                }
+                self.replace(id, mesh, &mut upload);
+            }
             Message::SetProjection { projection, meshes } => {
+                self.unselect(&mut upload);
                 self.zoom = ZoomAnimation::default();
                 self.camera.switch(self.view, projection);
                 for (ids, mesh) in meshes {
@@ -538,6 +625,25 @@ impl MapState {
                     self.camera.fit(self.view, bounds, area);
                 }
             }
+            Message::Where(sender) => {
+                let _ = sender.send((self.camera, self.view));
+            }
+            Message::Select { layer, place, mesh } => {
+                self.selection = Some(Selection {
+                    layer,
+                    place,
+                    center: self.camera.center[0],
+                });
+                upload(Upload::Layer(HIGHLIGHT, mesh));
+            }
+            Message::Unselect => self.unselect(&mut upload),
+        }
+        // Une couche retirée ou cachée emporte son entité choisie.
+        if let Some(selection) = &self.selection {
+            let mut layers = self.layers.iter();
+            if !layers.any(|l| l.drawn.id == selection.layer && l.is_seen()) {
+                self.unselect(&mut upload);
+            }
         }
     }
 }
@@ -596,6 +702,7 @@ fn run(
     let mut last_stats: Option<Instant> = None;
     let mut last_cursor: Option<CursorPlace> = None;
     let mut last_orientation = map.orientation();
+    let mut last_anchor: Option<Anchor> = None;
     let mut shapes = TileShapes::default();
     loop {
         let mut messages = Vec::new();
@@ -642,6 +749,11 @@ fn run(
         if orientation != last_orientation {
             last_orientation = orientation;
             let _ = app.emit("orientation", orientation);
+        }
+        let anchor = map.anchor();
+        if anchor != last_anchor {
+            last_anchor = anchor;
+            let _ = app.emit("anchor", anchor);
         }
         if !map.dirty {
             continue;
@@ -690,6 +802,7 @@ fn run(
             tiles: &tiles,
             ground: &map.camera.ground_view(map.view),
             layers: &map.drawn_layers(),
+            chosen: map.chosen(),
             blocks: &map.camera.local_blocks(&map.blocks),
         };
         renderer.render(&device, &queue, &view, &scene);
@@ -935,5 +1048,107 @@ mod tests {
         assert!((place.lon - 5.4).abs() < 1e-6 && (place.lat - 43.9).abs() < 1e-6);
         let [x, y] = place.meters.unwrap();
         assert!((x - 892_802.9).abs() < 1.0 && (y - 6_314_151.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn the_chosen_feature_follows_its_layer_and_the_view() {
+        let mut map = MapState::new(1.0);
+        map.resize(1280, 800, 1.0);
+        let fiji = VectorData {
+            points: vec![[179.0, -17.0]],
+            ..VectorData::default()
+        };
+        let mesh = || mesh(&fiji, Projection::WebMercator);
+        let mut style = LayerStyle::new([10; 3]);
+        let placed = |visible, style| Placed {
+            id: 4,
+            style,
+            visible,
+            opacity: 100,
+        };
+        map.apply(
+            Message::AddLayer {
+                id: 4,
+                style,
+                mesh: mesh(),
+            },
+            |_| {},
+        );
+        let place = Projection::WebMercator.to_world(179.0, -17.0);
+        let select = |map: &mut MapState, layer| {
+            let mesh = mesh();
+            map.apply(Message::Select { layer, place, mesh }, |_| {});
+        };
+        assert_eq!(map.anchor(), None);
+        select(&mut map, 7);
+        assert_eq!(map.anchor(), None, "couche retirée entre-temps");
+        select(&mut map, 4);
+        assert_eq!(map.chosen().map(|chosen| chosen.layer), Some(4));
+
+        // Elle suit l'aspect de sa couche.
+        style.point_size = 20.0;
+        map.apply(Message::ArrangeLayers(vec![placed(true, style)]), |_| {});
+        assert_eq!(map.chosen().unwrap().style.point_size, 20.0);
+
+        // La fiche reste sur l'entité, même quand la vue passe le 180e méridien.
+        map.camera.zoom = 4.0;
+        map.camera.center = place;
+        let at = |map: &mut MapState| map.anchor().unwrap().position.unwrap();
+        assert_eq!(at(&mut map), [640.0, 400.0]);
+        for step in 1..5 {
+            let gesture = Gesture {
+                dx: -100.0,
+                dy: 0.0,
+                zoom: 0.0,
+                x: 500.0,
+                y: 400.0,
+                at: None,
+            };
+            map.apply(Message::Gesture(gesture), |_| {});
+            let [x, y] = at(&mut map);
+            assert!(
+                (x - (640.0 - 100.0 * f64::from(step))).abs() < 1e-6 && (y - 400.0).abs() < 1e-6
+            );
+        }
+        assert!(map.camera.center[0] < 0.5, "de l'autre côté");
+
+        // Cachée ou replacée, la couche emporte la sélection et ce qui la montre.
+        let mut removed = Vec::new();
+        let mut note = |upload| {
+            if let Upload::RemoveLayer(id) = upload {
+                removed.push(id);
+            }
+        };
+        map.apply(
+            Message::ArrangeLayers(vec![placed(false, style)]),
+            &mut note,
+        );
+        assert!(map.anchor().is_none() && map.chosen().is_none());
+        map.apply(Message::ArrangeLayers(vec![placed(true, style)]), &mut note);
+        assert_eq!(removed, [HIGHLIGHT]);
+        for message in [
+            Message::Unselect,
+            Message::RemoveLayer(4),
+            Message::ReplaceLayer {
+                id: 4,
+                mesh: mesh(),
+            },
+            Message::SetProjection {
+                projection: Projection::Lambert93,
+                meshes: Vec::new(),
+            },
+        ] {
+            let mut map = MapState::new(1.0);
+            let layer = Message::AddLayer {
+                id: 4,
+                style,
+                mesh: mesh(),
+            };
+            map.apply(layer, |_| {});
+            select(&mut map, 4);
+            assert!(map.anchor().is_some());
+            map.apply(message, |_| {});
+            assert_eq!(map.anchor(), None);
+        }
     }
 }

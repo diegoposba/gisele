@@ -18,7 +18,6 @@ export const PAIRES = [
   ['filet-fort', 'surface', 3],
   ['filet-fort', 'fond', 3],
   ['selection', 'surface', 3],
-  ['selection', 'lisere', 4.5],
   ['texte', 'selection-fond', 4.5],
   ['texte-2', 'selection-fond', 4.5],
 ];

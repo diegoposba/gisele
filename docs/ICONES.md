@@ -14,7 +14,7 @@ Priorité **A** : nécessaires en premier. **B** : peuvent suivre.
 
 ### Barre de raccourcis
 
-Les 12 emplacements choisis par Diego en M2.2, dans l'ordre. Noms attendus par `ui/src/menus.ts` ; ceux qui figurent aussi plus bas sont la même icône.
+Les 11 emplacements choisis par Diego en M2.2, dans l'ordre (le douzième, « Interroger une entité », est retiré en M2.9). Noms attendus par `ui/src/menus.ts` ; ceux qui figurent aussi plus bas sont la même icône.
 
 | Emplacement | Fichier | Choix déroulés |
 |---|---|---|
@@ -22,7 +22,6 @@ Les 12 emplacements choisis par Diego en M2.2, dans l'ordre. Noms attendus par `
 | Ajouter une couche | `couche-ajouter` | |
 | Navigation | `main` | |
 | Sélectionner | `selectionner` | `selectionner`, `selection-inverser`, `selection-localisation`, `selection-vider` |
-| Interroger une entité | `identifier` | |
 | Toolbox | `toolbox` | |
 | Table d'attributs | `table` | `table`, `table-selection` |
 | Ajouter à la carte | `dessin` | `dessin-pin`, `dessin-ligne`, `dessin-route`, `dessin-polygone`, `dessin-carre`, `dessin-cercle`, `dessin-texte` |
@@ -72,7 +71,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `geometrie-polygone` | Couche de polygones | A |
 | `supprimer` | Supprimer | A |
 | `selectionner` | Outil de sélection | A |
-| `identifier` | Interroger une entité | A |
+| `identifier` | Interroger une entité ; dessinée, sans emploi depuis M2.9 | A |
 | `geometrie-mixte` | Géométries mélangées | B |
 | `fond-de-carte` | Couche de fond | B |
 | `fichier` | Fichier local | B |

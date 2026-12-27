@@ -4,6 +4,7 @@ pub mod block;
 pub mod camera;
 pub mod crs;
 pub mod layer;
+pub mod pick;
 pub mod projection;
 pub mod style;
 pub mod tile;

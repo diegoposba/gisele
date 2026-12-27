@@ -1,6 +1,8 @@
 //! Lecture des données de Gisèle. Tuiles raster en ligne avec leur cache disque, et fichiers vecteur.
 
+mod attributes;
 pub mod cache;
+mod dbf;
 pub mod fetch;
 mod geojson;
 mod geopackage;
@@ -9,6 +11,7 @@ mod shapefile;
 pub mod vector;
 mod wkb;
 
+pub use attributes::{Attributes, Field, Value};
 pub use cache::TileCache;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
 pub use loader::{TileEvent, TileLoader};

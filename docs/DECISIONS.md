@@ -132,7 +132,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Contexte** : dessiner points, lignes et polygones avec précision partout sur Terre, sans figer la carte pendant la lecture.
 - **Options** : pour la précision, des positions relatives à une tuile ou des entiers de 32 bits ; pour les lignes, un découpage en triangles par `lyon` ou un épaississement par la carte graphique.
 - **Décision** : positions en entiers de 32 bits sur le carré du monde (un centimètre de précision) : la carte graphique en soustrait le centre de la vue sans erreur. Lignes et points sont épaissis par la carte graphique, donc de taille constante à l'écran et aux bords lisses. `earcut` découpe les polygones. `geojson` lit les fichiers. La fenêtre de choix vient de `rfd` : `tauri-plugin-dialog`, bâti dessus, demande Rust 1.94 ou entre en conflit avec notre version de Tauri.
-- **Conséquences** : pas besoin de `lyon`. Une couche est envoyée en entier à la carte graphique, 256 Mo au plus par tampon ; le découpage en tuiles et les niveaux de détail viennent en M2.7. Les attributs ne sont pas encore gardés (M2.9). Systèmes de coordonnées : voir D018.
+- **Conséquences** : pas besoin de `lyon`. Une couche est envoyée en entier à la carte graphique, 256 Mo au plus par tampon ; le découpage en tuiles et les niveaux de détail viennent en M2.7. Attributs : voir D024. Systèmes de coordonnées : voir D018.
 
 ## D018. Systèmes de coordonnées (validée, 2026-12-24)
 - **Contexte** : ouvrir des données dans les systèmes français, et afficher la carte en Web Mercator, en Lambert 93 ou en WGS 84, à la demande de Diego.
@@ -227,3 +227,22 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Conséquences** :
   - Un trait épais couvre bien plus de pixels qu'un trait fin. Avec les 690 890 parcelles et un contour de 10 px, le dessin montait à 32 ms. Le moteur compte maintenant la surface des traits et des points dans le travail d'une image, et accepte une version plus simple sous un trait épais. Mesuré hors fenêtre, en 1920 × 1080, sur la machine de Diego : 13 ms au plus en 2D comme en 3D, et 8 ms avec l'aspect d'origine. Au plus 1 % des pixels diffèrent nettement du dessin exact.
   - Pas de tirets, ni d'autres formes de points, ni de réglages avancés : le grand panneau prévu par D015 viendra avec les cartes thématiques (M3).
+
+## D024. Sélection et attributs au clic (validée, 2026-12-26)
+- **Contexte** : lire les attributs d'une entité doit être immédiat, même sur une couche de plusieurs centaines de milliers d'entités, et sans outil à choisir d'abord.
+- **Options** : un outil « Interroger » dans la barre, ou le clic direct ; un panneau à droite, ou une fiche près du clic ; tous les attributs en mémoire, ou relus dans le fichier.
+- **Décision** :
+  - Un clic sur la carte suffit. Le bouton « Interroger une entité » quitte la barre de raccourcis, qui passe à 11 emplacements. Choix de Diego.
+  - La fiche est accrochée au point cliqué, au-dessus ou en dessous, comme dans Felt, et suit la carte sans jamais tourner ni s'incliner. Demande de Diego, qui l'a préférée à un panneau à droite.
+  - Seules les couches visibles répondent, celle du dessus d'abord. S'il y a plusieurs entités sous le clic, des flèches passent de l'une à l'autre. Un clic dans le vide, Échap ou la croix ferment la fiche ; cacher ou retirer la couche aussi.
+  - L'entité choisie change de couleur, et rien d'autre : rose vif (#e91e87), avec un contour fin assorti (#910e52) pour un polygone et blanc pour un point. Demande de Diego, après deux essais : un épais contour sauge, puis un rose posé par-dessus, dont la transparence s'ajoutait à celle de la couche et cachait le fond.
+  - Pour cela, le moteur découpe la forme de l'entité dans l'intérieur de sa couche (pochoir de la carte graphique), puis peint l'entité à cette place, avec la même opacité. Dans une couche sans intérieur, l'entité choisie en reçoit un à 30 %, sinon rien ne la montrerait.
+  - Un polygone répond s'il contient le point cliqué. Sinon, comme pour les lignes et les points, l'entité doit être à 4 pixels au plus.
+  - L'index de recherche est le découpage en groupes déjà fait pour le dessin (D021). La recherche se fait sur les géométries exactes, pas sur les versions simplifiées.
+  - Les attributs d'un Shapefile ou d'un GeoPackage sont relus dans le fichier au moment du clic : une grosse couche ne prend pas plus de mémoire. Ceux d'un GeoJSON, que l'on ne peut pas relire par morceaux, restent en mémoire. Si le fichier a été déplacé ou modifié depuis l'ouverture, la fiche le dit au lieu de montrer les valeurs d'une autre entité.
+  - Le `.dbf` est lu par notre propre code, d'après la description publique du format : seule la ligne utile est lue. Aucune dépendance de plus.
+- **Conséquences** :
+  - Mesuré avec les 690 890 parcelles, machine de Diego, version finale, hors fenêtre : environ 10 ms de recherche par clic, à tous les zooms, en 2D et en 3D, et moins de 2 ms pour lire les attributs. L'ouverture du fichier ne ralentit pas.
+  - Montrer l'entité choisie ajoute 0,2 à 0,5 ms par image, avec les parcelles à tous les zooms, en 2D et en 3D.
+  - Textes des Shapefile : UTF-8, Windows (Europe de l'Ouest) et ancien MS-DOS. Les autres alphabets, comme le cyrillique, s'affichent mal s'ils ne sont pas en UTF-8.
+  - Une seule entité à la fois. La table et son lien avec la sélection viennent en M2.10, la modification des attributs en M4.5.

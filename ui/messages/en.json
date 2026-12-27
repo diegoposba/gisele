@@ -128,7 +128,6 @@
   "select_invert": "Invert the selection",
   "select_by_location": "Select by location",
   "select_none": "Clear the selection",
-  "tool_identify": "Identify a feature",
   "tool_table": "Attribute table",
   "table_selected": "Attribute table of the selected features",
   "tool_draw": "Add to the map",
@@ -201,5 +200,17 @@
   "color_shade": "Shade",
   "color_shade_value": "Saturation {saturation}, brightness {brightness}",
   "color_hue": "Hue",
-  "color_from_screen": "Pick a color from the screen"
+  "color_from_screen": "Pick a color from the screen",
+  "feature_label": "Feature of layer “{layer}”",
+  "feature_rank": "{rank} of {count}",
+  "feature_previous": "Previous feature",
+  "feature_next": "Next feature",
+  "feature_empty": "empty",
+  "feature_binary": "data, {size} bytes",
+  "feature_no_fields": "This feature has no attributes.",
+  "feature_error_file": "Attributes unavailable: the file cannot be found, or another program is using it.",
+  "feature_error_changed": "The file has changed since you opened it. Open it again to read its attributes.",
+  "feature_error_content": "The attributes of this feature cannot be read.",
+  "yes": "yes",
+  "no": "no"
 }

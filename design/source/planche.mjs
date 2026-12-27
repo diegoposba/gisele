@@ -70,7 +70,7 @@ function scene(d) {
   return `<section class="scene" aria-label="Maquette de l’application">
 <svg class="carte" viewBox="0 0 ${carte.l} ${carte.h}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Carte de la densité de population des communes du Vaucluse">
 <image class="fond-osm adouci" href="data:image/webp;base64,${image}" width="${carte.l}" height="${carte.h}"/>
-<g id="communes">${chemins}</g><g id="contours">${carte.communes.map((c) => `<path d="${c.d}"/>`).join('')}</g><g id="population" hidden>${cercles}</g><path id="lisere"/><path id="choisie"/></svg>
+<g id="communes">${chemins}</g><g id="contours">${carte.communes.map((c) => `<path d="${c.d}"/>`).join('')}</g><g id="population" hidden>${cercles}</g><path id="choisie"/></svg>
 <div class="barre"><strong class="marque">Gisèle</strong><nav aria-label="Menus de la maquette"><button class="menu">Projet</button><button class="menu">Données</button><button class="menu">Analyse</button><button class="menu">Mise en page</button></nav>
 <div class="segment" role="group" aria-label="Vue"><button aria-pressed="true">2D</button><button aria-pressed="false">3D</button></div></div>
 <aside class="panneau" aria-label="Couches"><header><h2>Le Vaucluse habité</h2><p class="legende-titre">151 communes, population municipale</p></header>
@@ -131,7 +131,7 @@ const ROLES = {
   choix: 'Rangée active',
   selection: 'Sélection sur la carte',
   'selection-fond': 'Rangée sélectionnée',
-  lisere: 'Liseré de la sélection',
+  'selection-contour': 'Contour de la sélection',
   succes: 'Succès',
   alerte: 'Alerte',
   erreur: 'Erreur',
@@ -145,7 +145,6 @@ function couleurs(d) {
     retrait: 'texte',
     choix: 'texte',
     'selection-fond': 'texte',
-    lisere: 'selection',
   };
   const bloc = (nom) => {
     const t = d.themes[nom];
@@ -153,11 +152,7 @@ function couleurs(d) {
       .filter(([k]) => t[k])
       .map(([k, r]) => {
         const c = k === 'filet' ? null : contraste(hex(t[k]), hex(t[contreQuoi[k] ?? 'surface']));
-        const role = contreQuoi[k]
-          ? k === 'lisere'
-            ? 'avec la sélection'
-            : 'avec son texte'
-          : 'sur panneau';
+        const role = contreQuoi[k] ? 'avec son texte' : 'sur panneau';
         return `<div class="teinte"><i style="background:var(--${k})"></i><strong>${r}</strong><code>--${k}</code><span class="mono">${t[k].map((v) => nf(v, 3).replace(/,?0+$/, '')).join(' / ')}</span><span class="mono">${c ? `${nf(c, 1)}:1 ${role}` : 'décoratif'}</span></div>`;
       })
       .join('')}</div>`;

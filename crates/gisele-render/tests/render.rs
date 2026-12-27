@@ -12,7 +12,7 @@ use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_l
 use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
-    BACKGROUND, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
+    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
     render_to_image,
 };
 
@@ -28,6 +28,7 @@ struct Gpu {
     background: [u8; 3],
     filter: TileFilter,
     layers: Vec<DrawnLayer>,
+    chosen: Option<Chosen>,
 }
 
 impl Gpu {
@@ -48,6 +49,7 @@ impl Gpu {
             background: BACKGROUND,
             filter: TileFilter::None,
             layers: Vec::new(),
+            chosen: None,
         })
     }
 
@@ -125,6 +127,7 @@ impl Gpu {
             tiles,
             ground: &camera.ground_view(view),
             layers: &self.layers,
+            chosen: self.chosen,
             blocks,
         };
         let rgba = render_to_image(
@@ -685,6 +688,57 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
     gpu.renderer.remove_layer(1);
     let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
     assert!(image.is(240, 160, BACKGROUND), "plus rien");
+}
+
+/// L'entité choisie change de couleur, pas de transparence : le fond se voit autant qu'avant.
+#[test]
+fn the_chosen_feature_takes_the_place_of_the_original() {
+    const PINK: [u8; 3] = [233, 30, 135];
+    const BLUE: [u8; 3] = [30, 30, 220];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let west = ring(-2.0, -1.0, 0.0, 1.0);
+    let both = VectorData {
+        polygons: vec![vec![west.clone()], vec![ring(0.0, -1.0, 2.0, 1.0)]],
+        points: vec![[-1.5, 0.0], [1.5, 0.0]],
+        ..VectorData::default()
+    };
+    let one = VectorData {
+        polygons: vec![vec![west]],
+        points: vec![[-1.5, 0.0]],
+        ..VectorData::default()
+    };
+    // La couche, telle quelle puis toute en rose, l'entité seule, et une couche au-dessus.
+    for (data, color) in [(&both, RED), (&both, PINK), (&one, PINK), (&both, BLUE)] {
+        gpu.add_layer(data, color);
+    }
+    let [layer, pink, own, above_it] = gpu.layers[..] else {
+        unreachable!()
+    };
+    let camera = above(0.0, 0.0, 6.0);
+    let mut draw = |chosen: bool, layers: &[DrawnLayer]| {
+        gpu.layers = layers.to_vec();
+        gpu.chosen = chosen.then_some(Chosen {
+            layer: layer.id,
+            id: own.id,
+            style: own.style,
+        });
+        gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
+    };
+    for opacity in [100, 40] {
+        let faded = |layer: DrawnLayer| DrawnLayer { opacity, ..layer };
+        for above in [&[][..], &[above_it]] {
+            let with = |layer: DrawnLayer| [&[faded(layer)], above].concat();
+            let shown = draw(true, &with(layer));
+            let (red, pink) = (draw(false, &with(layer)), draw(false, &with(pink)));
+            // Une unité du monde mesure 45 pixels : un intérieur et un point de chaque côté.
+            for (x, y) in [(195, 180), (172, 160)] {
+                assert!(shown.is(x, y, pink.at(x, y)), "choisie, à {opacity} %");
+            }
+            for (x, y) in [(285, 180), (308, 160)] {
+                assert!(shown.is(x, y, red.at(x, y)), "sa voisine, à {opacity} %");
+            }
+        }
+    }
 }
 
 /// Fond et couches se superposent dans toutes les projections, même là où elles penchent.

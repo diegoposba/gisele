@@ -8,6 +8,7 @@ use ::geojson::{Feature, GeoJson, Geometry, GeometryValue, JsonObject, Position 
 use gisele_core::crs::Crs;
 use gisele_core::layer::{Position, VectorData};
 
+use crate::attributes::{Attributes, Stored};
 use crate::vector::{Dataset, ReadError};
 
 /// Lit un fichier entier.
@@ -22,24 +23,27 @@ fn read_text(text: &str) -> Result<Dataset, ReadError> {
     let text = text.trim_start_matches('\u{feff}');
     let json: GeoJson = text.parse().map_err(|_| ReadError::Content)?;
     let mut data = VectorData::default();
+    let mut stored = Stored::default();
     let members = match &json {
         GeoJson::FeatureCollection(collection) => {
             for feature in &collection.features {
-                add_feature(&mut data, feature)?;
+                add_feature(&mut data, &mut stored, feature)?;
             }
             &collection.foreign_members
         }
         GeoJson::Feature(feature) => {
-            add_feature(&mut data, feature)?;
+            add_feature(&mut data, &mut stored, feature)?;
             &feature.foreign_members
         }
         GeoJson::Geometry(geometry) => {
-            data.features = 1;
             add_geometry(&mut data, geometry)?;
+            data.close_feature();
+            stored.push(None)?;
             &geometry.foreign_members
         }
     };
-    Dataset::new(data, find_crs(members.as_ref()))
+    let crs = find_crs(members.as_ref());
+    Dataset::new(data, Attributes::Stored(stored), crs)
 }
 
 /// `crs` ne fait plus partie de la norme, mais QGIS et GDAL l'écrivent encore.
@@ -52,12 +56,16 @@ fn find_crs(members: Option<&JsonObject>) -> Option<Crs> {
     }
 }
 
-fn add_feature(data: &mut VectorData, feature: &Feature) -> Result<(), ReadError> {
-    data.features += 1;
-    match &feature.geometry {
-        Some(geometry) => add_geometry(data, geometry),
-        None => Ok(()),
+fn add_feature(
+    data: &mut VectorData,
+    stored: &mut Stored,
+    feature: &Feature,
+) -> Result<(), ReadError> {
+    if let Some(geometry) = &feature.geometry {
+        add_geometry(data, geometry)?;
     }
+    data.close_feature();
+    stored.push(feature.properties.as_ref())
 }
 
 fn add_geometry(data: &mut VectorData, geometry: &Geometry) -> Result<(), ReadError> {
@@ -122,6 +130,7 @@ fn position(p: &JsonPosition) -> Result<Position, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attributes::Value;
     use gisele_core::layer::GeometryKind;
 
     fn collection(crs: &str, geometry: &str) -> String {
@@ -214,5 +223,33 @@ mod tests {
         }
         let nothing = r#"{"type":"FeatureCollection","features":[]}"#;
         assert_eq!(read_text(nothing), Err(ReadError::Empty));
+    }
+
+    #[test]
+    fn fields_keep_their_order_and_their_type() {
+        let text = r#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","geometry":null,"properties":null},
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[5.4,43.9]},
+             "properties":{"nom":"Apt \"ville\"","insee":84003,"part":0.25,"vide":null,
+                "siège":true,"codes":[1,"a"],"long":123456789012345678}}]}"#;
+        let read = read_text(text).unwrap();
+        assert_eq!(read.attributes.read(0), Ok(Vec::new()));
+        let fields = read.attributes.read(1).unwrap();
+        let fields: Vec<_> = fields.iter().map(|f| (f.name.as_str(), &f.value)).collect();
+        let text = |text: &str| Value::Text(text.into());
+        assert_eq!(
+            fields,
+            [
+                ("nom", &text("Apt \"ville\"")),
+                ("insee", &Value::Number(84003.0)),
+                ("part", &Value::Number(0.25)),
+                ("vide", &Value::Empty),
+                ("siège", &Value::Boolean(true)),
+                ("codes", &text(r#"[1,"a"]"#)),
+                ("long", &text("123456789012345678")),
+            ]
+        );
+        assert_eq!(read.data.feature(1).points, [[5.4, 43.9]]);
+        assert_eq!(read.attributes.read(2), Err(ReadError::Content));
     }
 }

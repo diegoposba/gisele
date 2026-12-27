@@ -128,7 +128,6 @@
   "select_invert": "Inverser la sélection",
   "select_by_location": "Sélection par localisation",
   "select_none": "Désélectionner",
-  "tool_identify": "Interroger une entité",
   "tool_table": "Table d’attributs",
   "table_selected": "Table d’attributs des entités sélectionnées",
   "tool_draw": "Ajouter à la carte",
@@ -201,5 +200,17 @@
   "color_shade": "Nuance",
   "color_shade_value": "Saturation {saturation}, luminosité {brightness}",
   "color_hue": "Teinte",
-  "color_from_screen": "Prendre une couleur à l’écran"
+  "color_from_screen": "Prendre une couleur à l’écran",
+  "feature_label": "Entité de la couche « {layer} »",
+  "feature_rank": "{rank} sur {count}",
+  "feature_previous": "Entité précédente",
+  "feature_next": "Entité suivante",
+  "feature_empty": "vide",
+  "feature_binary": "données, {size} octets",
+  "feature_no_fields": "Cette entité n’a pas d’attribut.",
+  "feature_error_file": "Attributs indisponibles : le fichier est introuvable ou occupé par un autre logiciel.",
+  "feature_error_changed": "Le fichier a été modifié depuis son ouverture. Rouvrez-le pour lire les attributs.",
+  "feature_error_content": "Les attributs de cette entité sont illisibles.",
+  "yes": "oui",
+  "no": "non"
 }

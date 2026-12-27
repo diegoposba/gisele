@@ -16,8 +16,7 @@ theme(location.hash === '#sombre' ? 'sombre' : 'clair');
 function choisir(i) {
   const c = D.c[i];
   $('.fiche').hidden = !c;
-  for (const id of ['#lisere', '#choisie'])
-    $(id).setAttribute('d', c ? $(`#communes [data-i="${i}"]`).getAttribute('d') : '');
+  $('#choisie').setAttribute('d', c ? $(`#communes [data-i="${i}"]`).getAttribute('d') : '');
   if (c)
     ['nom', 'code', 'pop', 'km2', 'dens'].forEach(
       (k, n) => ($(`[data-f=${k}]`).textContent = c[n]),

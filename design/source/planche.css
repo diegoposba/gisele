@@ -1163,7 +1163,7 @@ progress::-webkit-progress-value {
   padding-right: 0;
 }
 
-/* Gisèle : base Affleurement, panneaux flottants d'Herbier, sélection sauge */
+/* Gisèle : base Affleurement, panneaux flottants d'Herbier, sélection rose */
 [data-direction='gisele'] .barre {
   left: 16px;
   right: 16px;
@@ -1195,14 +1195,10 @@ progress::-webkit-progress-value {
   background: var(--selection-fond);
 }
 [data-theme][data-direction='gisele'] #choisie {
+  fill: var(--selection);
+  stroke: var(--selection-contour);
+  stroke-width: 1.5;
   filter: none;
-}
-#lisere {
-  pointer-events: none;
-  fill: none;
-  stroke: var(--lisere, transparent);
-  stroke-width: 8;
-  stroke-linejoin: round;
 }
 .choix-palette {
   display: flex;
