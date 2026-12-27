@@ -8,8 +8,8 @@
   type Props = {
     label: string;
     groups: Group[];
-    /** Où va le clavier à l'ouverture : la liste, sa première entrée, ou nulle part. */
-    focus?: 'list' | 'first';
+    /** Où va le clavier à l'ouverture : la liste, sa première entrée, le choix actuel, ou nulle part. */
+    focus?: 'list' | 'first' | 'current';
     /** Bouton qui ouvre le menu : il décide lui-même quoi faire d'un clic. */
     opener?: HTMLElement;
     /** `refocus` : rendre le clavier à ce qui a ouvert le menu. */
@@ -23,8 +23,12 @@
   const shown = $derived<Group[]>(inner?.choices ?? groups);
 
   $effect(() => {
+    // Longue liste : son choix actuel est sous les yeux dès l'ouverture.
+    const current = list?.querySelector<HTMLElement>('[aria-checked="true"]');
+    current?.scrollIntoView({ block: 'nearest' });
     if (focus === 'list') list?.focus();
     if (focus === 'first') entries()[0]?.focus();
+    if (focus === 'current') (current ?? entries()[0])?.focus();
   });
 
   function entries() {
@@ -58,9 +62,10 @@
     all[next].focus();
   }
 
-  /** Échap ferme le menu, où que soit le clavier, et rien d'autre. */
+  /** Échap ferme le menu, où que soit le clavier, et rien d'autre : pas la fenêtre autour. */
   function escape(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
+    event.preventDefault();
     event.stopPropagation();
     onclose(true);
   }
@@ -92,6 +97,9 @@
           onclick={() => choose(item)}
         >
           {#if item.icon}<Icon name={item.icon} />{/if}
+          {#if item.color}
+            <span class="color" style:background="rgb({item.color.join(' ')})"></span>
+          {/if}
           <span class="text">{item.text}</span>
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}
           {#if item.choices}<span class="next"><Icon name="chevron-bas" size={14} /></span>{/if}
@@ -106,7 +114,8 @@
     width: max-content;
     min-width: 190px;
     max-width: 340px;
-    max-height: calc(100vh - 150px);
+    /* `--place` : hauteur libre, si celui qui ouvre le menu la connaît. */
+    max-height: var(--place, calc(100vh - 150px));
     overflow: auto;
     background: var(--couleur-surface);
     box-shadow: var(--ombre-panneau);
@@ -150,6 +159,12 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .color {
+    flex: none;
+    width: 4px;
+    height: 18px;
   }
 
   .next {

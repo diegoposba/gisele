@@ -224,5 +224,6 @@
   "table_reduce": "Reduce",
   "table_height": "Table height",
   "table_no_layer": "Pick a layer in the list to see its attributes.",
-  "table_no_fields": "The features of this layer have no attributes."
+  "table_no_fields": "The features of this layer have no attributes.",
+  "table_change_layer": "Change layer"
 }

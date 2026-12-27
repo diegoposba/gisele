@@ -8,7 +8,9 @@
   import { chooseRow, describeFailure, feature, unselect } from './feature.svelte';
   import Icon from './Icon.svelte';
   import { describeContent, type Layer } from './layers';
-  import type { Zone } from './map';
+  import { PANEL_TOP, type Zone } from './map';
+  import Menu from './Menu.svelte';
+  import type { Group } from './menus';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
   import { Rows, surveyRows } from './rows.svelte';
@@ -18,15 +20,19 @@
 
   type Props = {
     layer: Layer | undefined;
+    /** Couches dont on peut montrer la table à la place. */
+    choices: Group[];
     /** Sa place quand elle est en bas de la carte. */
     place: Zone;
     onclose: () => void;
   };
-  let { layer, place, onclose }: Props = $props();
+  let { layer, choices, place, onclose }: Props = $props();
 
   const title = $props.id();
   /** Le relevé des entités visibles attend que la carte s'arrête. */
   const SETTLE = 150;
+  /** Vide gardé entre la liste des couches et le bord de la fenêtre, et entre elle et le titre. */
+  const [MARGIN, GAP] = [12, 4];
   /** Pas du clavier pour la hauteur. */
   const STEP = 28;
 
@@ -37,11 +43,16 @@
   let widths = $state<Record<number, ComponentProps<typeof TableGrid>['widths']>>({});
   /** Place dans la table de l'entité choisie. */
   let found = $state.raw<{ position: number | null } | null>(null);
+  let picker = $state<HTMLButtonElement>();
+  /** Liste des couches ouverte : de quel côté du titre, avec quelle hauteur libre. */
+  let picking = $state<{ up: boolean; room: number; focus?: 'current' } | null>(null);
   let turn = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const [left, top, right, bottom] = $derived(place);
   const layerId = $derived(layer?.id);
+  /** Une seule couche, déjà montrée : il n'y a rien à choisir. */
+  const pickable = $derived(choices.some(({ items }) => items.some((item) => !item.checked)));
   const chosen = $derived(
     feature.hit?.layer === rows?.layer ? (feature.hit?.feature ?? null) : null,
   );
@@ -121,6 +132,23 @@
     dialog.querySelector<HTMLElement>('[role="grid"]')?.focus({ preventScroll: true });
   });
 
+  /** La liste s'ouvre du côté où il y a le plus de place : vers le haut quand la table est en bas. */
+  function pick({ detail }: MouseEvent) {
+    if (picking || !picker) {
+      picking = null;
+      return;
+    }
+    const { top, bottom } = picker.getBoundingClientRect();
+    // En grand, la table passe devant la barre du haut.
+    const above = top - GAP - (table.enlarged ? MARGIN : PANEL_TOP);
+    const below = windowHeight - MARGIN - bottom - GAP;
+    picking = {
+      up: above > below,
+      room: Math.max(above, below),
+      focus: detail === 0 ? 'current' : undefined,
+    };
+  }
+
   function choose(feature: number, zoom: boolean) {
     if (!rows) return;
     void chooseRow({ layer: rows.layer, feature }, zoom);
@@ -199,7 +227,38 @@
       {#if layer}
         <span class="color" style:background="rgb({layer.style.color.join(' ')})"></span>
       {/if}
-      <h2 id={title} title={layer?.name}>{layer?.name ?? m.tool_table()}</h2>
+      <div class="name">
+        <h2 id={title}>
+          {#if pickable}
+            <button
+              bind:this={picker}
+              title={m.table_change_layer()}
+              aria-haspopup="menu"
+              aria-expanded={picking !== null}
+              onclick={pick}
+            >
+              <span class="text">{layer?.name ?? m.tool_table()}</span>
+              <Icon name="chevron-bas" size={14} />
+            </button>
+          {:else}
+            <span class="text" title={layer?.name}>{layer?.name ?? m.tool_table()}</span>
+          {/if}
+        </h2>
+        {#if picking}
+          <div class={['layers', { up: picking.up }]} style:--place="{picking.room}px">
+            <Menu
+              label={m.table_change_layer()}
+              groups={choices}
+              focus={picking.focus}
+              opener={picker}
+              onclose={(refocus) => {
+                picking = null;
+                if (refocus) picker?.focus();
+              }}
+            />
+          </div>
+        {/if}
+      </div>
       <span class="detail" role="status">{total}</span>
       <span class="space"></span>
       {#if layer}
@@ -258,6 +317,7 @@
     margin: 0;
     padding: 0;
     border: 0;
+    overflow: visible;
     color: inherit;
   }
 
@@ -326,13 +386,46 @@
     height: 18px;
   }
 
-  h2 {
+  .name {
+    position: relative;
     min-width: 60px;
-    overflow: hidden;
+  }
+
+  h2 {
+    display: flex;
     font-size: 20px;
     line-height: 25px;
+  }
+
+  h2 button {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    min-width: 0;
+    margin: 0 -6px;
+    padding: 2px 6px;
+  }
+
+  h2 button:is(:hover, [aria-expanded='true']) {
+    background: var(--couleur-retrait);
+  }
+
+  .text {
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .layers {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: -6px;
+    z-index: 2;
+  }
+
+  .up {
+    top: auto;
+    bottom: calc(100% + 4px);
   }
 
   .detail {

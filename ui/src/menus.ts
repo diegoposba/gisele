@@ -1,5 +1,6 @@
 // Contenu des menus et de la barre de raccourcis, choisi par Diego (docs/DECISIONS.md, D015).
 // Une fonction qui n'existe pas encore est grisée : on voit déjà où elle sera.
+import type { Rgb } from './color';
 import {
   chooseLayers,
   joinGroup,
@@ -16,6 +17,8 @@ import { m } from './paraglide/messages.js';
 export type Item = {
   text: string;
   icon?: string;
+  /** Couleur d'une couche, montrée devant son nom. */
+  color?: Rgb;
   /** Absent : l'entrée est grisée. */
   run?: () => void;
   /** Remplace la liste par ces choix, au lieu d'agir. */
@@ -197,6 +200,29 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
 }
 
 /** Menu du clic droit sur une couche. */
+/** Choix d'une couche, dans l'ordre du panneau Couches et sous le nom de leur groupe. */
+export function layerChoices(
+  { layers, groups, selected }: Context,
+  choose: (id: number) => void,
+): Group[] {
+  const choices: Group[] = [];
+  let current: number | null | undefined;
+  for (const { id, name, style, group } of layers.toReversed()) {
+    if (group !== current) {
+      choices.push({ title: groups.find((g) => g.id === group)?.name, items: [] });
+      current = group;
+    }
+    const checked = id === selected?.id;
+    choices[choices.length - 1].items.push({
+      text: name,
+      color: style.color,
+      checked,
+      run: () => choose(id),
+    });
+  }
+  return choices;
+}
+
 export function layerMenu(layer: Layer, context: Context): Group[] {
   const { duplicate, rename, openStyle, openTable, chooseLayerCrs } = context;
   return [

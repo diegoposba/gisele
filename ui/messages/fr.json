@@ -224,5 +224,6 @@
   "table_reduce": "Réduire",
   "table_height": "Hauteur de la table",
   "table_no_layer": "Choisissez une couche dans la liste pour voir ses attributs.",
-  "table_no_fields": "Les entités de cette couche n’ont pas d’attribut."
+  "table_no_fields": "Les entités de cette couche n’ont pas d’attribut.",
+  "table_change_layer": "Changer de couche"
 }

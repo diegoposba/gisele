@@ -15,7 +15,7 @@
   import { COVERED_BOTTOM, PANEL_TOP, setPanels, showLayers } from './map';
   import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
-  import { groupMenu, layerMenu, mainMenus, shortcuts, type Context } from './menus';
+  import { groupMenu, layerChoices, layerMenu, mainMenus, shortcuts, type Context } from './menus';
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
@@ -313,7 +313,12 @@
     {/if}
   </div>
   {#if tableZone}
-    <AttributeTable layer={selected} place={tableZone} onclose={closeTable} />
+    <AttributeTable
+      layer={selected}
+      choices={layerChoices(context, (id) => (selectedId = id))}
+      place={tableZone}
+      onclose={closeTable}
+    />
   {/if}
   <!-- Après la colonne de droite et la table : un message ne doit jamais être caché. -->
   <Notices
