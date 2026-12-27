@@ -264,3 +264,23 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Un texte de plus de 300 caractères est coupé dans la table. La fiche le montre en entier.
   - Zoomer sur une emprise très petite, comme une parcelle, va maintenant jusqu'au niveau 19 au lieu de 16. Un point seul reste à 16.
   - Au-delà d'environ un million de rangées, le défilement à la souris saute des rangées, faute de hauteur dans la page. Les flèches du clavier les atteignent toutes.
+
+## D026. Projet (à valider, 2026-12-27)
+- **Contexte** : retrouver sa carte telle qu'on l'a laissée, même si les fichiers ont changé de place entre-temps.
+- **Options** : copier les données dans le projet, ou retenir où elles sont ; un format binaire, ou un texte lisible ; refuser un projet incomplet, ou l'ouvrir sans les fichiers manquants.
+- **Décision** :
+  - Un projet est un fichier `.gisele`, en texte (JSON). Il retient les couches (fichier, nom, ordre, groupes, visibilité, opacité, symbologie, système de coordonnées) et la carte (fond, projection, position, zoom, inclinaison). Il ne contient aucune donnée. Le thème, la langue et les panneaux restent propres à la machine.
+  - Chaque fichier est noté deux fois : par rapport au dossier du projet, puis en entier. Le premier chemin passe d'abord : un projet déplacé avec ses données ouvre les siennes, pas les anciennes. Le second sert quand le projet est déplacé seul.
+  - Un fichier introuvable n'empêche pas d'ouvrir le reste. Ses couches gardent leur place, leur nom et leur symbologie. Une fenêtre les liste : on montre le nouvel emplacement de l'un, et Gisèle cherche les autres là où ils seraient si tout le dossier avait bougé, puis à côté de ce fichier. La même recherche se lance plus tard, au clic droit sur la couche.
+  - Le nom du projet est dans le titre de la fenêtre, avec une étoile s'il a changé. Avant de le quitter, Gisèle demande : Enregistrer, Ne pas enregistrer ou Annuler. Bouger la carte ou replier un groupe n'est pas un changement.
+  - « A changé » se décide en comparant la carte à ce qui est enregistré, sans drapeau à tenir à jour : revenir en arrière à la main efface l'étoile.
+  - Menu Projet et clavier : Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Maj+S (Cmd sur Mac). Un `.gisele` déposé sur la fenêtre s'ouvre aussi. Les cinq derniers projets sont dans le menu : choix de Diego.
+  - « Fermer » laisse sa place à « Origine » (Home en anglais), grisé : une page d'accueil avec les projets viendra plus tard. Demande de Diego.
+  - Le fichier porte un numéro de version. Une rubrique ajoutée plus tard reçoit une valeur par défaut, un projet plus récent que Gisèle est refusé avec un message clair. Un test garde un projet de la version 1, qui doit toujours s'ouvrir.
+  - L'enregistrement passe par un brouillon, renommé à la fin : une coupure ne peut pas abîmer le projet déjà enregistré.
+  - Aucune bibliothèque de plus.
+- **Conséquences** :
+  - Les données ne voyagent pas avec le projet : pour le donner à quelqu'un, il faut joindre le dossier des données. Le projet contient aussi le chemin complet des fichiers, donc souvent le nom de la session de l'ordinateur.
+  - Les couches se relisent dans leurs fichiers à l'ouverture, une par une : la liste apparaît tout de suite, et chaque couche se dessine dès qu'elle est lue. Un fichier modifié entre-temps s'affiche avec son nouveau contenu.
+  - Sur Mac, Cmd+Q pose aussi la question, mais pas « Quitter » dans le menu du Dock. À vérifier sur un Mac.
+  - Pas d'enregistrement automatique. Ouvrir un projet par un double-clic dans l'explorateur attend le programme d'installation.
