@@ -25,6 +25,7 @@ Gisèle n'a pas de certificat Apple (payant) : macOS refuse donc de l'ouvrir la 
 - [ ] Les boutons, le choix du fond de carte, les flèches et les touches + et − répondent
 - [ ] « Passer en 3D » puis « Passer en 2D » : pas de saut
 - [ ] « Voir des volumes », puis tourner au clic droit et avec Ctrl + clic : les blocs de devant cachent ceux de derrière
+- [ ] Changer la couleur d'une couche, puis Cmd+Z et Maj+Cmd+Z : la couleur revient, puis repart. Cmd+R relit les fichiers
 - [ ] Ajouter une couche, puis Cmd+Q : Gisèle demande s'il faut enregistrer. Annuler la garde ouverte
 - [ ] Cmd+S enregistre un projet, Cmd+N repart d'une carte vide, Cmd+O le rouvre à l'identique
 - [ ] Fermer, couper internet, rouvrir : les zones déjà vues s'affichent
