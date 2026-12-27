@@ -26,7 +26,7 @@
   });
 </script>
 
-<Dialog title={m.missing_title()} dismissable={false} cancel={m.missing_later()} {onclose}>
+<Dialog title={m.missing_title()} dismissable={false} {onclose}>
   <p class="intro">{files.length > 1 ? m.missing_text_many() : m.missing_text_one()}</p>
   <ul>
     {#each files as { key, first, names } (key)}

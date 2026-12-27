@@ -284,3 +284,16 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Les couches se relisent dans leurs fichiers à l'ouverture, une par une : la liste apparaît tout de suite, et chaque couche se dessine dès qu'elle est lue. Un fichier modifié entre-temps s'affiche avec son nouveau contenu.
   - Sur Mac, Cmd+Q pose aussi la question, mais pas « Quitter » dans le menu du Dock. À vérifier sur un Mac.
   - Pas d'enregistrement automatique. Ouvrir un projet par un double-clic dans l'explorateur attend le programme d'installation.
+
+## D027. Retouches de M2 (première partie validée, 2026-12-27)
+- **Contexte** : liste de Diego après avoir tout essayé, avant de passer à M3.
+- **Décision** :
+  - Tout ce qui se ferme a la même croix en haut à droite : panneaux, messages, fenêtres. Elle remplace « Fermer », « Annuler » et « Plus tard ». Il ne reste en bas d'une fenêtre que les boutons qui répondent à sa question. Échap fait la même chose que la croix.
+  - Une lecture qui dure montre trois points animés au milieu, sur le voile du dépôt de fichiers. Rien avant 0,3 seconde, pour ne pas clignoter avec les petits fichiers. La carte reste utilisable dessous. Les tuiles du fond ne comptent pas : elles se chargent sans arrêt.
+  - Le thème est clair ou sombre, clair par défaut. Il ne suit plus celui du système.
+  - La barre du bas donne X et Y en mètres en EPSG:3857 comme en Lambert 93, longitude et latitude en EPSG:4326. Sous la souris ou, quand elle quitte la carte, au centre de la partie visible.
+  - Coordonnées, zoom, opacités, épaisseurs et tailles se réécrivent sur place : un clic, une valeur, Entrée. Échap ou un texte qui n'est pas un nombre rend l'ancienne valeur ; une valeur trop grande ou trop petite est ramenée à la limite. Virgule ou point, avec ou sans unité. Écrire une coordonnée amène cette valeur au centre de la partie visible, sans changer l'autre ni le zoom.
+  - Symbologie et Table d'attributs quittent le menu Couche : elles sont déjà dans Panneau, au clic droit et dans la barre. « Copier » une couche disparaît, « Dupliquer » suffit.
+  - Quand Préférences et Symbologie manquent de place, ce sont les Préférences qui rétrécissent.
+- **Conséquences** :
+  - Qui avait gardé le thème « Système » passe en clair.

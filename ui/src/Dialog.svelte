@@ -1,27 +1,18 @@
 <script lang="ts">
   // Fenêtre au centre, pour une question à régler avant de continuer.
   import type { Snippet } from 'svelte';
-  import { m } from './paraglide/messages.js';
+  import CloseButton from './CloseButton.svelte';
 
   type Props = {
     title: string;
     /** Un clic à côté ferme la fenêtre. */
     dismissable?: boolean;
     onclose: () => void;
-    /** Bouton qui ferme la fenêtre, « Annuler » par défaut. */
-    cancel?: string;
     children: Snippet;
-    /** Bouton qui valide, à droite. */
+    /** Boutons qui répondent à la question. */
     action?: Snippet;
   };
-  let {
-    title,
-    dismissable = true,
-    onclose,
-    cancel = m.cancel(),
-    children,
-    action,
-  }: Props = $props();
+  let { title, dismissable = true, onclose, children, action }: Props = $props();
   const id = $props.id();
 
   function show(dialog: HTMLDialogElement) {
@@ -55,10 +46,9 @@
   <div class="body">
     <h2 {id}>{title}</h2>
     {@render children()}
-    <footer>
-      <button class="button" onclick={onclose}>{cancel}</button>
-      {@render action?.()}
-    </footer>
+    {#if action}<footer>{@render action()}</footer>{/if}
+    <!-- À la fin : le clavier commence par le contenu. -->
+    <div class="close"><CloseButton {onclose} /></div>
   </div>
 </dialog>
 
@@ -86,7 +76,13 @@
   }
 
   h2 {
-    padding: 18px 22px 8px;
+    padding: 18px 58px 8px 22px;
+  }
+
+  .close {
+    position: absolute;
+    top: 16px;
+    right: 16px;
   }
 
   footer {

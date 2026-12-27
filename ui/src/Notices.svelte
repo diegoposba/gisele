@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseButton from './CloseButton.svelte';
   import Icon from './Icon.svelte';
   import { describeError, type FileError } from './layers';
   import { m } from './paraglide/messages.js';
@@ -35,13 +36,13 @@
     {#if link}
       <p class="panel error">
         <Icon name="erreur" /><span>{m.error_open_link()}</span>
-        <button onclick={onclose}>{m.close()}</button>
+        <CloseButton {onclose} />
       </p>
     {/if}
     {#each files as error (error)}
       <p class="panel error">
         <Icon name="erreur" /><span>{describeError(error)}</span>
-        <button onclick={() => onclosefile(error)}>{m.close()}</button>
+        <CloseButton onclose={() => onclosefile(error)} />
       </p>
     {/each}
   </div>
@@ -83,9 +84,9 @@
     color: var(--couleur-texte);
   }
 
-  button {
-    align-self: start;
-    color: var(--couleur-accent-texte);
-    font-weight: 600;
+  /* La croix, à la couleur du texte et non de l'erreur. */
+  p :global(button) {
+    margin: -5px -8px -5px 0;
+    color: var(--couleur-texte);
   }
 </style>

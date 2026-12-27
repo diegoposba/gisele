@@ -53,7 +53,6 @@
   "preferences_title": "Préférences",
   "close": "Fermer",
   "theme_label": "Thème",
-  "theme_system": "Système",
   "theme_light": "Clair",
   "theme_dark": "Sombre",
   "diagnostic_title": "Diagnostic",
@@ -103,7 +102,6 @@
   "layer_hide": "Cacher",
   "layer_show": "Afficher",
   "layer_rename": "Renommer",
-  "layer_copy": "Copier",
   "layer_duplicate": "Dupliquer",
   "layer_group": "Ajouter à un groupe",
   "layer_export_this": "Exporter…",
@@ -146,7 +144,6 @@
   "go_back": "Revenir en arrière",
   "go_forward": "Revenir en avant",
   "refresh": "Rafraîchir",
-  "cancel": "Annuler",
   "layer_off_map": "Hors de la carte",
   "layer_crs": "Système de coordonnées…",
   "layer_crs_menu": "Système de coordonnées de la couche…",
@@ -241,7 +238,6 @@
   "missing_text_many": "Le projet s’est ouvert sans ces fichiers. Indiquez où se trouve l’un d’eux : Gisèle cherche les autres au même endroit.",
   "missing_layers": "Dans la carte : {names}",
   "missing_locate": "Retrouver…",
-  "missing_later": "Plus tard",
   "layer_loading": "Lecture en cours…",
   "layer_missing": "Fichier introuvable",
   "layer_unreadable": "Fichier illisible",
@@ -250,5 +246,6 @@
   "error_project_file": "« {file} » : ce projet est introuvable.",
   "error_project_content": "« {file} » : ce projet est abîmé, ou n’a pas été enregistré par Gisèle.",
   "error_project_newer": "« {file} » vient d’une version plus récente de Gisèle.",
-  "error_project_save": "« {file} » n’a pas pu être enregistré. Vérifiez que ce dossier accepte de nouveaux fichiers."
+  "error_project_save": "« {file} » n’a pas pu être enregistré. Vérifiez que ce dossier accepte de nouveaux fichiers.",
+  "value_hint": "Cliquer pour écrire une valeur"
 }

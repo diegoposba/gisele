@@ -2,6 +2,7 @@
   // Fiche de l'entité choisie, accrochée au lieu du clic. Elle le suit quand la carte bouge, tourne
   // ou s'incline, mais reste toujours droite : seule sa place change.
   import { fade } from 'svelte/transition';
+  import CloseButton from './CloseButton.svelte';
   import {
     describeFailure,
     describeRank,
@@ -81,9 +82,7 @@
         <span class="layer">{layer.name}</span>
       </p>
     </div>
-    <button class="square" aria-label={m.close()} onclick={unselect}>
-      <Icon name="fermer" />
-    </button>
+    <CloseButton onclose={unselect} />
   </header>
   {#if count > 1}
     <div class="steps">

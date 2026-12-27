@@ -50,7 +50,7 @@ fn map_gesture(gesture: Gesture, view: tauri::State<'_, MapView>) {
 
 /// Position du curseur en pixels logiques, ou rien s'il a quitté la carte.
 #[tauri::command]
-fn map_cursor(position: Option<[f64; 2]>, view: tauri::State<'_, MapView>) {
+fn map_cursor(position: [f64; 2], view: tauri::State<'_, MapView>) {
     view.send(Message::Cursor(position));
 }
 
@@ -84,6 +84,16 @@ fn show_3d(show: bool, anchor: [f64; 2], view: tauri::State<'_, MapView>) {
 #[tauri::command]
 fn north_up(anchor: [f64; 2], view: tauri::State<'_, MapView>) {
     view.send(Message::NorthUp { anchor });
+}
+
+/// Amène une coordonnée du système de la carte sous un point de l'écran.
+#[tauri::command]
+fn go_to(axis: usize, value: f64, anchor: [f64; 2], view: tauri::State<'_, MapView>) {
+    view.send(Message::GoTo {
+        axis,
+        value,
+        anchor,
+    });
 }
 
 #[tauri::command]
@@ -427,10 +437,10 @@ fn measure_stop(view: tauri::State<'_, MapView>) -> Report {
     }
 }
 
-/// Accorde la barre de titre au thème choisi. `None` : celui du système.
+/// Accorde la barre de titre au thème choisi.
 #[tauri::command]
-fn set_theme(theme: Option<Theme>, window: WebviewWindow) -> Result<(), &'static str> {
-    window.set_theme(theme).map_err(|_| "set_theme")
+fn set_theme(theme: Theme, window: WebviewWindow) -> Result<(), &'static str> {
+    window.set_theme(Some(theme)).map_err(|_| "set_theme")
 }
 
 /// Ouvre la page de licence d'OpenStreetMap dans le navigateur. L'adresse est fixée ici :
@@ -520,6 +530,7 @@ fn main() {
             map_turn,
             show_3d,
             north_up,
+            go_to,
             show_demo,
             layer_list,
             choose_layers,

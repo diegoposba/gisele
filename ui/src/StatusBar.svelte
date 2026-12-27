@@ -1,8 +1,11 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
+  import { goTo, zoomCenter } from './map';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
   import { scaleBar } from './scale';
   import type { CursorPlace, RenderStats } from './stats';
+  import ValueField from './ValueField.svelte';
 
   type Props = {
     stats: RenderStats | null;
@@ -11,8 +14,8 @@
   };
   let { stats, cursor, oncrs }: Props = $props();
 
-  /** Les coordonnées suivent le système de la carte : en mètres pour le Lambert 93. */
-  const inMeters = $derived(stats?.crs === 2154);
+  /** Les coordonnées suivent le système de la carte : en degrés pour le WGS 84, sinon en mètres. */
+  const inMeters = $derived(stats?.crs !== 4326);
 
   // En vue inclinée, l'échelle change du premier plan à l'horizon : aucune valeur ne serait juste.
   const scale = $derived(
@@ -38,16 +41,32 @@
       : `${meters.toLocaleString(getLocale())} m`;
 </script>
 
+{#snippet coordinate(label: string, text: string, axis: 0 | 1)}
+  <span class="coordinate">
+    {label}
+    <b class="mono"><ValueField {label} {text} onvalue={(value) => goTo(axis, value)} /></b>
+  </span>
+{/snippet}
+
 <footer class="panel">
   {#if inMeters}
-    <span class="coordinate">X <b class="mono">{meters(cursor?.meters?.[0])}</b></span>
-    <span class="coordinate">Y <b class="mono">{meters(cursor?.meters?.[1])}</b></span>
+    {@render coordinate('X', meters(cursor?.[0]), 0)}
+    {@render coordinate('Y', meters(cursor?.[1]), 1)}
   {:else}
-    <span class="coordinate">{m.cursor_lon()} <b class="mono">{degrees(cursor?.lon)}</b></span>
-    <span class="coordinate">{m.cursor_lat()} <b class="mono">{degrees(cursor?.lat)}</b></span>
+    {@render coordinate(m.cursor_lon(), degrees(cursor?.[0]), 0)}
+    {@render coordinate(m.cursor_lat(), degrees(cursor?.[1]), 1)}
   {/if}
   {#if stats}
-    <span>{m.stats_zoom()} <b class="mono">{number(stats.zoom, 1)}</b></span>
+    <span>
+      {m.stats_zoom()}
+      <b class="mono">
+        <ValueField
+          label={m.stats_zoom()}
+          text={number(stats.zoom, 1)}
+          onvalue={(zoom) => zoomCenter(zoom - stats.zoom)}
+        />
+      </b>
+    </span>
   {/if}
   {#if scale}
     <span class="scale" role="img" aria-label={m.scale_label({ value: distance(scale.meters) })}>
@@ -56,7 +75,10 @@
     </span>
   {/if}
   {#if stats}
-    <button class="mono crs" title={m.map_crs_title()} onclick={oncrs}>EPSG:{stats.crs}</button>
+    <button class="crs" title={m.map_crs_title()} onclick={oncrs}>
+      <Icon name="projection" />
+      <span class="mono">EPSG:{stats.crs}</span>
+    </button>
   {/if}
 </footer>
 
@@ -97,10 +119,13 @@
   }
 
   .crs {
+    display: flex;
+    gap: 6px;
+    align-items: center;
     margin-left: auto;
   }
 
-  button {
+  .crs .mono {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
