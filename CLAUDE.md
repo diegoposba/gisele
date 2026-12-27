@@ -21,7 +21,7 @@ Ne les lire que si la tâche le demande.
 - `docs/DA.md` : direction artistique retenue, à lire avant tout travail d'interface
 - `docs/ICONES.md` : liste des icônes et de leur rôle ; charte et mode d'emploi dans `design/icones/`
 - `docs/ESSAI_MAC.md` : marche à suivre pour la personne qui teste sur Mac
-- `Gisele_prompt_initial.md` : brief d'origine, et prompt de la session DA
+- `Gisele_prompt_initial.md` : brief d'origine, et prompt de la session DA. Gardé sur la machine de Diego, hors du dépôt
 
 ## Stack retenue
 
