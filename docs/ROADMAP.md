@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0 et M1 sont terminés, et M2 l'est jusqu'à M2.10. Tout, jusqu'à M2.8, est fusionné dans `main` depuis le 26 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#23](https://github.com/diegoposba/gisele/pull/23)), chaque branche étant gardée. M2.9 (branche `feat/m2-9-attributs`) est validé par Diego le même jour, sa demande de fusion est ouverte ([#24](https://github.com/diegoposba/gisele/pull/24)). M2.10 (branche `feat/m2-10-table`, à la suite de la précédente) est validé le 27 décembre 2026. Ensuite : M2.11. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0 et M1 sont terminés, et M2 l'est jusqu'à M2.10. Tout, jusqu'à M2.9, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#24](https://github.com/diegoposba/gisele/pull/24)), chaque branche étant gardée. M2.10 (branche `feat/m2-10-table`) est validé par Diego le même jour, sa demande de fusion est ouverte. Ensuite : M2.11. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
