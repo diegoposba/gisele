@@ -7,7 +7,7 @@
   import { fly } from 'svelte/transition';
   import { chooseRow, describeFailure, feature, unselect } from './feature.svelte';
   import Icon from './Icon.svelte';
-  import { describeContent, type Layer } from './layers';
+  import { describeContent, describeState, type Layer } from './layers';
   import { PANEL_TOP, type Zone } from './map';
   import Menu from './Menu.svelte';
   import type { Group } from './menus';
@@ -51,13 +51,15 @@
 
   const [left, top, right, bottom] = $derived(place);
   const layerId = $derived(layer?.id);
+  /** Où en est la lecture de la couche : la table se remplit quand elle finit. */
+  const reading = $derived(layer?.state);
   /** Une seule couche, déjà montrée : il n'y a rien à choisir. */
   const pickable = $derived(choices.some(({ items }) => items.some((item) => !item.checked)));
   const chosen = $derived(
     feature.hit?.layer === rows?.layer ? (feature.hit?.feature ?? null) : null,
   );
   const total = $derived.by(() => {
-    if (!layer) return '';
+    if (layer?.state !== 'ready') return '';
     if (!table.onlySeen || rows?.layer !== layer.id) return describeContent(null, layer.features);
     const [seen, all] = [rows.count, layer.features].map((n) => n.toLocaleString(getLocale()));
     return m.table_seen_count({ seen, all });
@@ -67,7 +69,7 @@
   async function refresh() {
     clearTimeout(timer);
     const mine = ++turn;
-    if (!layer) {
+    if (layer?.state !== 'ready') {
       rows = null;
       return;
     }
@@ -90,7 +92,7 @@
   }
 
   $effect(() => {
-    void [layerId, table.onlySeen];
+    void [layerId, reading, table.onlySeen];
     untrack(() => void refresh());
   });
 
@@ -290,6 +292,8 @@
     </header>
     {#if !layer}
       <p>{m.table_no_layer()}</p>
+    {:else if layer.state !== 'ready'}
+      <p>{describeState(layer.state)}</p>
     {:else if rows?.error}
       <p>{describeFailure(rows.error)}</p>
     {:else if rows && rows.layer === layer.id}

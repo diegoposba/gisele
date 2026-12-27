@@ -10,16 +10,27 @@
   import LayerCrsDialog from './LayerCrsDialog.svelte';
   import { feature, followAnchor, pickAt, unselect } from './feature.svelte';
   import FeatureCard from './FeatureCard.svelte';
-  import { duplicateLayer, newGroup, type Layer, type LayerError, type LayerList } from './layers';
+  import { projectKeys } from './keys';
+  import {
+    duplicateLayer,
+    isLost,
+    newGroup,
+    type FileError,
+    type Layer,
+    type LayerList,
+  } from './layers';
   import LayersPanel from './LayersPanel.svelte';
+  import LeaveDialog from './LeaveDialog.svelte';
   import { COVERED_BOTTOM, PANEL_TOP, setPanels, showLayers } from './map';
   import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
   import { groupMenu, layerChoices, layerMenu, mainMenus, shortcuts, type Context } from './menus';
+  import MissingDialog from './MissingDialog.svelte';
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
   import Preferences from './Preferences.svelte';
+  import { followProject, project } from './project.svelte';
   import SidePanel from './SidePanel.svelte';
   import type { CursorPlace, Orientation, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
@@ -57,9 +68,11 @@
     unplaced: [],
     choices: [],
   });
-  let layerErrors = $state<LayerError[]>([]);
-  /** Des fichiers sont tenus au-dessus de la fenêtre. */
-  let filesHovering = $state(false);
+  let fileErrors = $state<FileError[]>([]);
+  /** Ce que des fichiers tenus au-dessus de la fenêtre ouvriraient. */
+  let hovering = $state<'layers' | 'project' | null>(null);
+  /** Il manque des fichiers au projet qui vient de s'ouvrir. */
+  let missingOpen = $state(false);
   let layersOpen = $state(true);
   /** Barre de raccourcis gardée ouverte, d'une session à l'autre. */
   let shortcutsPinned = $state(localStorage.getItem(PIN_KEY) === 'oui');
@@ -119,6 +132,7 @@
     return group && { name: group.name, menu: groupMenu(group, context) };
   });
   const layerCrs = $derived(findLayer(layerCrsId));
+  const lost = $derived(layerList.layers.filter(isLost));
   /** Couche de l'entité choisie d'un clic. */
   const featureLayer = $derived(findLayer(feature.hit?.layer));
   /** Questions sur les fichiers ouverts : une à la fois, dans l'ordre où elles sont arrivées. */
@@ -173,6 +187,18 @@
 
   $effect(followAnchor);
 
+  $effect(followProject);
+
+  $effect(() => {
+    void [locale];
+    void invoke('set_title', { title: project.title });
+  });
+
+  // Tout est retrouvé : la fenêtre n'a plus rien à demander.
+  $effect(() => {
+    if (!lost.length) missingOpen = false;
+  });
+
   $effect(() => {
     document.documentElement.lang = locale;
   });
@@ -206,11 +232,9 @@
         if (zoom) showLayers(ids);
       }),
       // Les derniers messages seulement : ils ne doivent pas envahir la carte.
-      listen<LayerError>(
-        'layer-error',
-        (e) => (layerErrors = [...layerErrors, e.payload].slice(-3)),
-      ),
-      listen<boolean>('files-hovering', (e) => (filesHovering = e.payload)),
+      listen<FileError>('file-error', (e) => (fileErrors = [...fileErrors, e.payload].slice(-3))),
+      listen('files-missing', () => (missingOpen = true)),
+      listen<typeof hovering>('files-hovering', (e) => (hovering = e.payload)),
     ];
     void invoke<LayerList>('layer_list').then((list) => (layerList = list));
     return () => {
@@ -233,7 +257,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape') return projectKeys(event);
     if (preferencesOpen) closePreferences();
     else if (feature.chosen) unselect();
   }
@@ -253,7 +277,7 @@
 {#key locale}
   <MapSurface onpick={pickAt} />
   <!-- Sous les panneaux : seule la carte change de teinte. -->
-  {#if filesHovering}
+  {#if hovering}
     <div class="veil" transition:fade={{ duration: 150 }}></div>
   {/if}
   {#if feature.chosen?.place && featureLayer}
@@ -326,13 +350,15 @@
     backend={backendError}
     link={linkError}
     render={renderError}
-    layers={layerErrors}
+    files={fileErrors}
     bottom={Math.max(innerHeight - bottom, 45)}
     onclose={() => (linkError = false)}
-    oncloselayer={(error) => (layerErrors = layerErrors.filter((e) => e !== error))}
+    onclosefile={(error) => (fileErrors = fileErrors.filter((e) => e !== error))}
   />
-  {#if filesHovering}
-    <p class="drop" transition:fade={{ duration: 150 }}>{m.layers_drop()}</p>
+  {#if hovering}
+    <p class="drop" transition:fade={{ duration: 150 }}>
+      {hovering === 'project' ? m.project_drop() : m.layers_drop()}
+    </p>
   {/if}
   <StatusBar {stats} {cursor} oncrs={context.chooseMapCrs} />
   {#if layerClick && clicked}
@@ -344,7 +370,11 @@
       onclose={closeLayerMenu}
     />
   {/if}
-  {#if question}
+  {#if project.asking}
+    <LeaveDialog />
+  {:else if missingOpen && lost.length}
+    <MissingDialog layers={lost} onclose={() => (missingOpen = false)} />
+  {:else if question}
     {#key question.id}
       {#if question.tables}
         <TablesDialog choice={question} />

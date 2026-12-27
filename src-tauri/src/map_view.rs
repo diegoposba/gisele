@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use crate::measure::{Recorder, now_ms};
 use crate::selection::highlight;
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
-use gisele_core::camera::{Camera, MAX_PITCH, TurnAnimation, Viewport, ZoomAnimation, unique_ids};
+use gisele_core::camera::{
+    Camera, MAX_PITCH, TurnAnimation, View, Viewport, ZoomAnimation, unique_ids,
+};
 use gisele_core::layer::WorldBounds;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
@@ -57,6 +59,12 @@ pub enum Message {
     Cursor(Option<[f64; 2]>),
     /// Retour à la vue de départ.
     ResetView,
+    /// Autre projet : la carte repart de ses réglages, une fois ses anciennes couches retirées.
+    Open {
+        projection: Projection,
+        basemap: Option<Basemap>,
+        view: Option<View>,
+    },
     ShowBasemap(Basemap),
     /// Thème de l'interface : la carte le suit.
     SetDark(bool),
@@ -515,6 +523,19 @@ impl MapState {
                 self.zoom = ZoomAnimation::default();
                 self.turn = None;
                 self.camera = Camera::new(self.camera.projection);
+                self.camera.constrain(self.view);
+            }
+            Message::Open {
+                projection,
+                basemap,
+                view,
+            } => {
+                self.zoom = ZoomAnimation::default();
+                self.turn = None;
+                self.chosen_basemap = basemap;
+                self.camera = view.map_or(Camera::new(projection), |view| {
+                    Camera::from_view(projection, view)
+                });
                 self.camera.constrain(self.view);
             }
             Message::ShowBasemap(basemap) => self.chosen_basemap = Some(basemap),
@@ -1090,6 +1111,37 @@ mod tests {
         assert!((place.lon - 5.4).abs() < 1e-6 && (place.lat - 43.9).abs() < 1e-6);
         let [x, y] = place.meters.unwrap();
         assert!((x - 892_802.9).abs() < 1.0 && (y - 6_314_151.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn another_project_brings_its_own_view() {
+        let mut map = MapState::new(1.0);
+        map.resize(1280, 800, 1.0);
+        map.apply(Message::SetDark(true), |_| {});
+        let anchor = [640.0, 400.0];
+        map.apply(Message::Show3d { show: true, anchor }, |_| {});
+        let view = View {
+            center: [5.4, 43.9],
+            zoom: 12.0,
+            bearing: 30.0,
+            pitch: 0.0,
+        };
+        let open = |basemap, view| Message::Open {
+            projection: Projection::Lambert93,
+            basemap,
+            view,
+        };
+        map.apply(open(Some(Basemap::None), Some(view)), |_| {});
+        assert!(!map.is_animating(), "la bascule en 3D est oubliée");
+        assert_eq!(map.basemap(), Basemap::None);
+        map.cursor = Some(anchor);
+        let place = map.cursor_position().unwrap();
+        assert!((place.lon - 5.4).abs() < 1e-6 && (place.lat - 43.9).abs() < 1e-6);
+        assert!((map.orientation().bearing - 30.0).abs() < 1e-9);
+
+        map.apply(open(None, None), |_| {});
+        assert_eq!(map.camera, Camera::new(Projection::Lambert93));
+        assert_eq!(map.basemap(), Basemap::Osm, "celui du thème");
     }
 
     #[test]

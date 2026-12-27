@@ -1,0 +1,499 @@
+//! Fichier projet : où sont les données, comment les montrer, et la vue de la carte. Les données
+//! elles-mêmes n'y sont pas. C'est du texte (JSON), lisible et modifiable à la main.
+
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use gisele_core::camera::View;
+use gisele_core::layer::GeometryKind;
+use gisele_core::projection::Projection;
+use gisele_core::style::LayerStyle;
+use serde::{Deserialize, Serialize};
+
+use crate::groups::LayerGroup;
+use crate::layers::{LayerInfo, LayerList, LayerState, Source};
+use crate::map_view::Basemap;
+
+pub const EXTENSION: &str = "gisele";
+/// Version du format. Elle n'augmente que si un Gisèle plus ancien se tromperait en lisant le
+/// fichier. Une rubrique ajoutée doit rester facultative (`#[serde(default)]`), pour que les
+/// projets déjà enregistrés s'ouvrent toujours.
+const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    version: u32,
+    map: MapSettings,
+    groups: Vec<SavedGroup>,
+    /// De bas en haut.
+    layers: Vec<SavedLayer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct MapSettings {
+    /// `None` : celui du thème.
+    basemap: Option<Basemap>,
+    /// Code EPSG de la projection.
+    crs: u16,
+    view: Option<View>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SavedGroup {
+    name: String,
+    visible: bool,
+    open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedLayer {
+    name: String,
+    file: SavedPath,
+    /// Nom de la couche dans son fichier. Voir [`Source::table`].
+    table: Option<String>,
+    crs: u16,
+    /// Pour présenter la couche même si son fichier manque.
+    kind: GeometryKind,
+    /// Rang de son groupe dans la liste.
+    group: Option<usize>,
+    visible: bool,
+    opacity: u8,
+    style: LayerStyle,
+    /// Couleur à l'ouverture du fichier, pour y revenir.
+    first_color: [u8; 3],
+}
+
+/// Emplacement d'un fichier. Le premier suit un projet déplacé avec ses données, le second un
+/// projet déplacé seul.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SavedPath {
+    /// Depuis le dossier du projet, avec des barres `/`. `None` : il est sur un autre disque.
+    relative: Option<String>,
+    absolute: String,
+}
+
+impl SavedPath {
+    fn new(path: &Path, folder: Option<&Path>) -> Self {
+        Self {
+            relative: folder.and_then(|folder| relative(folder, path)),
+            absolute: path.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// Où se trouve le fichier. S'il n'est nulle part : où il devrait être.
+    fn find(self, folder: &Path) -> PathBuf {
+        let absolute = PathBuf::from(self.absolute);
+        let Some(near) = self.relative.map(|path| settle(&folder.join(path))) else {
+            return absolute;
+        };
+        if !near.is_file() && absolute.is_file() {
+            absolute
+        } else {
+            near
+        }
+    }
+}
+
+/// Chemin d'un fichier depuis un dossier.
+fn relative(folder: &Path, path: &Path) -> Option<String> {
+    let (mut from, mut to) = (folder.components().peekable(), path.components().peekable());
+    if from.peek() != to.peek() {
+        return None;
+    }
+    while from.peek().is_some() && from.peek() == to.peek() {
+        from.next();
+        to.next();
+    }
+    let up = from.map(|_| Some(".."));
+    let down = to.map(|part| part.as_os_str().to_str());
+    Some(up.chain(down).collect::<Option<Vec<_>>>()?.join("/"))
+}
+
+/// Le même chemin, sans détour par `..`.
+fn settle(path: &Path) -> PathBuf {
+    let mut settled = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                settled.pop();
+            }
+            part => settled.push(part),
+        }
+    }
+    settled
+}
+
+impl Project {
+    /// Projet à enregistrer dans un dossier.
+    pub fn new(list: &LayerList, view: Option<View>, folder: Option<&Path>) -> Self {
+        let layers = list.layers.iter().map(|layer| SavedLayer {
+            name: layer.name.clone(),
+            file: SavedPath::new(&layer.source.path, folder),
+            table: layer.source.table.clone(),
+            crs: layer.crs,
+            kind: layer.kind,
+            group: list.groups.iter().position(|g| Some(g.id) == layer.group),
+            visible: layer.visible,
+            opacity: layer.opacity,
+            style: layer.style,
+            first_color: layer.first_style.color,
+        });
+        let groups = list.groups.iter().map(|group| SavedGroup {
+            name: group.name.clone(),
+            visible: group.visible,
+            open: group.open,
+        });
+        Self {
+            version: VERSION,
+            map: MapSettings {
+                basemap: list.basemap,
+                crs: list.wanted.code(),
+                view,
+            },
+            groups: groups.collect(),
+            layers: layers.collect(),
+        }
+    }
+
+    /// Ce dont un changement mérite d'être enregistré : déplacer la carte ou replier un groupe
+    /// n'en est pas un.
+    pub fn content(list: &LayerList) -> Self {
+        let mut content = Self::new(list, None, None);
+        for group in &mut content.groups {
+            group.open = true;
+        }
+        content
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
+    }
+
+    /// Couches et groupes du projet, qui restent à lire, et vue de la carte. `folder` : celui du
+    /// projet.
+    pub fn open(self, folder: &Path, mut new_id: impl FnMut() -> u32) -> (LayerList, Option<View>) {
+        let projection = Projection::from_code(self.map.crs).unwrap_or_default();
+        let groups = self.groups.into_iter().map(|group| LayerGroup {
+            id: new_id(),
+            name: group.name,
+            visible: group.visible,
+            open: group.open,
+        });
+        let mut list = LayerList {
+            groups: groups.collect(),
+            projection,
+            wanted: projection,
+            basemap: self.map.basemap,
+            ..LayerList::default()
+        };
+        let mut above = None;
+        for layer in self.layers {
+            let group = layer.group.and_then(|rank| list.groups.get(rank));
+            let mut group = group.map(|group| group.id);
+            // Les couches d'un groupe se suivent. Dans un fichier retouché, les autres en sortent.
+            if group != above && list.layers.iter().any(|l| l.group == group) {
+                group = None;
+            }
+            above = group;
+            let path = layer.file.find(folder);
+            list.layers.push(LayerInfo {
+                id: new_id(),
+                name: layer.name,
+                state: if path.is_file() {
+                    LayerState::Loading
+                } else {
+                    LayerState::Missing
+                },
+                source: Source {
+                    path,
+                    table: layer.table,
+                },
+                style: layer.style.settled(),
+                first_style: LayerStyle::new(layer.first_color),
+                kind: layer.kind,
+                features: 0,
+                visible: layer.visible,
+                opacity: layer.opacity.min(100),
+                group,
+                crs: layer.crs,
+                off_map: true,
+                data: Arc::default(),
+                attributes: Arc::default(),
+                index: Arc::default(),
+            });
+        }
+        list.forget_empty();
+        (list, self.map.view)
+    }
+
+    /// Lit un projet, ou renvoie un code d'erreur.
+    pub fn read(path: &Path) -> Result<Self, &'static str> {
+        let text = fs::read_to_string(path).map_err(|error| match error.kind() {
+            ErrorKind::InvalidData => "project_content",
+            _ => "project_file",
+        })?;
+        Self::parse(&text)
+    }
+
+    fn parse(text: &str) -> Result<Self, &'static str> {
+        #[derive(Deserialize)]
+        struct Header {
+            version: u32,
+        }
+        let header: Header = serde_json::from_str(text).map_err(|_| "project_content")?;
+        if header.version > VERSION {
+            return Err("project_newer");
+        }
+        serde_json::from_str(text).map_err(|_| "project_content")
+    }
+
+    /// Écrit à côté, puis remplace d'un coup : une coupure ne laisse pas un projet à moitié écrit.
+    pub fn write(&self, path: &Path) -> Result<(), &'static str> {
+        let text = serde_json::to_string_pretty(self).map_err(|_| "project_save")?;
+        let draft = path.with_extension(format!("{EXTENSION}.tmp"));
+        let written = File::create(&draft).and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        });
+        written
+            .and_then(|()| fs::rename(&draft, path))
+            .map_err(|_| {
+                let _ = fs::remove_file(&draft);
+                "project_save"
+            })
+    }
+}
+
+/// Fichiers déplacés : où chercher les autres, sachant que `old` est maintenant `new`. Soit à côté
+/// de lui, soit au même endroit que lui par rapport au dossier déplacé.
+pub fn moved(path: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
+    if path == old {
+        return vec![new.to_owned()];
+    }
+    let beside = path.file_name().map(|name| new.with_file_name(name));
+    let (mut before, mut after) = (old.to_owned(), new.to_owned());
+    while before.file_name().is_some() && before.file_name() == after.file_name() {
+        before.pop();
+        after.pop();
+    }
+    let along = path.strip_prefix(&before).map(|rest| after.join(rest));
+    along.into_iter().chain(beside).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layers::tests::list;
+
+    /// Écrit par la première version du format. Il doit s'ouvrir pour toujours : ne pas y toucher.
+    const FIRST: &str = r#"{
+      "version": 1,
+      "map": {
+        "basemap": "osm",
+        "crs": 2154,
+        "view": { "center": [5.05, 44.0], "zoom": 9.5, "bearing": 0.0, "pitch": 60.0 }
+      },
+      "groups": [{ "name": "Cadastre", "visible": false, "open": false }],
+      "layers": [
+        {
+          "name": "Communes",
+          "file": { "relative": "données/communes.gpkg", "absolute": "Z:\\ailleurs\\communes.gpkg" },
+          "table": "communes",
+          "crs": 2154,
+          "kind": "polygons",
+          "group": 0,
+          "visible": true,
+          "opacity": 80,
+          "style": {
+            "color": [1, 2, 3], "fillOpacity": 40, "outline": [4, 5, 6], "outlineMatched": false,
+            "outlineWidth": 2.0, "lineWidth": 3.0, "pointSize": 7.0, "ring": [7, 8, 9], "ringWidth": 1.0
+          },
+          "firstColor": [213, 149, 48]
+        }
+      ]
+    }"#;
+
+    fn open(project: Project, folder: &Path) -> LayerList {
+        let mut ids = 100..;
+        project.open(folder, || ids.next().unwrap()).0
+    }
+
+    #[test]
+    fn a_project_comes_back_as_it_was_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut before = list(&["a", "b", "c", "d"]);
+        for layer in &mut before.layers {
+            layer.source.path = folder.path().join("été").join(&layer.name);
+        }
+        assert!(before.wrap(1, 10, "groupe".into()));
+        before.join(2, 10);
+        before.set_visible(10, false);
+        before.set_open(10, false);
+        before.set_opacity(3, 35);
+        before.set_style(0, LayerStyle::new([9, 8, 7]));
+        before.layers[2].source.table = Some("rues".into());
+        before.basemap = Some(Basemap::None);
+        before.wanted = Projection::Lambert93;
+        let view = View {
+            center: [5.4, 43.9],
+            zoom: 12.25,
+            bearing: -30.0,
+            pitch: 45.0,
+        };
+
+        let path = folder.path().join("carte.gisele");
+        let saved = Project::new(&before, Some(view), Some(folder.path()));
+        saved.write(&path).unwrap();
+        // Un second enregistrement remplace le premier, sans laisser de brouillon.
+        saved.write(&path).unwrap();
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        let read = Project::read(&path).unwrap();
+        assert_eq!(read, saved);
+
+        let mut ids = 100..;
+        let (after, shown) = read.open(folder.path(), || ids.next().unwrap());
+        assert_eq!(shown, Some(view));
+        assert_eq!(Project::new(&after, shown, Some(folder.path())), saved);
+        assert_eq!(after.projection, Projection::Lambert93);
+        assert!(after.layers[0].first_style != after.layers[0].style);
+        let groups: Vec<_> = after.layers.iter().map(|layer| layer.group).collect();
+        assert_eq!(groups, [None, Some(100), Some(100), None]);
+    }
+
+    #[test]
+    fn a_project_from_the_first_version_still_opens() {
+        let folder = tempfile::tempdir().unwrap();
+        let list = open(Project::parse(FIRST).unwrap(), folder.path());
+        let layer = &list.layers[0];
+        assert_eq!((layer.name.as_str(), layer.opacity), ("Communes", 80));
+        assert_eq!(layer.source.table.as_deref(), Some("communes"));
+        assert_eq!(
+            (layer.style.color, layer.style.line_width),
+            ([1, 2, 3], 3.0)
+        );
+        assert_eq!(layer.first_style, LayerStyle::new([213, 149, 48]));
+        assert_eq!(list.basemap, Some(Basemap::Osm));
+        assert_eq!(list.groups[0].name, "Cadastre");
+        assert_eq!(layer.state, LayerState::Missing);
+        let expected = folder.path().join("données").join("communes.gpkg");
+        assert_eq!(layer.source.path, expected, "là où il devrait être");
+    }
+
+    #[test]
+    fn a_file_is_found_after_a_move() {
+        let root = tempfile::tempdir().unwrap();
+        let place = |name: &str| {
+            let path = root.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "").unwrap();
+            path
+        };
+        let file = place("avant/données/routes.shp");
+        let saved = SavedPath::new(&file, Some(&root.path().join("avant/cartes")));
+        assert_eq!(saved.relative.as_deref(), Some("../données/routes.shp"));
+
+        // Projet déplacé avec ses données : les siennes passent avant les anciennes.
+        let copy = place("après/données/routes.shp");
+        let after = root.path().join("après").join("cartes");
+        assert_eq!(saved.clone().find(&after), copy);
+        // Projet déplacé seul.
+        let alone = root.path().join("seul").join("cartes");
+        assert_eq!(saved.find(&alone), file);
+    }
+
+    #[test]
+    fn paths_are_relative_when_they_can_be() {
+        let from = |folder: &str, path: &str| relative(Path::new(folder), Path::new(path));
+        assert_eq!(from("/a/b", "/a/b/c.shp").as_deref(), Some("c.shp"));
+        assert_eq!(
+            from("/a/b/c", "/a/d/e.shp").as_deref(),
+            Some("../../d/e.shp")
+        );
+        assert_eq!(from("/a", "/b.shp").as_deref(), Some("../b.shp"));
+        if cfg!(windows) {
+            assert_eq!(from(r"C:\a", r"D:\a\b.shp"), None, "autre disque");
+            assert_eq!(from(r"C:\a", r"C:\a\b.shp").as_deref(), Some("b.shp"));
+        }
+        assert_eq!(settle(Path::new("/a/b/../../c")), Path::new("/c"));
+    }
+
+    #[test]
+    fn other_lost_files_are_looked_for_nearby() {
+        let old = Path::new("/disque/sig/vaucluse/communes.shp");
+        let new = Path::new("/sauvegarde/sig/vaucluse/communes.shp");
+        let places = |path: &str| moved(Path::new(path), old, new);
+        assert_eq!(moved(old, old, new), [new]);
+        let along = Path::new("/sauvegarde/sig/gard/routes.shp");
+        let beside = Path::new("/sauvegarde/sig/vaucluse/routes.shp");
+        assert_eq!(places("/disque/sig/gard/routes.shp"), [along, beside]);
+        assert_eq!(places("/réseau/routes.shp"), [beside]);
+    }
+
+    #[test]
+    fn a_damaged_project_is_refused() {
+        let error = |text: &str| Project::parse(text).unwrap_err();
+        assert_eq!(error(""), "project_content");
+        assert_eq!(error("{}"), "project_content");
+        assert_eq!(error(&FIRST[..400]), "project_content");
+        assert_eq!(
+            error(&FIRST.replace("\"kind\"", "\"autre\"")),
+            "project_content"
+        );
+        assert_eq!(error(r#"{"version": 99, "autre": 1}"#), "project_newer");
+        // Une rubrique inconnue ne gêne pas.
+        let more = FIRST.replacen('{', r#"{"note": "à revoir","#, 1);
+        assert!(Project::parse(&more).is_ok());
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("carte.gisele");
+        assert_eq!(Project::read(&path), Err("project_file"));
+        fs::write(&path, [0x7b, 0xe9]).unwrap();
+        assert_eq!(Project::read(&path), Err("project_content"));
+        let project = Project::parse(FIRST).unwrap();
+        assert_eq!(
+            project.write(&path.join("absent").join("x")),
+            Err("project_save")
+        );
+    }
+
+    /// Un fichier retouché à la main ne doit pas mélanger les couches de deux groupes.
+    #[test]
+    fn groups_stay_in_one_piece() {
+        let mut project = Project::new(&list(&["a", "b", "c", "d"]), None, None);
+        for (layer, group) in project.layers.iter_mut().zip([0, 1, 0, 42]) {
+            layer.group = Some(group);
+            layer.opacity = 200;
+        }
+        let group = |name: &str| SavedGroup {
+            name: name.into(),
+            visible: true,
+            open: true,
+        };
+        project.groups = vec![group("x"), group("y"), group("vide")];
+        let list = open(project, Path::new("/"));
+        let groups: Vec<_> = list.layers.iter().map(|layer| layer.group).collect();
+        assert_eq!(groups, [Some(100), Some(101), None, None]);
+        assert_eq!(list.groups.len(), 2);
+        assert!(list.layers.iter().all(|layer| layer.opacity == 100));
+    }
+
+    #[test]
+    fn looking_around_is_not_a_change() {
+        let mut list = list(&["a", "b"]);
+        list.wrap(0, 10, "groupe".into());
+        let saved = Project::content(&list);
+        list.set_open(10, false);
+        list.layers[1].state = LayerState::Missing;
+        assert_eq!(Project::content(&list), saved);
+        list.set_visible(1, false);
+        assert_ne!(Project::content(&list), saved);
+        list.set_visible(1, true);
+        assert_eq!(Project::content(&list), saved, "annulé à la main");
+        list.basemap = Some(Basemap::None);
+        assert_ne!(Project::content(&list), saved);
+    }
+}

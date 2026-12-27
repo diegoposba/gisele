@@ -100,7 +100,11 @@
           {#if item.color}
             <span class="color" style:background="rgb({item.color.join(' ')})"></span>
           {/if}
-          <span class="text">{item.text}</span>
+          <span class="text">
+            {item.text}
+            {#if item.detail}<span class="detail">{item.detail}</span>{/if}
+          </span>
+          {#if item.keys}<span class="detail">{item.keys}</span>{/if}
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}
           {#if item.choices}<span class="next"><Icon name="chevron-bas" size={14} /></span>{/if}
         </button>
@@ -159,6 +163,13 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .text .detail {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .color {

@@ -5,8 +5,12 @@ mod groups;
 mod layers;
 mod map_view;
 mod measure;
+mod project;
 mod selection;
+mod session;
 mod table;
+
+use std::path::PathBuf;
 
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
@@ -18,9 +22,13 @@ use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use selection::{Hit, Picked};
 use serde::Serialize;
+use session::{ProjectInfo, SavePrompt, Session};
 use table::{Rows, Seen, Survey};
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent};
+use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent, Wry};
 
+/// « Quitter » du menu macOS.
+const QUIT: &str = "quit";
 const OSM_COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 
 #[tauri::command]
@@ -52,8 +60,8 @@ fn reset_view(view: tauri::State<'_, MapView>) {
 }
 
 #[tauri::command]
-fn show_basemap(basemap: Basemap, view: tauri::State<'_, MapView>) {
-    view.send(Message::ShowBasemap(basemap));
+fn show_basemap(basemap: Basemap, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.show_basemap(&app, basemap);
 }
 
 /// Accorde la carte au thème affiché par la page.
@@ -296,15 +304,90 @@ fn search_crs(text: String) -> Vec<CrsInfo> {
     Crs::search(&text).into_iter().map(CrsInfo::from).collect()
 }
 
+/// Nom et état du projet en cours, pour l'interface qui arrive.
+#[tauri::command]
+fn project_info(app: AppHandle) -> ProjectInfo {
+    session::info(&app)
+}
+
+// Les commandes qui suivent, jusqu'à `open_dropped`, remplacent le projet en cours sans rien
+// demander : c'est à l'interface de proposer d'abord de l'enregistrer.
+
+#[tauri::command]
+fn new_project(app: AppHandle) {
+    session::start_new(&app);
+}
+
+#[tauri::command(async)]
+fn choose_project(title: String, filter: String, window: WebviewWindow) {
+    session::choose(&window, &title, &filter);
+}
+
+#[tauri::command(async)]
+fn open_recent(path: String, app: AppHandle) {
+    session::open_recent(&app, &path);
+}
+
+#[tauri::command(async)]
+fn open_dropped(app: AppHandle) {
+    session::open_dropped(&app);
+}
+
+/// Enregistre le projet. Faux si l'utilisateur renonce, ou si l'écriture échoue.
+#[tauri::command(async)]
+fn save_project(elsewhere: bool, prompt: SavePrompt, window: WebviewWindow) -> bool {
+    session::save(&window, elsewhere, &prompt)
+}
+
+/// Demande où se trouve le fichier d'une couche.
+#[tauri::command(async)]
+fn locate_file(id: u32, title: String, filter: String, window: WebviewWindow) {
+    session::locate(&window, id, &title, &filter);
+}
+
+#[tauri::command]
+fn set_title(title: String, window: WebviewWindow) -> Result<(), &'static str> {
+    window.set_title(&title).map_err(|_| "set_title")
+}
+
+/// Ferme la fenêtre sans plus rien demander.
+#[tauri::command]
+fn close_window(window: WebviewWindow) -> Result<(), &'static str> {
+    window.destroy().map_err(|_| "close_window")
+}
+
+/// Ce que l'on tient au-dessus de la fenêtre.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Hovering {
+    Layers,
+    Project,
+}
+
 /// Fichiers glissés sur la fenêtre. Rust les reçoit du système, la page n'a pas accès au disque.
+/// Un projet l'emporte sur les autres fichiers.
 fn drag_drop(app: &AppHandle, event: &DragDropEvent) {
+    let project = |paths: &[PathBuf]| {
+        let is_project = |path: &&PathBuf| {
+            let extension = path.extension().unwrap_or_default();
+            extension.eq_ignore_ascii_case(project::EXTENSION)
+        };
+        paths.iter().find(is_project).cloned()
+    };
     let hovering = match event {
-        DragDropEvent::Enter { paths, .. } => !paths.is_empty(),
+        DragDropEvent::Enter { paths, .. } if paths.is_empty() => None,
+        DragDropEvent::Enter { paths, .. } => Some(match project(paths) {
+            Some(_) => Hovering::Project,
+            None => Hovering::Layers,
+        }),
         DragDropEvent::Drop { paths, .. } => {
-            layers::open(app.clone(), paths.clone());
-            false
+            match project(paths) {
+                Some(path) => session::drop_project(app, path),
+                None => layers::open(app.clone(), paths.clone()),
+            }
+            None
         }
-        DragDropEvent::Leave => false,
+        DragDropEvent::Leave => None,
         _ => return,
     };
     let _ = app.emit("files-hovering", hovering);
@@ -357,14 +440,43 @@ fn open_osm_copyright() -> Result<(), &'static str> {
     tauri_plugin_opener::open_url(OSM_COPYRIGHT, None::<&str>).map_err(|_| "open_link")
 }
 
+/// Menu habituel de Tauri, sauf « Quitter » : il arrêterait Gisèle sans parler du projet modifié.
+/// Ici, il ferme la fenêtre, qui pose la question.
+fn mac_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    let Some(own) = items.first().and_then(MenuItemKind::as_submenu) else {
+        return Ok(menu);
+    };
+    let items = own.items()?;
+    if let Some(quit) = items.last().and_then(MenuItemKind::as_predefined_menuitem) {
+        let ours = MenuItemBuilder::with_id(QUIT, quit.text()?).accelerator("Cmd+Q");
+        own.remove(quit)?;
+        own.append(&ours.build(app)?)?;
+    }
+    Ok(menu)
+}
+
 fn main() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if cfg!(target_os = "macos") {
+        builder = builder.menu(mac_menu).on_menu_event(|app, event| {
+            if event.id() == QUIT
+                && let Some(window) = app.get_webview_window("main")
+            {
+                let _ = window.close();
+            }
+        });
+    }
+    builder
         .setup(|app| {
             let window = app
                 .get_webview_window("main")
                 .expect("fenêtre principale absente");
             let cache = app.path().app_cache_dir()?.join("tuiles").join("osm");
             let view = map_view::start(app.handle().clone(), window, cache);
+            let recents = app.path().app_data_dir()?.join("projets-recents.json");
+            app.manage(Session::new(recents));
             app.manage(view);
             app.manage(Layers::default());
             app.manage(Seen::default());
@@ -380,6 +492,12 @@ fn main() {
                 } => (*new_inner_size, *scale_factor),
                 WindowEvent::DragDrop(event) => {
                     return drag_drop(window.app_handle(), event);
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    if session::holds_window(window.app_handle()) {
+                        api.prevent_close();
+                    }
+                    return;
                 }
                 _ => return,
             };
@@ -431,6 +549,15 @@ fn main() {
             open_tables,
             crs_hints,
             search_crs,
+            project_info,
+            new_project,
+            choose_project,
+            open_recent,
+            open_dropped,
+            save_project,
+            locate_file,
+            set_title,
+            close_window,
             clock,
             measure_start,
             measure_stop,

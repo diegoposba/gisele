@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import { describeError, type LayerError } from './layers';
+  import { describeError, type FileError } from './layers';
   import { m } from './paraglide/messages.js';
 
   type Props = {
@@ -8,13 +8,13 @@
     backend: boolean;
     link: boolean;
     render: string | null;
-    layers: LayerError[];
+    files: FileError[];
     /** Hauteur couverte en bas de la fenêtre. */
     bottom: number;
     onclose: () => void;
-    oncloselayer: (error: LayerError) => void;
+    onclosefile: (error: FileError) => void;
   };
-  let { network, backend, link, render, layers, bottom, onclose, oncloselayer }: Props = $props();
+  let { network, backend, link, render, files, bottom, onclose, onclosefile }: Props = $props();
 </script>
 
 <div class="notices" data-passing style:bottom="{bottom}px">
@@ -38,10 +38,10 @@
         <button onclick={onclose}>{m.close()}</button>
       </p>
     {/if}
-    {#each layers as error (error)}
+    {#each files as error (error)}
       <p class="panel error">
         <Icon name="erreur" /><span>{describeError(error)}</span>
-        <button onclick={() => oncloselayer(error)}>{m.close()}</button>
+        <button onclick={() => onclosefile(error)}>{m.close()}</button>
       </p>
     {/each}
   </div>

@@ -8,11 +8,20 @@
     /** Un clic à côté ferme la fenêtre. */
     dismissable?: boolean;
     onclose: () => void;
+    /** Bouton qui ferme la fenêtre, « Annuler » par défaut. */
+    cancel?: string;
     children: Snippet;
-    /** Bouton qui valide, à droite d'« Annuler ». */
+    /** Bouton qui valide, à droite. */
     action?: Snippet;
   };
-  let { title, dismissable = true, onclose, children, action }: Props = $props();
+  let {
+    title,
+    dismissable = true,
+    onclose,
+    cancel = m.cancel(),
+    children,
+    action,
+  }: Props = $props();
   const id = $props.id();
 
   function show(dialog: HTMLDialogElement) {
@@ -47,7 +56,7 @@
     <h2 {id}>{title}</h2>
     {@render children()}
     <footer>
-      <button class="button" onclick={onclose}>{m.cancel()}</button>
+      <button class="button" onclick={onclose}>{cancel}</button>
       {@render action?.()}
     </footer>
   </div>

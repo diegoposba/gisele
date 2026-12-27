@@ -1,6 +1,6 @@
 <script lang="ts">
   import EyeButton from './EyeButton.svelte';
-  import { describeLayer, type Layer, type LayerGroup } from './layers';
+  import { describeLayer, isLost, type Layer, type LayerGroup } from './layers';
   import NameField from './NameField.svelte';
   import OpacityField from './OpacityField.svelte';
   import { m } from './paraglide/messages.js';
@@ -49,7 +49,7 @@
 </script>
 
 <li
-  class={{ selected, held, inside: group, concealed }}
+  class={{ selected, held, inside: group, concealed, lost: isLost(layer) }}
   style:transform={shift ? `translateY(${shift}px)` : undefined}
   oncontextmenu={contextmenu}
 >
@@ -133,6 +133,10 @@
   .concealed strong {
     color: var(--couleur-texte-2);
     font-weight: 400;
+  }
+
+  .lost .detail {
+    color: var(--couleur-alerte);
   }
 
   .concealed .stratum {
