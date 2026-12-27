@@ -5,7 +5,7 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::attributes::{Field, Value};
+use crate::attributes::{self, Page, Value};
 use crate::vector::ReadError;
 
 /// Au-delà, un nombre à virgule perdrait des chiffres.
@@ -22,6 +22,8 @@ pub struct Dbf {
     modified: Option<SystemTime>,
     /// Lignes supprimées, que la couche ne compte pas. Vide s'il n'y en a pas.
     deleted: Vec<bool>,
+    /// Ligne de chaque entité, si elle ne se déduit pas de son rang.
+    kept: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,7 +98,11 @@ impl Dbf {
             deleted.push(mark == *b"*");
             file.seek_relative(header.length as i64 - 1).ok()?;
         }
-        if !deleted.contains(&true) {
+        let mut kept = Vec::new();
+        if deleted.contains(&true) {
+            let rows = (0..).zip(&deleted).filter(|(_, deleted)| !**deleted);
+            kept.extend(rows.map(|(row, _)| row));
+        } else {
             deleted.clear();
         }
         let declared = fs::read(path.with_extension("cpg")).unwrap_or_default();
@@ -106,6 +112,7 @@ impl Dbf {
             header,
             modified: modified(path),
             deleted,
+            kept,
         })
     }
 
@@ -119,11 +126,10 @@ impl Dbf {
         if self.deleted.is_empty() {
             return Some(feature);
         }
-        let kept = (0..).zip(&self.deleted).filter(|(_, deleted)| !**deleted);
-        kept.map(|(row, _)| row).nth(feature)
+        self.kept.get(feature).copied()
     }
 
-    pub fn read(&self, feature: usize) -> Result<Vec<Field>, ReadError> {
+    pub fn page(&self, features: &[usize]) -> Result<Page, ReadError> {
         let open = |path: &Path| File::open(path).map_err(|_| ReadError::File);
         let mut file = open(&self.path.with_extension("dbf"))?;
         open(&self.path)?;
@@ -133,23 +139,32 @@ impl Dbf {
         if header != self.header || modified(&self.path) != self.modified {
             return Err(ReadError::Changed);
         }
-        let row = self.row(feature).ok_or(ReadError::Content)?;
-        if row >= header.count {
-            return Ok(Vec::new()); // table plus courte que le `.shp`
-        }
         let mut line = vec![0; header.length];
-        let place = header.start + row as u64 * header.length as u64;
-        file.seek(SeekFrom::Start(place))
-            .and_then(|_| file.read_exact(&mut line))
-            .map_err(|_| ReadError::Content)?;
-        let field = |column: &Column| Field {
+        let mut rows = Vec::with_capacity(features.len());
+        for feature in features {
+            let row = self.row(*feature).ok_or(ReadError::Content)?;
+            if row >= header.count {
+                rows.push(Vec::new()); // table plus courte que le `.shp`
+                continue;
+            }
+            let place = header.start + row as u64 * header.length as u64;
+            file.seek(SeekFrom::Start(place))
+                .and_then(|_| file.read_exact(&mut line))
+                .map_err(|_| ReadError::Content)?;
+            let value = |column: &Column| {
+                let bytes = &line[column.start..column.start + column.length];
+                self.value(column.kind, bytes)
+            };
+            rows.push(header.columns.iter().map(value).collect());
+        }
+        let column = |column: &Column| attributes::Column {
             name: self.encoding.decode(&column.name),
-            value: self.value(
-                column.kind,
-                &line[column.start..column.start + column.length],
-            ),
+            numeric: matches!(column.kind, b'N' | b'F'),
         };
-        Ok(header.columns.iter().map(field).collect())
+        Ok(Page {
+            columns: header.columns.iter().map(column).collect(),
+            rows,
+        })
     }
 
     fn value(&self, kind: u8, bytes: &[u8]) -> Value {
@@ -245,6 +260,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::attributes::Attributes;
 
     /// Shapefile d'essai. `columns` : nom, type et longueur. `rows` : lignes, dont le premier
     /// octet dit si elles sont supprimées.
@@ -281,8 +297,7 @@ mod tests {
     }
 
     fn values(dbf: &Dbf, feature: usize) -> Vec<Value> {
-        let fields = dbf.read(feature).unwrap().into_iter();
-        fields.map(|field| field.value).collect()
+        dbf.page(&[feature]).unwrap().rows.remove(0)
     }
 
     #[test]
@@ -303,11 +318,23 @@ mod tests {
         let rows = rows.map(|row| row.as_slice());
         let (_folder, path) = layer(&columns, &rows);
         let dbf = Dbf::open(&path).unwrap();
-        let names: Vec<_> = dbf.read(0).unwrap().into_iter().map(|f| f.name).collect();
+        let page = dbf.page(&[2, 0]).unwrap();
+        let columns: Vec<_> = (page.columns.iter())
+            .map(|column| (column.name.as_str(), column.numeric))
+            .collect();
+        let (texts, numbers) = (false, true);
         assert_eq!(
-            names,
-            ["NOM", "HABITANTS", "OUVERT", "DATE", "SIRET", "DIVERS"]
+            columns,
+            [
+                ("NOM", texts),
+                ("HABITANTS", numbers),
+                ("OUVERT", texts),
+                ("DATE", texts),
+                ("SIRET", numbers),
+                ("DIVERS", texts)
+            ]
         );
+        assert_eq!(page.rows, [values(&dbf, 2), values(&dbf, 0)]);
         let text = |text: &str| Value::Text(text.into());
         let other = Value::Binary { size: 2 };
         assert_eq!(
@@ -351,7 +378,8 @@ mod tests {
             let mut content = fs::read(&table).unwrap();
             content[29] = alphabet;
             fs::write(&table, content).unwrap();
-            let field = Dbf::open(&path).unwrap().read(0).unwrap().remove(0);
+            let attributes = Attributes::Dbf(Dbf::open(&path).unwrap());
+            let field = attributes.read(0).unwrap().remove(0);
             assert_eq!(field.value, Value::Text(field.name.clone()));
             field.name
         };
@@ -399,16 +427,20 @@ mod tests {
         fs::write(&table_path, table(&columns, &[b" 0", b" 7"])).unwrap();
         assert_eq!(values(&dbf, 1), [Value::Number(7.0)]);
         fs::write(&table_path, table(&columns, &[b" 7"])).unwrap();
-        assert_eq!(dbf.read(0), Err(ReadError::Changed), "ligne en moins");
+        assert_eq!(dbf.page(&[0]), Err(ReadError::Changed), "ligne en moins");
         fs::write(&table_path, table(&columns, &[b" 0", b" 7"])).unwrap();
-        assert!(dbf.read(0).is_ok());
+        assert!(dbf.page(&[0]).is_ok());
         let later = SystemTime::now() + std::time::Duration::from_secs(5);
         let mut shapes = File::options().append(true).open(&path).unwrap();
         shapes.write_all(b" ").unwrap();
         shapes.set_modified(later).unwrap();
-        assert_eq!(dbf.read(0), Err(ReadError::Changed), "géométries modifiées");
+        assert_eq!(
+            dbf.page(&[0]),
+            Err(ReadError::Changed),
+            "géométries modifiées"
+        );
         fs::remove_file(&table_path).unwrap();
-        assert_eq!(dbf.read(0), Err(ReadError::File));
+        assert_eq!(dbf.page(&[0]), Err(ReadError::File));
         assert_eq!(Dbf::open(&path), None);
         // Une table abîmée n'empêche pas d'ouvrir la couche.
         fs::write(&table_path, [3; 40]).unwrap();

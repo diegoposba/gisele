@@ -11,7 +11,7 @@ mod shapefile;
 pub mod vector;
 mod wkb;
 
-pub use attributes::{Attributes, Field, Value};
+pub use attributes::{Attributes, Column, Field, Page, Value};
 pub use cache::TileCache;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
 pub use loader::{TileEvent, TileLoader};

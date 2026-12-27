@@ -1,6 +1,8 @@
 //! Attributs des entités d'une couche. Ceux d'un GeoJSON restent en mémoire ; les autres sont
 //! relus dans le fichier au moment où on les demande, pour ne pas ralentir son ouverture.
 
+use std::collections::HashMap;
+
 use ::geojson::JsonObject;
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -18,6 +20,22 @@ const EXACT: u64 = 1 << 53;
 pub struct Field {
     pub name: String,
     pub value: Value,
+}
+
+/// Colonne d'une table d'attributs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Column {
+    pub name: String,
+    /// Elle ne contient que des nombres.
+    pub numeric: bool,
+}
+
+/// Quelques lignes d'une table d'attributs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Page {
+    pub columns: Vec<Column>,
+    /// Une valeur par colonne. Une ligne vide : le fichier ne dit rien de cette entité.
+    pub rows: Vec<Vec<Value>>,
 }
 
 /// L'interface reçoit la valeur seule, sans son type.
@@ -70,13 +88,33 @@ pub enum Attributes {
 }
 
 impl Attributes {
-    /// `feature` : rang de l'entité dans la couche.
+    /// Attributs d'une entité. `feature` : son rang dans la couche.
     pub fn read(&self, feature: usize) -> Result<Vec<Field>, ReadError> {
+        if let Self::Stored(stored) = self {
+            // Dans un GeoJSON, chaque entité a ses propres champs : seuls les siens comptent.
+            let fields = stored.read(feature)?.into_iter();
+            return Ok(fields.map(|(name, value)| Field { name, value }).collect());
+        }
+        let Page { columns, rows } = self.page(&[feature])?;
+        let fields = columns.into_iter().zip(rows.into_iter().flatten());
+        Ok(fields
+            .map(|(column, value)| Field {
+                name: column.name,
+                value,
+            })
+            .collect())
+    }
+
+    /// Lignes de plusieurs entités, dans l'ordre demandé.
+    pub fn page(&self, features: &[usize]) -> Result<Page, ReadError> {
         match self {
-            Self::None => Ok(Vec::new()),
-            Self::Stored(stored) => stored.read(feature),
-            Self::Dbf(dbf) => dbf.read(feature),
-            Self::Rows(rows) => rows.read(feature),
+            Self::None => Ok(Page {
+                rows: vec![Vec::new(); features.len()],
+                ..Page::default()
+            }),
+            Self::Stored(stored) => stored.page(features),
+            Self::Dbf(dbf) => dbf.page(features),
+            Self::Rows(rows) => rows.page(features),
         }
     }
 }
@@ -88,18 +126,61 @@ pub struct Stored {
     bytes: Vec<u8>,
     /// Où finit chaque entité.
     ends: Vec<usize>,
+    /// Champs rencontrés, par ordre d'apparition, et ce qu'on sait de leur type : rien tant
+    /// qu'ils sont vides.
+    names: Vec<(String, Option<bool>)>,
+    /// Place de chaque champ dans cette liste.
+    ranks: HashMap<String, usize>,
 }
 
 impl Stored {
     pub(crate) fn push(&mut self, fields: Option<&JsonObject>) -> Result<(), ReadError> {
         if let Some(fields) = fields.filter(|fields| !fields.is_empty()) {
+            for (name, value) in fields {
+                self.meet(name, value);
+            }
             serde_json::to_writer(&mut self.bytes, fields).map_err(|_| ReadError::Content)?;
         }
         self.ends.push(self.bytes.len());
         Ok(())
     }
 
-    fn read(&self, feature: usize) -> Result<Vec<Field>, ReadError> {
+    /// Retient un champ et son type.
+    fn meet(&mut self, name: &str, value: &Json) {
+        let rank = self.ranks.get(name).copied().unwrap_or_else(|| {
+            self.names.push((name.to_owned(), None));
+            self.ranks.insert(name.to_owned(), self.names.len() - 1);
+            self.names.len() - 1
+        });
+        if !value.is_null() {
+            let numeric = &mut self.names[rank].1;
+            *numeric = Some(numeric.unwrap_or(true) && value.is_number());
+        }
+    }
+
+    fn page(&self, features: &[usize]) -> Result<Page, ReadError> {
+        let names = self.names.iter();
+        let row = |feature: &usize| {
+            let mut row = vec![Value::Empty; self.names.len()];
+            for (name, value) in self.read(*feature)? {
+                if let Some(rank) = self.ranks.get(&name) {
+                    row[*rank] = value;
+                }
+            }
+            Ok(row)
+        };
+        Ok(Page {
+            columns: names
+                .map(|(name, numeric)| Column {
+                    name: name.clone(),
+                    numeric: *numeric == Some(true),
+                })
+                .collect(),
+            rows: features.iter().map(row).collect::<Result<_, ReadError>>()?,
+        })
+    }
+
+    fn read(&self, feature: usize) -> Result<Vec<(String, Value)>, ReadError> {
         let end = *self.ends.get(feature).ok_or(ReadError::Content)?;
         let start = feature.checked_sub(1).map_or(0, |last| self.ends[last]);
         if start == end {
@@ -107,11 +188,8 @@ impl Stored {
         }
         let fields: JsonObject =
             serde_json::from_slice(&self.bytes[start..end]).map_err(|_| ReadError::Content)?;
-        let field = |(name, value)| Field {
-            name,
-            value: Value::json(value),
-        };
-        Ok(fields.into_iter().map(field).collect())
+        let fields = fields.into_iter();
+        Ok(fields.map(|(name, v)| (name, Value::json(v))).collect())
     }
 }
 
@@ -139,5 +217,55 @@ mod tests {
         };
         let expected = r#"{"name":"nom","value":null}"#;
         assert_eq!(serde_json::to_string(&field).unwrap(), expected);
+        let column = Column {
+            name: "nom".into(),
+            numeric: false,
+        };
+        let expected = r#"{"name":"nom","numeric":false}"#;
+        assert_eq!(serde_json::to_string(&column).unwrap(), expected);
+    }
+
+    /// Dans un GeoJSON, deux entités n'ont pas toujours les mêmes champs.
+    #[test]
+    fn a_page_gathers_fields_that_differ_between_features() {
+        let mut stored = Stored::default();
+        let fields = [
+            r#"{"nom":"Apt","habitants":null}"#,
+            "{}",
+            r#"{"habitants":920,"code":"84010","nom":"Buoux"}"#,
+            r#"{"code":84011}"#,
+        ];
+        for fields in fields {
+            stored
+                .push(serde_json::from_str(fields).ok().as_ref())
+                .unwrap();
+        }
+        let attributes = Attributes::Stored(stored);
+        let page = attributes.page(&[2, 0, 1]).unwrap();
+        let columns: Vec<_> = (page.columns.iter())
+            .map(|column| (column.name.as_str(), column.numeric))
+            .collect();
+        // Un champ parfois écrit en texte n'est pas une colonne de nombres.
+        assert_eq!(
+            columns,
+            [("nom", false), ("habitants", true), ("code", false)]
+        );
+        let text = |text: &str| Value::Text(text.into());
+        assert_eq!(
+            page.rows,
+            [
+                vec![text("Buoux"), Value::Number(920.0), text("84010")],
+                vec![text("Apt"), Value::Empty, Value::Empty],
+                vec![Value::Empty; 3],
+            ]
+        );
+        assert_eq!(attributes.page(&[]).unwrap().columns.len(), 3);
+        // La fiche, elle, ne montre que les champs de l'entité.
+        assert_eq!(attributes.read(3).unwrap().len(), 1);
+        assert_eq!(attributes.page(&[4]), Err(ReadError::Content));
+        assert_eq!(
+            Attributes::None.page(&[0, 1]).unwrap().rows,
+            [Vec::new(), Vec::new()]
+        );
     }
 }
