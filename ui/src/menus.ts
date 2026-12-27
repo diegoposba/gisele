@@ -26,8 +26,6 @@ import {
 
 export type Item = {
   text: string;
-  /** Précision sous le texte. */
-  detail?: string;
   /** Raccourci du clavier. */
   keys?: string;
   icon?: string;
@@ -85,11 +83,13 @@ function onLayer(layer: Layer | undefined, run: (layer: Layer) => void) {
 
 /** Derniers projets. Aucun : l'entrée du menu est grisée. */
 function recents(): Group[] | undefined {
-  const items = project.recents.map(({ name, folder, path }) => ({
-    text: name,
-    detail: folder,
-    run: () => openRecent(path),
-  }));
+  const all = project.recents;
+  const items = all.map(({ name, folder, path }) => {
+    // Deux projets du même nom : leur dossier les distingue.
+    const twin = all.some((other) => other.path !== path && other.name === name);
+    const text = twin ? `${name} (${folder.split(/[\\/]/).at(-1)})` : name;
+    return { text, run: () => openRecent(path) };
+  });
   return items.length ? [{ items }] : undefined;
 }
 
@@ -100,6 +100,8 @@ export function mainMenus(context: Context): MenuContent[] {
       id: 'project',
       title: m.menu_project(),
       groups: [
+        // Page d'accueil avec les projets, souhait de Diego.
+        { items: [later(m.project_home())] },
         {
           items: [
             { text: m.project_new(), keys: keyName('N'), run: newProject },
@@ -117,8 +119,6 @@ export function mainMenus(context: Context): MenuContent[] {
             },
           ],
         },
-        // Page d'accueil avec les projets, souhait de Diego.
-        { items: [later(m.project_home())] },
       ],
     },
     {

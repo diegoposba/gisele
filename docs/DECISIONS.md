@@ -274,8 +274,8 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Un fichier introuvable n'empêche pas d'ouvrir le reste. Ses couches gardent leur place, leur nom et leur symbologie. Une fenêtre les liste : on montre le nouvel emplacement de l'un, et Gisèle cherche les autres là où ils seraient si tout le dossier avait bougé, puis à côté de ce fichier. La même recherche se lance plus tard, au clic droit sur la couche.
   - Le nom du projet est dans le titre de la fenêtre, avec une étoile s'il a changé. Avant de le quitter, Gisèle demande : Enregistrer, Ne pas enregistrer ou Annuler. Bouger la carte ou replier un groupe n'est pas un changement.
   - « A changé » se décide en comparant la carte à ce qui est enregistré, sans drapeau à tenir à jour : revenir en arrière à la main efface l'étoile.
-  - Menu Projet et clavier : Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Maj+S (Cmd sur Mac). Un `.gisele` déposé sur la fenêtre s'ouvre aussi. Les cinq derniers projets sont dans le menu : choix de Diego.
-  - « Fermer » laisse sa place à « Origine » (Home en anglais), grisé : une page d'accueil avec les projets viendra plus tard. Demande de Diego.
+  - Menu Projet et clavier : Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Maj+S (Cmd sur Mac). Un `.gisele` déposé sur la fenêtre s'ouvre aussi. Les cinq derniers projets sont dans le menu, par leur nom seul ; le dossier ne s'ajoute que si deux projets portent le même. Choix de Diego.
+  - « Fermer » laisse sa place à « Accueil », en tête du menu et grisé : une page d'accueil avec les projets viendra plus tard. Demande de Diego.
   - Le fichier porte un numéro de version. Une rubrique ajoutée plus tard reçoit une valeur par défaut, un projet plus récent que Gisèle est refusé avec un message clair. Un test garde un projet de la version 1, qui doit toujours s'ouvrir.
   - L'enregistrement passe par un brouillon, renommé à la fin : une coupure ne peut pas abîmer le projet déjà enregistré.
   - Aucune bibliothèque de plus.
