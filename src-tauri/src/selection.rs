@@ -11,7 +11,7 @@ use gisele_io::Field;
 use gisele_render::LayerMesh;
 use serde::Serialize;
 
-use crate::layers::{LayerInfo, LayerList, Layers, guard, prepare};
+use crate::layers::{LayerInfo, LayerList, LayerState, Layers, guard, prepare};
 use crate::map_view::{Focus, MapView, Message};
 
 /// Couleurs de `design/tokens.css`, `selection` et `selection-contour`, dans les deux thèmes.
@@ -60,8 +60,9 @@ impl LayerList {
         let spot = Spot::new(camera, view, position);
         let mut hits = Vec::new();
         for (layer, placed) in self.layers.iter().zip(self.placed()).rev() {
-            // Une autre projection : la couche est en train d'être replacée.
-            let ready = layer.index.projection == camera.projection;
+            // Une couche en train d'être replacée n'est plus là où on la voit.
+            let ready =
+                layer.state == LayerState::Ready && layer.index.projection == camera.projection;
             let (true, Some(crs)) = (placed.is_seen() && ready, Crs::from_code(layer.crs)) else {
                 continue;
             };

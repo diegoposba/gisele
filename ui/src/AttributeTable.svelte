@@ -53,6 +53,8 @@
   const layerId = $derived(layer?.id);
   /** Où en est la lecture de la couche : la table se remplit quand elle finit. */
   const reading = $derived(layer?.state);
+  /** Le fichier a été relu : ses entités ont pu changer. */
+  const edition = $derived(layer?.edition);
   /** Une seule couche, déjà montrée : il n'y a rien à choisir. */
   const pickable = $derived(choices.some(({ items }) => items.some((item) => !item.checked)));
   const chosen = $derived(
@@ -92,7 +94,7 @@
   }
 
   $effect(() => {
-    void [layerId, reading, table.onlySeen];
+    void [layerId, reading, edition, table.onlySeen];
     untrack(() => void refresh());
   });
 

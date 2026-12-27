@@ -10,8 +10,13 @@
 
   let { layer }: { layer: Layer } = $props();
 
-  // Seul ce panneau change l'aspect : attendre la réponse de Rust ferait reculer les curseurs.
-  let style = $state.raw(untrack(() => layer.style));
+  const edition = $derived(layer.edition);
+  // Attendre la réponse de Rust ferait reculer les curseurs : elle ne compte que si l'aspect change
+  // autrement, quand on annule par exemple.
+  let style = $derived.by(() => {
+    void edition;
+    return untrack(() => layer.style);
+  });
   /** Couleur dont le choix est déplié. */
   let open = $state<ColorKey | null>(null);
   const sections = $derived(sectionsFor(layer.kind));

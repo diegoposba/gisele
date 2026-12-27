@@ -65,7 +65,8 @@ pub enum Message {
         basemap: Option<Basemap>,
         view: Option<View>,
     },
-    ShowBasemap(Basemap),
+    /// `None` : celui du thème.
+    ShowBasemap(Option<Basemap>),
     /// Thème de l'interface : la carte le suit.
     SetDark(bool),
     /// Rotation et inclinaison à la souris, en pixels, autour d'un point de l'écran.
@@ -103,7 +104,8 @@ pub enum Message {
         style: LayerStyle,
         mesh: LayerMesh,
     },
-    /// Une couche a changé de système de coordonnées : ses géométries sont placées autrement.
+    /// Une couche déjà là a d'autres géométries : son fichier a été relu, ou elles sont placées
+    /// autrement.
     ReplaceLayer {
         id: u32,
         mesh: LayerMesh,
@@ -114,7 +116,7 @@ pub enum Message {
         projection: Projection,
         meshes: Vec<(Vec<u32>, LayerMesh)>,
     },
-    /// Copie une couche, juste au-dessus d'elle.
+    /// Copie une couche, juste au-dessus d'elle. Une copie déjà là prend seulement ses géométries.
     DuplicateLayer {
         id: u32,
         copy: u32,
@@ -402,6 +404,13 @@ impl MapState {
         }
     }
 
+    /// Oublie l'entité choisie si elle vient de cette couche.
+    fn unselect_in(&mut self, layer: u32, upload: &mut impl FnMut(Upload)) {
+        if self.selection.as_ref().is_some_and(|s| s.layer == layer) {
+            self.unselect(upload);
+        }
+    }
+
     /// Où accrocher la fiche de l'entité choisie.
     fn anchor(&mut self) -> Option<Anchor> {
         let center = self.camera.center[0];
@@ -533,7 +542,7 @@ impl MapState {
                 });
                 self.camera.constrain(self.view);
             }
-            Message::ShowBasemap(basemap) => self.chosen_basemap = Some(basemap),
+            Message::ShowBasemap(basemap) => self.chosen_basemap = basemap,
             Message::SetDark(dark) => self.dark = dark,
             Message::Turn { dx, dy, anchor, at } => {
                 self.gestures.extend(at);
@@ -621,9 +630,7 @@ impl MapState {
                 upload(Upload::Layer(id, mesh));
             }
             Message::ReplaceLayer { id, mesh } => {
-                if self.selection.as_ref().is_some_and(|s| s.layer == id) {
-                    self.unselect(&mut upload);
-                }
+                self.unselect_in(id, &mut upload);
                 self.replace(id, mesh, &mut upload);
             }
             Message::SetProjection { projection, meshes } => {
@@ -648,7 +655,11 @@ impl MapState {
                 if let Some(rank) = self.layers.iter().position(|l| l.drawn.id == id) {
                     let mut layer = self.layers[rank];
                     layer.drawn.id = copy;
-                    self.layers.insert(rank + 1, layer);
+                    match self.layers.iter_mut().find(|l| l.drawn.id == copy) {
+                        Some(there) => there.bounds = layer.bounds,
+                        None => self.layers.insert(rank + 1, layer),
+                    }
+                    self.unselect_in(copy, &mut upload);
                     upload(Upload::DuplicateLayer { id, copy });
                 }
             }
@@ -980,6 +991,25 @@ mod tests {
             [(0, 0), (2, 0), (1, 1)],
             "copie sur l'original"
         );
+
+        // Le fichier est relu : la couche et sa copie, déjà là, changent de géométries.
+        let far = VectorData {
+            points: vec![[-61.5, 16.2]],
+            ..VectorData::default()
+        };
+        let mesh = mesh(&far, Projection::WebMercator);
+        let bounds = mesh.bounds;
+        let mut count = 0;
+        for message in [
+            Message::ReplaceLayer { id: 0, mesh },
+            Message::DuplicateLayer { id: 0, copy: 2 },
+        ] {
+            map.apply(message, |_| count += 1);
+        }
+        assert_eq!(count, 2);
+        assert_eq!(drawn(&map), [(0, 0), (2, 0), (1, 1)]);
+        let moved = |id| map.layers.iter().find(|l| l.drawn.id == id).unwrap().bounds == bounds;
+        assert_eq!([0, 2, 1].map(moved), [true, true, false]);
 
         // Vrai si la carte doit être redessinée.
         let arrange = |map: &mut MapState, places: [(u32, bool, u8); 3]| {

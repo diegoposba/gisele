@@ -1,0 +1,400 @@
+//! Annuler et rétablir. Chaque action garde la liste telle qu'elle était avant elle, sans les
+//! données des couches : une couche retirée se relit dans son fichier.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::layers::{LayerInfo, LayerList, LayerState};
+use crate::project::Project;
+
+/// Actions que l'on peut annuler, au plus.
+const MOST: usize = 100;
+/// Un réglage repris après une pause plus longue est une autre action.
+const PAUSE: Duration = Duration::from_millis(800);
+
+/// Changements qui se suivent et ne font qu'une action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Series {
+    /// Curseur ou couleur d'une couche, tant que la main bouge.
+    Opacity(u32),
+    Style(u32),
+    /// Fichiers ouverts ensemble : numéro du travail qui les lit.
+    Opening(u32),
+}
+
+/// Ce que l'interface en sait.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Reach {
+    pub undo: bool,
+    pub redo: bool,
+}
+
+#[derive(Default)]
+pub struct History {
+    past: Vec<LayerList>,
+    future: Vec<LayerList>,
+    /// Dernière action, si la suivante peut la prolonger.
+    last: Option<(Series, Instant)>,
+}
+
+/// La liste, sans les données des couches ni ce qui ne s'annule pas.
+fn light(list: &LayerList) -> LayerList {
+    let layers = list.layers.iter().map(|layer| LayerInfo {
+        data: Arc::default(),
+        attributes: Arc::default(),
+        index: Arc::default(),
+        ..layer.clone()
+    });
+    LayerList {
+        layers: layers.collect(),
+        groups: list.groups.clone(),
+        wanted: list.wanted,
+        basemap: list.basemap,
+        ..LayerList::default()
+    }
+}
+
+impl History {
+    /// Fait une action. Elle ne compte que si elle change ce qu'un projet enregistre : replier un
+    /// groupe ne s'annule pas.
+    pub fn record<T>(
+        &mut self,
+        list: &mut LayerList,
+        series: Option<Series>,
+        at: Instant,
+        change: impl FnOnce(&mut LayerList) -> T,
+    ) -> T {
+        let before = light(list);
+        let result = change(list);
+        if Project::content(&before) == Project::content(list) {
+            return result;
+        }
+        let follows = self.last.is_some_and(|(last, time)| {
+            let paused = !matches!(last, Series::Opening(_)) && at - time > PAUSE;
+            Some(last) == series && !paused
+        });
+        self.last = series.map(|series| (series, at));
+        self.future.clear();
+        if !follows {
+            self.past.push(before);
+            if self.past.len() > MOST {
+                self.past.remove(0);
+            }
+        }
+        result
+    }
+
+    /// Contenu à retrouver, en arrière ou en avant.
+    pub fn step(&mut self, back: bool, now: &LayerList) -> Option<LayerList> {
+        self.last = None;
+        let (from, to) = if back {
+            (&mut self.past, &mut self.future)
+        } else {
+            (&mut self.future, &mut self.past)
+        };
+        let current = Project::content(now);
+        while let Some(found) = from.pop() {
+            // Un curseur revenu à son point de départ n'a rien changé.
+            if Project::content(&found) != current {
+                to.push(light(now));
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn reach(&self) -> Reach {
+        Reach {
+            undo: !self.past.is_empty(),
+            redo: !self.future.is_empty(),
+        }
+    }
+}
+
+/// Ce que la carte doit faire pour suivre un retour.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Followup {
+    /// Couches revenues dont une copie est déjà sur la carte : la copie, puis la couche.
+    pub copies: Vec<(u32, u32)>,
+    pub removed: Vec<u32>,
+}
+
+/// Une couche telle qu'elle était, avec les données de `source`.
+fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
+    LayerInfo {
+        id: then.id,
+        name: then.name,
+        style: then.style,
+        first_style: then.first_style,
+        visible: then.visible,
+        opacity: then.opacity,
+        group: then.group,
+        // Les réglages affichés sont à relire.
+        edition: source.edition + 1,
+        ..source.clone()
+    }
+}
+
+impl LayerList {
+    /// Revient à un contenu gardé par l'historique. Les couches encore là gardent leurs données ;
+    /// les autres, et celles qui changent de système de coordonnées, attendent leur fichier.
+    pub fn restore(&mut self, then: LayerList) -> Followup {
+        let mut follow = Followup::default();
+        let now = std::mem::take(&mut self.layers);
+        for then in then.layers {
+            let layer = if let Some(layer) = now.iter().find(|layer| layer.id == then.id) {
+                let (crs, declared) = (then.crs, then.declared);
+                let mut layer = dress(layer, then);
+                // Relu entre-temps dans un autre système, le fichier a raison.
+                if layer.crs != crs && layer.declared == declared {
+                    layer.crs = crs;
+                    if layer.state == LayerState::Ready {
+                        layer.state = LayerState::Loading;
+                    }
+                }
+                layer
+            } else {
+                let twin = now.iter().find(|layer| {
+                    layer.state == LayerState::Ready
+                        && layer.source == then.source
+                        && layer.crs == then.crs
+                });
+                if let Some(twin) = twin {
+                    follow.copies.push((twin.id, then.id));
+                    dress(twin, then)
+                } else {
+                    LayerInfo {
+                        state: LayerState::Loading,
+                        ..then
+                    }
+                }
+            };
+            self.layers.push(layer);
+        }
+        let gone = now.iter().map(|layer| layer.id);
+        follow.removed = gone.filter(|id| self.rank(*id).is_none()).collect();
+        // Déplier un groupe ne s'annule pas.
+        let open = |id| self.groups.iter().find(|g| g.id == id).map(|g| g.open);
+        let groups = then.groups.into_iter().map(|mut group| {
+            group.open = open(group.id).unwrap_or(group.open);
+            group
+        });
+        self.groups = groups.collect();
+        self.wanted = then.wanted;
+        self.basemap = then.basemap;
+        follow
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gisele_core::layer::VectorData;
+    use gisele_core::projection::Projection;
+    use gisele_core::style::LayerStyle;
+
+    use super::*;
+    use crate::layers::tests::list;
+    use crate::map_view::Basemap;
+
+    /// Une liste, son histoire et une horloge.
+    struct Desk {
+        list: LayerList,
+        history: History,
+        now: Instant,
+    }
+
+    impl Desk {
+        fn new(names: &[&str]) -> Self {
+            Self {
+                list: list(names),
+                history: History::default(),
+                now: Instant::now(),
+            }
+        }
+
+        /// Une action, `wait` millisecondes après la précédente.
+        fn act(&mut self, wait: u64, series: Option<Series>, change: impl FnOnce(&mut LayerList)) {
+            self.now += Duration::from_millis(wait);
+            (self.history).record(&mut self.list, series, self.now, change);
+        }
+
+        fn go(&mut self, back: bool) -> Option<Followup> {
+            let then = self.history.step(back, &self.list)?;
+            Some(self.list.restore(then))
+        }
+
+        fn names(&self) -> Vec<&str> {
+            self.list.layers.iter().map(|l| l.name.as_str()).collect()
+        }
+    }
+
+    #[test]
+    fn several_actions_are_undone_then_redone() {
+        let mut desk = Desk::new(&["a", "b"]);
+        assert!(desk.go(true).is_none());
+        desk.act(0, None, |list| list.rename(0, "routes"));
+        desk.act(0, None, |list| list.move_layer(0, None, 1));
+        desk.act(0, None, |list| list.set_visible(1, false));
+        desk.act(0, None, |list| list.wanted = Projection::Lambert93);
+        desk.act(0, None, |list| list.basemap = Some(Basemap::None));
+        assert_eq!(desk.go(true), Some(Followup::default()));
+        assert_eq!(desk.list.basemap, None);
+        desk.go(true);
+        assert_eq!(desk.list.wanted, Projection::default());
+        desk.go(true);
+        assert!(desk.list.layers[0].visible);
+        assert_eq!(desk.names(), ["b", "routes"]);
+        desk.go(true);
+        assert_eq!(desk.names(), ["routes", "b"]);
+        desk.go(true);
+        assert_eq!(desk.names(), ["a", "b"]);
+        assert!(desk.go(true).is_none());
+        let reach = |undo, redo| Reach { undo, redo };
+        assert_eq!(desk.history.reach(), reach(false, true));
+
+        for _ in 0..5 {
+            desk.go(false);
+        }
+        assert_eq!(desk.names(), ["b", "routes"]);
+        assert!(!desk.list.layers[0].visible);
+        assert_eq!(desk.list.basemap, Some(Basemap::None));
+        assert_eq!(desk.history.reach(), reach(true, false));
+
+        // Une nouvelle action efface ce qui restait à rétablir.
+        desk.go(true);
+        desk.act(0, None, |list| list.rename(1, "bourgs"));
+        assert_eq!(desk.history.reach(), reach(true, false));
+    }
+
+    #[test]
+    fn a_moving_slider_is_one_action() {
+        let mut desk = Desk::new(&["a", "b"]);
+        let opacity = |id, wait, value| {
+            move |desk: &mut Desk| {
+                let series = Some(Series::Opacity(id));
+                desk.act(wait, series, |list| list.set_opacity(id, value));
+            }
+        };
+        for value in [90, 70, 40] {
+            opacity(0, 300, value)(&mut desk);
+        }
+        opacity(1, 100, 50)(&mut desk);
+        opacity(1, 2000, 20)(&mut desk);
+        let mut seen = Vec::new();
+        while desk.go(true).is_some() {
+            seen.push([0, 1].map(|rank| desk.list.layers[rank].opacity));
+        }
+        assert_eq!(seen, [[40, 50], [40, 100], [100, 100]]);
+
+        // Revenu à son point de départ, le curseur n'a rien changé.
+        desk.act(0, None, |list| list.rename(0, "routes"));
+        for value in [60, 100] {
+            opacity(0, 100, value)(&mut desk);
+        }
+        desk.go(true);
+        assert_eq!(desk.names(), ["a", "b"]);
+    }
+
+    #[test]
+    fn what_changes_nothing_is_not_an_action() {
+        let mut desk = Desk::new(&["a", "b"]);
+        desk.act(0, None, |list| assert!(list.wrap(0, 9, "groupe".into())));
+        desk.go(true);
+        desk.act(0, None, |list| list.rename(1, "  "));
+        desk.act(0, None, |list| list.set_visible(1, true));
+        assert!(desk.history.reach().redo, "rien n'est effacé");
+        desk.go(false);
+        desk.act(0, None, |list| list.set_open(9, false));
+        desk.act(0, None, |list| list.rename(9, "limites"));
+        desk.go(true);
+        let group = &desk.list.groups[0];
+        assert_eq!((group.name.as_str(), group.open), ("groupe", false));
+    }
+
+    #[test]
+    fn files_opened_together_leave_together() {
+        let mut desk = Desk::new(&["a"]);
+        let more = list(&["a", "b", "c"]).layers;
+        for layer in &more[1..] {
+            let layer = layer.clone();
+            desk.act(9000, Some(Series::Opening(4)), |list| {
+                list.layers.push(layer);
+            });
+        }
+        let follow = desk.go(true).unwrap();
+        assert_eq!(follow.removed, [1, 2]);
+        assert_eq!(desk.names(), ["a"]);
+        // Rétablies, elles se relisent.
+        assert_eq!(desk.go(false), Some(Followup::default()));
+        let states: Vec<_> = desk.list.layers.iter().map(|l| l.state).collect();
+        use LayerState::{Loading, Ready};
+        assert_eq!(states, [Ready, Loading, Loading]);
+    }
+
+    #[test]
+    fn a_removed_layer_comes_back_as_it_was() {
+        let mut desk = Desk::new(&["a", "b", "c"]);
+        let data = Arc::new(VectorData {
+            features: 3,
+            ..VectorData::default()
+        });
+        for layer in &mut desk.list.layers {
+            layer.data = data.clone();
+        }
+        let style = LayerStyle::new([1, 2, 3]);
+        desk.act(0, None, |list| assert!(list.wrap(1, 9, "groupe".into())));
+        desk.act(0, None, |list| list.set_style(1, style));
+        desk.act(0, None, |list| assert_eq!(list.remove(1), [1]));
+        assert!(desk.list.groups.is_empty());
+        desk.go(true);
+        assert_eq!(desk.names(), ["a", "b", "c"]);
+        let layer = &desk.list.layers[1];
+        assert_eq!((layer.style, layer.group), (style, Some(9)));
+        assert_eq!(layer.state, LayerState::Loading);
+        assert!(!layer.is_drawn(), "l'historique ne garde pas les données");
+        assert!(Arc::ptr_eq(&desk.list.layers[0].data, &data));
+
+        // Une copie encore là évite de relire le fichier.
+        desk.act(0, None, |list| {
+            assert!(list.duplicate(0, 20, "copie".into()));
+        });
+        desk.act(0, None, |list| assert_eq!(list.remove(0), [0]));
+        assert_eq!(desk.go(true).unwrap().copies, [(20, 0)]);
+        assert_eq!(desk.names(), ["a", "copie", "b", "c"]);
+        assert!(Arc::ptr_eq(&desk.list.layers[0].data, &data));
+    }
+
+    #[test]
+    fn a_coordinate_system_is_undone_unless_the_file_changed() {
+        let mut desk = Desk::new(&["a"]);
+        desk.list.layers[0].declared = Some(2154);
+        desk.act(0, None, |list| list.layers[0].crs = 3857);
+        desk.go(true);
+        let layer = &mut desk.list.layers[0];
+        assert_eq!((layer.crs, layer.state), (2154, LayerState::Loading));
+        layer.state = LayerState::Ready;
+        desk.go(false);
+        // Le fichier, relu, annonce maintenant un autre système.
+        let layer = &mut desk.list.layers[0];
+        layer.state = LayerState::Ready;
+        (layer.crs, layer.declared) = (4326, Some(4326));
+        desk.go(true);
+        let layer = &desk.list.layers[0];
+        assert_eq!((layer.crs, layer.state), (4326, LayerState::Ready));
+    }
+
+    #[test]
+    fn old_actions_are_forgotten() {
+        let mut desk = Desk::new(&["a"]);
+        for n in 0..MOST + 5 {
+            desk.act(0, None, |list| list.rename(0, &n.to_string()));
+        }
+        let mut count = 0;
+        while desk.go(true).is_some() {
+            count += 1;
+        }
+        assert_eq!((count, desk.names()), (MOST, vec!["4"]));
+    }
+}

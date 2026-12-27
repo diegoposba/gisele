@@ -1,17 +1,21 @@
 // Contenu des menus et de la barre de raccourcis, choisi par Diego (docs/DECISIONS.md, D015).
 // Une fonction qui n'existe pas encore est grisée : on voit déjà où elle sera.
 import type { Rgb } from './color';
-import { keyName } from './keys';
+import { keyName, REDO_KEY, REFRESH_KEY } from './keys';
 import {
   chooseLayers,
   isLost,
   joinGroup,
   moveLayer,
+  redo,
+  refreshLayers,
   removeLayer,
   showLayer,
+  undo,
   ungroup,
   type Layer,
   type LayerGroup,
+  type LayerList,
 } from './layers';
 import { show3d, showLayers, zoomCenter } from './map';
 import { m } from './paraglide/messages.js';
@@ -50,6 +54,9 @@ export type Shortcut = Item & { icon: string; groups?: Group[] };
 export type Context = {
   layers: Layer[];
   groups: LayerGroup[];
+  history: LayerList['history'];
+  /** Des fichiers sont en train d'être lus. */
+  loading: boolean;
   selected: Layer | undefined;
   is3d: boolean;
   layersOpen: boolean;
@@ -299,7 +306,8 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
 }
 
 /** Les 11 emplacements de la barre, dans l'ordre. */
-export function shortcuts({ tableOpen, toggleTable }: Context): Shortcut[] {
+export function shortcuts(context: Context): Shortcut[] {
+  const { layers, history, loading, tableOpen, toggleTable } = context;
   const choice = (text: string, icon: string, items: Item[]): Shortcut => ({
     text,
     icon,
@@ -336,8 +344,23 @@ export function shortcuts({ tableOpen, toggleTable }: Context): Shortcut[] {
       later(m.dashboard_histogram(), 'dashboard-histogramme'),
       later(m.dashboard_lines(), 'dashboard-courbe'),
     ]),
-    { ...later(m.go_back()), icon: 'annuler' },
-    { ...later(m.go_forward()), icon: 'retablir' },
-    { ...later(m.refresh()), icon: 'actualiser' },
+    {
+      text: m.undo(),
+      keys: keyName('Z'),
+      icon: 'annuler',
+      run: history.undo ? undo : undefined,
+    },
+    {
+      text: m.redo(),
+      keys: REDO_KEY,
+      icon: 'retablir',
+      run: history.redo ? redo : undefined,
+    },
+    {
+      text: m.refresh(),
+      keys: REFRESH_KEY,
+      icon: 'actualiser',
+      run: layers.length && !loading ? refreshLayers : undefined,
+    },
   ];
 }
