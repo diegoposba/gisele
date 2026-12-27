@@ -39,10 +39,12 @@ export type Context = {
   is3d: boolean;
   layersOpen: boolean;
   styleOpen: boolean;
+  tableOpen: boolean;
   preferencesOpen: boolean;
   shortcutsPinned: boolean;
   toggleLayers: () => void;
   toggleStyle: () => void;
+  toggleTable: () => void;
   togglePreferences: () => void;
   togglePin: () => void;
   duplicate: (layer: Layer) => void;
@@ -50,6 +52,7 @@ export type Context = {
   /** Crée un groupe autour d'une couche, et demande son nom. */
   wrap: (layer: Layer) => void;
   openStyle: (layer: Layer) => void;
+  openTable: (layer: Layer) => void;
   chooseMapCrs: () => void;
   chooseLayerCrs: (layer: Layer) => void;
 };
@@ -112,7 +115,7 @@ export function mainMenus(context: Context): MenuContent[] {
         {
           items: [
             { text: m.layer_style(), run: onLayer(selected, context.openStyle) },
-            later(m.layer_table()),
+            { text: m.layer_table(), run: onLayer(selected, context.openTable) },
           ],
         },
         { items: [{ text: m.layer_crs_menu(), run: onLayer(selected, context.chooseLayerCrs) }] },
@@ -126,6 +129,7 @@ export function mainMenus(context: Context): MenuContent[] {
           items: [
             { text: m.layers_title(), checked: context.layersOpen, run: context.toggleLayers },
             { text: m.layer_style(), checked: context.styleOpen, run: context.toggleStyle },
+            { text: m.tool_table(), checked: context.tableOpen, run: context.toggleTable },
             later(m.toolbox_title()),
             {
               text: m.shortcuts_pin(),
@@ -194,7 +198,7 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
 
 /** Menu du clic droit sur une couche. */
 export function layerMenu(layer: Layer, context: Context): Group[] {
-  const { duplicate, rename, openStyle, chooseLayerCrs } = context;
+  const { duplicate, rename, openStyle, openTable, chooseLayerCrs } = context;
   return [
     {
       items: [
@@ -205,7 +209,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     {
       items: [
         { text: m.layer_style(), run: () => openStyle(layer) },
-        later(m.layer_table()),
+        { text: m.layer_table(), run: () => openTable(layer) },
         { text: m.layer_crs(), run: () => chooseLayerCrs(layer) },
       ],
     },
@@ -223,7 +227,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
 }
 
 /** Les 11 emplacements de la barre, dans l'ordre. */
-export function shortcuts(): Shortcut[] {
+export function shortcuts({ tableOpen, toggleTable }: Context): Shortcut[] {
   const choice = (text: string, icon: string, items: Item[]): Shortcut => ({
     text,
     icon,
@@ -242,7 +246,7 @@ export function shortcuts(): Shortcut[] {
     ]),
     { ...later(m.toolbox_title()), icon: 'toolbox' },
     choice(m.tool_table(), 'table', [
-      later(m.tool_table(), 'table'),
+      { text: m.tool_table(), icon: 'table', checked: tableOpen, run: toggleTable },
       later(m.table_selected(), 'table-selection'),
     ]),
     choice(m.tool_draw(), 'dessin', [

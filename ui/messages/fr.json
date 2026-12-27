@@ -210,7 +210,19 @@
   "feature_no_fields": "Cette entité n’a pas d’attribut.",
   "feature_error_file": "Attributs indisponibles : le fichier est introuvable ou occupé par un autre logiciel.",
   "feature_error_changed": "Le fichier a été modifié depuis son ouverture. Rouvrez-le pour lire les attributs.",
-  "feature_error_content": "Les attributs de cette entité sont illisibles.",
+  "feature_error_content": "Ces attributs sont illisibles.",
   "yes": "oui",
-  "no": "non"
+  "no": "non",
+  "table_label": "Attributs de la couche « {layer} »",
+  "table_scope": "Entités de la table",
+  "table_scope_hint": "« Visibles » garde seulement les entités qui se voient sur la carte",
+  "table_all": "Toutes",
+  "table_seen": "Visibles",
+  "table_seen_count": "Visibles : {seen} sur {all}",
+  "table_none_seen": "Aucune entité de cette couche n’est visible sur la carte.",
+  "table_enlarge": "Agrandir",
+  "table_reduce": "Réduire",
+  "table_height": "Hauteur de la table",
+  "table_no_layer": "Choisissez une couche dans la liste pour voir ses attributs.",
+  "table_no_fields": "Les entités de cette couche n’ont pas d’attribut."
 }

@@ -10,14 +10,26 @@ const FIT_MARGIN = 40;
 const PANEL_WIDTH = 336;
 /** Ce que la barre d'état couvre en bas. */
 export const COVERED_BOTTOM = 29;
+/** Une bande de carte plus étroite, comme entre deux panneaux, ne montre rien d'utile. */
+const LEAST_ZONE = 20;
+
+/** Zone de la fenêtre, en pixels : gauche, haut, droite, bas. */
+export type Zone = [number, number, number, number];
 
 let coveredLeft = PANEL_WIDTH;
 let coveredRight = 0;
+/** Place de la table d'attributs. */
+let table: Zone | null = null;
 
 /** À appeler quand un panneau s'ouvre ou se ferme : le centre de la carte visible change. */
-export function setPanels(left: boolean, right: boolean) {
+export function setPanels(left: boolean, right: boolean, place: Zone | null) {
   coveredLeft = left ? PANEL_WIDTH : 0;
   coveredRight = right ? PANEL_WIDTH : 0;
+  table = place;
+}
+
+function bottom(): number {
+  return table ? table[1] : window.innerHeight - COVERED_BOTTOM;
 }
 
 let gesture = { dx: 0, dy: 0, zoom: 0, x: 0, y: 0 };
@@ -68,10 +80,7 @@ export function flush() {
 
 /** Centre de la partie visible de la carte, entre les panneaux. */
 function visibleCenter(): [number, number] {
-  return [
-    (coveredLeft + window.innerWidth - coveredRight) / 2,
-    (PANEL_TOP + window.innerHeight - COVERED_BOTTOM) / 2,
-  ];
+  return [(coveredLeft + window.innerWidth - coveredRight) / 2, (PANEL_TOP + bottom()) / 2];
 }
 
 /** Déplace la carte de `dx`, `dy` pixels ; `x`, `y` : position de la souris après ce déplacement. */
@@ -142,13 +151,43 @@ export function showBasemap(basemap: BasemapId) {
   void invoke('show_basemap', { basemap });
 }
 
-/** Cadre la carte sur des couches, dans la partie que les panneaux laissent libre. */
-export function showLayers(ids: number[]) {
-  const area = [
+/** Partie de la carte que les panneaux laissent libre, d'un seul tenant. */
+export function freeArea(): Zone {
+  return [
     coveredLeft + FIT_MARGIN,
     PANEL_TOP + FIT_MARGIN,
     window.innerWidth - coveredRight - FIT_MARGIN,
-    window.innerHeight - COVERED_BOTTOM - FIT_MARGIN,
+    bottom() - FIT_MARGIN,
   ];
-  void invoke('show_layers', { ids, area });
+}
+
+/** Ce qui reste d'une zone une fois un panneau posé dessus. */
+function uncover(zone: Zone, [left, top, right, bottom]: Zone): Zone[] {
+  const [l, t, r, b] = zone;
+  if (left >= r || right <= l || top >= b || bottom <= t) return [zone];
+  const [high, low] = [Math.max(t, top), Math.min(b, bottom)];
+  const rest: Zone[] = [
+    [l, t, r, top],
+    [l, bottom, r, b],
+    [l, high, left, low],
+    [right, high, r, low],
+  ];
+  return rest.filter(([l, t, r, b]) => r - l >= LEAST_ZONE && b - t >= LEAST_ZONE);
+}
+
+/** Toutes les zones où la carte se voit, y compris sous un panneau qui ne va pas jusqu'en bas. */
+export function visibleZones(): Zone[] {
+  let zones: Zone[] = [[0, 0, window.innerWidth, window.innerHeight]];
+  if (table) zones = uncover(zones[0], table);
+  // La fiche et les messages ne font que passer.
+  for (const panel of document.querySelectorAll('.panel:not([data-passing] *, [data-passing])')) {
+    const { left, top, right, bottom } = panel.getBoundingClientRect();
+    zones = zones.flatMap((zone) => uncover(zone, [left, top, right, bottom]));
+  }
+  return zones;
+}
+
+/** Cadre la carte sur des couches, dans la partie que les panneaux laissent libre. */
+export function showLayers(ids: number[]) {
+  void invoke('show_layers', { ids, area: freeArea() });
 }

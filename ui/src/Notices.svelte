@@ -9,13 +9,15 @@
     link: boolean;
     render: string | null;
     layers: LayerError[];
+    /** Hauteur couverte en bas de la fenêtre. */
+    bottom: number;
     onclose: () => void;
     oncloselayer: (error: LayerError) => void;
   };
-  let { network, backend, link, render, layers, onclose, oncloselayer }: Props = $props();
+  let { network, backend, link, render, layers, bottom, onclose, oncloselayer }: Props = $props();
 </script>
 
-<div class="notices">
+<div class="notices" data-passing style:bottom="{bottom}px">
   <div role="status">
     {#if network}
       <p class="panel warning"><Icon name="alerte" /><span>{m.error_network()}</span></p>
@@ -49,7 +51,6 @@
   .notices {
     position: fixed;
     right: 66px;
-    bottom: 45px;
     width: 320px;
     pointer-events: none;
   }

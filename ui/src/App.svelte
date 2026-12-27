@@ -4,6 +4,7 @@
   import { tick } from 'svelte';
   import { fade } from 'svelte/transition';
   import Attribution from './Attribution.svelte';
+  import AttributeTable from './AttributeTable.svelte';
   import ContextMenu from './ContextMenu.svelte';
   import { placeFile, setLayerCrs } from './crs';
   import LayerCrsDialog from './LayerCrsDialog.svelte';
@@ -11,7 +12,7 @@
   import FeatureCard from './FeatureCard.svelte';
   import { duplicateLayer, newGroup, type Layer, type LayerError, type LayerList } from './layers';
   import LayersPanel from './LayersPanel.svelte';
-  import { PANEL_TOP, setPanels, showLayers } from './map';
+  import { COVERED_BOTTOM, PANEL_TOP, setPanels, showLayers } from './map';
   import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
   import { groupMenu, layerMenu, mainMenus, shortcuts, type Context } from './menus';
@@ -23,6 +24,7 @@
   import type { CursorPlace, Orientation, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
   import StylePanel from './StylePanel.svelte';
+  import { table, tablePlace } from './table.svelte';
   import TablesDialog from './TablesDialog.svelte';
   import Toolbar from './Toolbar.svelte';
   import TopBar from './TopBar.svelte';
@@ -34,6 +36,8 @@
   /** Place prise par un panneau, marges comprises, ou par la marge seule. */
   const PANEL = 352;
   const MARGIN = 16;
+  /** Place prise par les boutons de zoom, marges comprises. */
+  const ZOOM = 66;
 
   let locale = $state(getLocale());
   let stats = $state<RenderStats | null>(null);
@@ -66,9 +70,19 @@
   let mapCrsOpen = $state(false);
   /** Couche dont on change le système de coordonnées. */
   let layerCrsId = $state<number | null>(null);
+  let innerWidth = $state(window.innerWidth);
+  let innerHeight = $state(window.innerHeight);
 
   const selected = $derived(findLayer(selectedId));
   const rightOpen = $derived(preferencesOpen || styleOpen);
+  /** Place de la table d'attributs entre les panneaux, si elle est ouverte. */
+  const tableZone = $derived(
+    table.open
+      ? tablePlace(layersOpen ? PANEL : MARGIN, rightOpen ? PANEL : ZOOM, innerWidth, innerHeight)
+      : null,
+  );
+  /** Où commence ce qui couvre le bas de la carte. */
+  const bottom = $derived(tableZone ? tableZone[1] - MARGIN / 2 : innerHeight - COVERED_BOTTOM);
   const context = $derived<Context>({
     layers: layerList.layers,
     groups: layerList.groups,
@@ -76,10 +90,12 @@
     is3d: stats?.is3d ?? false,
     layersOpen,
     styleOpen,
+    tableOpen: table.open,
     preferencesOpen,
     shortcutsPinned,
     toggleLayers: () => (layersOpen = !layersOpen),
     toggleStyle: () => (styleOpen = !styleOpen),
+    toggleTable: () => (table.open = !table.open),
     togglePreferences: () => (preferencesOpen = !preferencesOpen),
     togglePin,
     duplicate,
@@ -88,6 +104,10 @@
     openStyle: ({ id }) => {
       selectedId = id;
       styleOpen = true;
+    },
+    openTable: ({ id }) => {
+      selectedId = id;
+      table.open = true;
     },
     chooseMapCrs: () => (mapCrsOpen = true),
     chooseLayerCrs: (layer) => (layerCrsId = layer.id),
@@ -100,9 +120,7 @@
   });
   const layerCrs = $derived(findLayer(layerCrsId));
   /** Couche de l'entité choisie d'un clic. */
-  const featureLayer = $derived(
-    feature.chosen && findLayer(feature.chosen.hits[feature.chosen.rank].layer),
-  );
+  const featureLayer = $derived(findLayer(feature.hit?.layer));
   /** Questions sur les fichiers ouverts : une à la fois, dans l'ordre où elles sont arrivées. */
   const question = $derived(
     [...layerList.unplaced, ...layerList.choices].sort((a, b) => a.id - b.id).at(0),
@@ -131,6 +149,11 @@
     document.getElementById(`layer-${selectedId}`)?.focus();
   }
 
+  function closeTable() {
+    table.open = false;
+    document.getElementById(`layer-${selectedId}`)?.focus();
+  }
+
   function togglePin() {
     shortcutsPinned = !shortcutsPinned;
     localStorage.setItem(PIN_KEY, shortcutsPinned ? 'oui' : 'non');
@@ -146,7 +169,7 @@
     layerClick = null;
   }
 
-  $effect(() => setPanels(layersOpen, rightOpen));
+  $effect(() => setPanels(layersOpen, rightOpen, tableZone));
 
   $effect(followAnchor);
 
@@ -225,7 +248,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} bind:innerWidth bind:innerHeight />
 
 {#key locale}
   <MapSurface onpick={pickAt} />
@@ -233,7 +256,7 @@
   {#if filesHovering}
     <div class="veil" transition:fade={{ duration: 150 }}></div>
   {/if}
-  {#if feature.chosen && featureLayer}
+  {#if feature.chosen?.place && featureLayer}
     <FeatureCard
       layer={featureLayer}
       fields={feature.chosen.fields}
@@ -243,6 +266,7 @@
       position={feature.position}
       left={layersOpen ? PANEL : MARGIN}
       right={rightOpen ? PANEL : MARGIN}
+      {bottom}
     />
   {/if}
   <TopBar
@@ -252,7 +276,7 @@
     onpreferences={context.togglePreferences}
   />
   <Toolbar
-    shortcuts={shortcuts()}
+    shortcuts={shortcuts(context)}
     pinned={shortcutsPinned}
     onpin={togglePin}
     left={layersOpen ? PANEL : MARGIN}
@@ -288,13 +312,17 @@
       </SidePanel>
     {/if}
   </div>
-  <!-- Après la colonne de droite : un message ne doit jamais être caché. -->
+  {#if tableZone}
+    <AttributeTable layer={selected} place={tableZone} onclose={closeTable} />
+  {/if}
+  <!-- Après la colonne de droite et la table : un message ne doit jamais être caché. -->
   <Notices
     network={stats?.networkError ?? false}
     backend={backendError}
     link={linkError}
     render={renderError}
     layers={layerErrors}
+    bottom={Math.max(innerHeight - bottom, 45)}
     onclose={() => (linkError = false)}
     oncloselayer={(error) => (layerErrors = layerErrors.filter((e) => e !== error))}
   />
