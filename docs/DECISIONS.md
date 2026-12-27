@@ -247,7 +247,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Textes des Shapefile : UTF-8, Windows (Europe de l'Ouest) et ancien MS-DOS. Les autres alphabets, comme le cyrillique, s'affichent mal s'ils ne sont pas en UTF-8.
   - Une seule entité à la fois. La table et son lien avec la sélection viennent en M2.10, la modification des attributs en M4.5.
 
-## D025. Table d'attributs (proposée, 2026-12-27)
+## D025. Table d'attributs (validée, 2026-12-27)
 - **Contexte** : parcourir les attributs d'une couche, même de plusieurs centaines de milliers d'entités, sans attendre et sans perdre la carte de vue.
 - **Options** : toute la largeur du bas, ou entre les panneaux ; une table seule, ou aussi une grande fenêtre ; toutes les rangées dans l'interface, ou seulement celles qui se voient ; une bibliothèque de table, ou notre propre composant.
 - **Décision** :
