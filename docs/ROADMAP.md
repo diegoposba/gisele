@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M2.10, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#25](https://github.com/diegoposba/gisele/pull/25)), chaque branche étant gardée. M2.11 (branche `feat/m2-11-projet`), dernière étape de M2, est validé par Diego le même jour, sa demande de fusion est ouverte. M2.bis est validé en entier (branches `feat/m2-bis-retouches`, puis `feat/m2-bis-annuler`), pas encore envoyé sur GitHub. Ensuite : M3.1. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M2.11, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#26](https://github.com/diegoposba/gisele/pull/26)), chaque branche étant gardée. M2.bis (branches `feat/m2-bis-retouches`, puis `feat/m2-bis-annuler`) et le logo temporaire (`feat/logo`) sont validés, leurs demandes de fusion sont ouvertes, à fusionner dans cet ordre. Ensuite : vue d'ensemble de M3 avec Diego, puis M3.1. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 

@@ -112,4 +112,6 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `exporter` | Exporter | B |
 | `lien-externe` | Ouvrir dans le navigateur | B |
 
-Le logo et l'icône de l'application forment un travail à part, à prévoir avant la version 0.1. Les icônes des outils de M4 à M7 s'ajouteront à l'approche de ces jalons.
+Logo temporaire, dessiné par Diego : `design/gisele_logo.svg`. Il sert d'icône à l'application, dans la barre des tâches et la barre de titre. Le logo définitif est à prévoir avant la version 0.1. Pour en changer, remplacer ce fichier, lancer `pnpm tauri icon design/gisele_logo.svg -o target/logo`, puis copier `32x32.png`, `128x128.png`, `icon.ico` et `icon.icns` dans `src-tauri/icons/`.
+
+Les icônes des outils de M4 à M7 s'ajouteront à l'approche de ces jalons.
