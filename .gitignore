@@ -8,3 +8,5 @@ src-tauri/gen/
 .DS_Store
 Thumbs.db
 *.log
+# Notes personnelles, gardées sur l'ordinateur
+Gisele_prompt_initial.md

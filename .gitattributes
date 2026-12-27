@@ -2,3 +2,5 @@
 *.png binary
 *.ico binary
 *.icns binary
+# Planches et catalogue générés par des scripts : hors des langages de GitHub
+design/**/*.html linguist-generated
