@@ -210,6 +210,12 @@ impl Projection {
         // La conversion s'arrête d'elle-même à la plus grande valeur.
         [0, 1].map(|k| ((world[k] - origin[k]) / side * 32f64.exp2()).round() as u32)
     }
+
+    /// Inverse de [`Self::to_fixed`].
+    pub(crate) fn fixed_to_world(self, fixed: [u32; 2]) -> [f64; 2] {
+        let (origin, side) = self.frame();
+        [0, 1].map(|k| origin[k] + f64::from(fixed[k]) / 32f64.exp2() * side)
+    }
 }
 
 pub(crate) fn lambert_to_world([x, y]: Position) -> [f64; 2] {
