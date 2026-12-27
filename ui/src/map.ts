@@ -26,7 +26,15 @@ export function setPanels(left: boolean, right: boolean, place: Zone | null) {
   coveredLeft = left ? PANEL_WIDTH : 0;
   coveredRight = right ? PANEL_WIDTH : 0;
   table = place;
+  showCenter();
 }
+
+/** Sans la souris sur la carte, les coordonnées lues sont celles du centre, qui a pu bouger. */
+function showCenter() {
+  if (!cursor) setCursor(null);
+}
+
+window.addEventListener('resize', showCenter);
 
 function bottom(): number {
   return table ? table[1] : window.innerHeight - COVERED_BOTTOM;
@@ -73,7 +81,7 @@ export function flush() {
   }
   at = null;
   if (cursorPending) {
-    void invoke('map_cursor', { position: cursor });
+    void invoke('map_cursor', { position: cursor ?? visibleCenter() });
     cursorPending = false;
   }
 }
@@ -137,10 +145,19 @@ export function zoomCenter(delta: number) {
   zoomBy(delta, ...visibleCenter());
 }
 
+/** Lieu dont on lit les coordonnées : sous la souris ou, sans elle, au centre de la carte visible. */
 export function setCursor(position: [number, number] | null) {
   cursor = position;
   cursorPending = true;
   schedule();
+}
+
+/**
+ * Amène au centre de la carte visible le lieu qui a cette première (`0`) ou seconde (`1`)
+ * coordonnée. L'autre ne change pas.
+ */
+export function goTo(axis: 0 | 1, value: number) {
+  void invoke('go_to', { axis, value, anchor: visibleCenter() });
 }
 
 export function resetView() {

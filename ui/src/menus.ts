@@ -157,12 +157,6 @@ export function mainMenus(context: Context): MenuContent[] {
         { items: [{ text: m.layer_duplicate_one(), run: onLayer(selected, context.duplicate) }] },
         {
           items: [
-            { text: m.layer_style(), run: onLayer(selected, context.openStyle) },
-            { text: m.layer_table(), run: onLayer(selected, context.openTable) },
-          ],
-        },
-        {
-          items: [
             {
               text: m.layer_crs_menu(),
               run: onLayer(
@@ -295,7 +289,6 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     {
       items: [
         { text: m.layer_rename(), run: () => rename(layer.id) },
-        later(m.layer_copy()),
         { text: m.layer_duplicate(), run: () => duplicate(layer) },
         later(m.layer_export_this()),
       ],

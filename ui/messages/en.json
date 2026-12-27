@@ -53,7 +53,6 @@
   "preferences_title": "Preferences",
   "close": "Close",
   "theme_label": "Theme",
-  "theme_system": "System",
   "theme_light": "Light",
   "theme_dark": "Dark",
   "diagnostic_title": "Diagnostics",
@@ -103,7 +102,6 @@
   "layer_hide": "Hide",
   "layer_show": "Show",
   "layer_rename": "Rename",
-  "layer_copy": "Copy",
   "layer_duplicate": "Duplicate",
   "layer_group": "Add to a group",
   "layer_export_this": "Export…",
@@ -146,7 +144,6 @@
   "go_back": "Go back",
   "go_forward": "Go forward",
   "refresh": "Refresh",
-  "cancel": "Cancel",
   "layer_off_map": "Off the map",
   "layer_crs": "Coordinate system…",
   "layer_crs_menu": "Layer coordinate system…",
@@ -241,7 +238,6 @@
   "missing_text_many": "The project opened without these files. Show where one of them is: Gisèle looks for the others in the same place.",
   "missing_layers": "On the map: {names}",
   "missing_locate": "Find…",
-  "missing_later": "Later",
   "layer_loading": "Reading…",
   "layer_missing": "File not found",
   "layer_unreadable": "Unreadable file",
@@ -250,5 +246,6 @@
   "error_project_file": "“{file}”: this project cannot be found.",
   "error_project_content": "“{file}”: this project is damaged, or was not saved by Gisèle.",
   "error_project_newer": "“{file}” comes from a newer version of Gisèle.",
-  "error_project_save": "“{file}” could not be saved. Check that this folder accepts new files."
+  "error_project_save": "“{file}” could not be saved. Check that this folder accepts new files.",
+  "value_hint": "Click to type a value"
 }

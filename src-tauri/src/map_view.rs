@@ -55,8 +55,8 @@ pub enum Message {
         scale: f64,
     },
     Gesture(Gesture),
-    /// Position du curseur sur la carte, en pixels logiques. `None` : il n'y est plus.
-    Cursor(Option<[f64; 2]>),
+    /// Point de l'écran dont l'interface montre les coordonnées, en pixels logiques.
+    Cursor([f64; 2]),
     /// Retour à la vue de départ.
     ResetView,
     /// Autre projet : la carte repart de ses réglages, une fois ses anciennes couches retirées.
@@ -83,6 +83,13 @@ pub enum Message {
     },
     /// Remet le nord en haut, autour d'un point de l'écran, sans changer l'inclinaison.
     NorthUp {
+        anchor: [f64; 2],
+    },
+    /// Fait glisser la carte pour qu'une coordonnée (`axis` : 0 ou 1) prenne cette valeur sous un
+    /// point de l'écran. L'autre ne change pas.
+    GoTo {
+        axis: usize,
+        value: f64,
         anchor: [f64; 2],
     },
     /// Amène les volumes de démonstration sous un point de l'écran.
@@ -195,15 +202,6 @@ pub struct Gesture {
     pub y: f64,
     /// Heure du geste, en millisecondes, pendant une mesure seulement.
     pub at: Option<f64>,
-}
-
-/// Coordonnées sous le curseur, en degrés (WGS 84).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct CursorPlace {
-    pub lon: f64,
-    pub lat: f64,
-    /// Coordonnées dans le système de la carte, s'il est en mètres.
-    pub meters: Option<[f64; 2]>,
 }
 
 /// Orientation de la carte, en degrés.
@@ -474,15 +472,12 @@ impl MapState {
         }
     }
 
-    fn cursor_position(&self) -> Option<CursorPlace> {
+    /// Coordonnées sous le curseur, dans le système de la carte.
+    fn cursor_position(&self) -> Option<[f64; 2]> {
         let world = self.camera.screen_to_world(self.view, self.cursor?);
         let projection = self.camera.projection;
-        let (lon, lat) = projection.lon_lat(world)?;
-        Some(CursorPlace {
-            lon,
-            lat,
-            meters: projection.meters(world),
-        })
+        projection.lon_lat(world)?;
+        Some(projection.coordinates(world))
     }
 
     /// Amène une emprise dans une zone de l'écran.
@@ -518,7 +513,7 @@ impl MapState {
             Message::Cursor(_) | Message::ArrangeLayers(_) | Message::Where(_)
         );
         match message {
-            Message::Cursor(position) => self.cursor = position,
+            Message::Cursor(position) => self.cursor = Some(position),
             Message::ResetView => {
                 self.zoom = ZoomAnimation::default();
                 self.turn = None;
@@ -561,6 +556,21 @@ impl MapState {
                 let tilting = self.turn.as_ref().map(TurnAnimation::pitch);
                 let pitch = tilting.unwrap_or(self.camera.pitch);
                 self.turn = Some(TurnAnimation::new(&self.camera, 0.0, pitch, anchor));
+            }
+            Message::GoTo {
+                axis,
+                value,
+                anchor: [x, y],
+            } => {
+                let projection = self.camera.projection;
+                let world = self.camera.screen_to_world(self.view, [x, y]);
+                let mut place = projection.coordinates(world);
+                if let Some(coordinate) = place.get_mut(axis) {
+                    *coordinate = value;
+                }
+                let bounds = WorldBounds::point(projection.locate(place));
+                let area = [x, y, x, y];
+                self.focus(bounds, Focus { area, zoom: false });
             }
             Message::ShowDemo { anchor } => {
                 self.zoom = ZoomAnimation::default();
@@ -757,7 +767,7 @@ fn run(
     let mut missing: Vec<TileId> = Vec::new();
     let mut last_step = Instant::now();
     let mut last_stats: Option<Instant> = None;
-    let mut last_cursor: Option<CursorPlace> = None;
+    let mut last_cursor: Option<[f64; 2]> = None;
     let mut last_orientation = map.orientation();
     let mut last_anchor: Option<Anchor> = None;
     let mut last_view = (map.camera, map.view);
@@ -1107,10 +1117,41 @@ mod tests {
         let ids = vec![0, 1, 2];
         map.apply(Message::ShowLayers { ids, area }, |_| {});
         map.cursor = Some([640.0, 400.0]);
-        let place = map.cursor_position().unwrap();
-        assert!((place.lon - 5.4).abs() < 1e-6 && (place.lat - 43.9).abs() < 1e-6);
-        let [x, y] = place.meters.unwrap();
+        let [x, y] = map.cursor_position().unwrap();
         assert!((x - 892_802.9).abs() < 1.0 && (y - 6_314_151.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_typed_coordinate_moves_the_map() {
+        for (projection, axis, value) in [
+            (Projection::Lambert93, 0, 892_802.0),
+            (Projection::WebMercator, 1, 5_452_000.0),
+            (Projection::Wgs84, 0, 5.4),
+        ] {
+            let mut map = MapState::new(1.0);
+            map.resize(1280, 800, 1.0);
+            let view = View {
+                center: [2.35, 48.85],
+                zoom: 11.0,
+                bearing: 30.0,
+                pitch: 40.0,
+            };
+            map.camera = Camera::from_view(projection, view);
+            let anchor = [800.0, 500.0];
+            map.cursor = Some(anchor);
+            let before = map.cursor_position().unwrap();
+            let message = Message::GoTo {
+                axis,
+                value,
+                anchor,
+            };
+            map.apply(message, |_| {});
+            let after = map.cursor_position().unwrap();
+            assert!((after[axis] - value).abs() < 1e-6, "{projection:?}");
+            let other = 1 - axis;
+            assert!((after[other] - before[other]).abs() < 1e-6);
+            assert!((map.camera.zoom - 11.0).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -1135,8 +1176,8 @@ mod tests {
         assert!(!map.is_animating(), "la bascule en 3D est oubliée");
         assert_eq!(map.basemap(), Basemap::None);
         map.cursor = Some(anchor);
-        let place = map.cursor_position().unwrap();
-        assert!((place.lon - 5.4).abs() < 1e-6 && (place.lat - 43.9).abs() < 1e-6);
+        let [x, y] = map.cursor_position().unwrap();
+        assert!((x - 892_802.9).abs() < 1.0 && (y - 6_314_151.9).abs() < 1.0);
         assert!((map.orientation().bearing - 30.0).abs() < 1e-9);
 
         map.apply(open(None, None), |_| {});

@@ -27,35 +27,36 @@
   }
 </script>
 
-<SidePanel id="preferences" title={m.preferences_title()} {onclose}>
-  <div class="field">
-    <h3>{m.theme_label()}</h3>
-    <Segment
-      label={m.theme_label()}
-      options={[
-        { value: 'system', text: m.theme_system() },
-        { value: 'light', text: m.theme_light() },
-        { value: 'dark', text: m.theme_dark() },
-      ]}
-      value={theme}
-      onchoose={chooseTheme}
-    />
-  </div>
+<SidePanel id="preferences" title={m.preferences_title()} yields {onclose}>
+  <div class="fields">
+    <div>
+      <h3>{m.theme_label()}</h3>
+      <Segment
+        label={m.theme_label()}
+        options={[
+          { value: 'light', text: m.theme_light(), icon: 'theme-clair' },
+          { value: 'dark', text: m.theme_dark(), icon: 'theme-sombre' },
+        ]}
+        value={theme}
+        onchoose={chooseTheme}
+      />
+    </div>
 
-  <div class="field">
-    <h3>{m.language_label()}</h3>
-    <!-- Chaque langue s'écrit dans sa propre langue : on la retrouve même si l'interface est dans une autre. -->
-    <Segment
-      id="language"
-      label={m.language_label()}
-      options={locales.map((code) => ({
-        value: code,
-        text: { fr: 'Français', en: 'English' }[code],
-        image: { fr, en }[code],
-      }))}
-      value={getLocale()}
-      onchoose={onlocale}
-    />
+    <div>
+      <h3>{m.language_label()}</h3>
+      <!-- Chaque langue s'écrit dans sa propre langue : on la retrouve même si l'interface est dans une autre. -->
+      <Segment
+        id="language"
+        label={m.language_label()}
+        options={locales.map((code) => ({
+          value: code,
+          text: { fr: 'Français', en: 'English' }[code],
+          image: { fr, en }[code],
+        }))}
+        value={getLocale()}
+        onchoose={onlocale}
+      />
+    </div>
   </div>
 
   <details>
@@ -89,11 +90,16 @@
 </SidePanel>
 
 <style>
-  .field {
+  .fields {
+    display: flex;
+    gap: 32px;
+    margin-bottom: 18px;
+  }
+
+  .fields > div {
     display: grid;
     justify-items: start;
     gap: 6px;
-    margin-bottom: 18px;
   }
 
   details {

@@ -1,9 +1,11 @@
 <script lang="ts" generics="T extends string">
   // Choix entre quelques valeurs, toutes visibles.
+  import Icon from './Icon.svelte';
+
   type Props = {
     label: string;
-    /** Avec une image, le texte passe dans l'infobulle. */
-    options: { value: T; text: string; image?: string }[];
+    /** Avec une image ou une icône, le texte passe dans l'infobulle. */
+    options: { value: T; text: string; image?: string; icon?: string }[];
     value: T;
     onchoose: (value: T) => void;
     id?: string;
@@ -17,10 +19,13 @@
     <button
       aria-pressed={option.value === value}
       onclick={() => onchoose(option.value)}
-      title={option.image && option.text}
+      title={option.image || option.icon ? option.text : undefined}
+      aria-label={option.icon && option.text}
     >
       {#if option.image}
         <img src={option.image} alt={option.text} />
+      {:else if option.icon}
+        <Icon name={option.icon} />
       {:else}
         {option.text}
       {/if}

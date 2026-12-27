@@ -1,7 +1,7 @@
 <script lang="ts">
   // Panneau de la colonne de droite. Son titre reste en place quand le contenu défile.
   import type { Snippet } from 'svelte';
-  import { m } from './paraglide/messages.js';
+  import CloseButton from './CloseButton.svelte';
 
   type Props = {
     id: string;
@@ -25,7 +25,7 @@
 <section {id} class={['panel', { yields }]} aria-labelledby="{id}-title" onkeydown={keydown}>
   <header>
     <h2 id="{id}-title">{title}</h2>
-    <button onclick={onclose}>{m.close()}</button>
+    <CloseButton {onclose} />
   </header>
   <div>{@render children()}</div>
 </section>
@@ -47,20 +47,9 @@
   header {
     display: flex;
     flex: none;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    padding: 16px 18px 10px;
-  }
-
-  button {
-    color: var(--couleur-accent-texte);
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  button:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    padding: 14px 12px 8px 18px;
   }
 
   div {

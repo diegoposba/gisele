@@ -21,6 +21,7 @@
   } from './layers';
   import LayersPanel from './LayersPanel.svelte';
   import LeaveDialog from './LeaveDialog.svelte';
+  import LoadingDots from './LoadingDots.svelte';
   import { COVERED_BOTTOM, PANEL_TOP, setPanels, showLayers } from './map';
   import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
@@ -71,6 +72,8 @@
   let fileErrors = $state<FileError[]>([]);
   /** Ce que des fichiers tenus au-dessus de la fenêtre ouvriraient. */
   let hovering = $state<'layers' | 'project' | null>(null);
+  /** Un fichier met du temps à se lire. */
+  let reading = $state(false);
   /** Il manque des fichiers au projet qui vient de s'ouvrir. */
   let missingOpen = $state(false);
   let layersOpen = $state(true);
@@ -187,6 +190,17 @@
 
   $effect(followAnchor);
 
+  // Un petit fichier se lit en un instant : l'attente ne se montre qu'ensuite, pour ne pas clignoter.
+  const loading = $derived(layerList.loading > 0);
+  $effect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => (reading = true), 300);
+    return () => {
+      clearTimeout(timer);
+      reading = false;
+    };
+  });
+
   $effect(followProject);
 
   $effect(() => {
@@ -277,7 +291,7 @@
 {#key locale}
   <MapSurface onpick={pickAt} />
   <!-- Sous les panneaux : seule la carte change de teinte. -->
-  {#if hovering}
+  {#if hovering || reading}
     <div class="veil" transition:fade={{ duration: 150 }}></div>
   {/if}
   {#if feature.chosen?.place && featureLayer}
@@ -327,7 +341,7 @@
       <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
     {/if}
     {#if styleOpen}
-      <SidePanel id="symbology" title={m.layer_style()} yields onclose={closeStyle}>
+      <SidePanel id="symbology" title={m.layer_style()} onclose={closeStyle}>
         {#if selected}
           {#key selected.id}<StylePanel layer={selected} />{/key}
         {:else}
@@ -359,6 +373,8 @@
     <p class="drop" transition:fade={{ duration: 150 }}>
       {hovering === 'project' ? m.project_drop() : m.layers_drop()}
     </p>
+  {:else if reading}
+    <LoadingDots />
   {/if}
   <StatusBar {stats} {cursor} oncrs={context.chooseMapCrs} />
   {#if layerClick && clicked}

@@ -1,5 +1,7 @@
 <script lang="ts">
-  // Curseur entre deux valeurs, avec son nom et la valeur écrite.
+  // Curseur entre deux valeurs, avec son nom et la valeur écrite, que l'on peut aussi réécrire.
+  import ValueField from './ValueField.svelte';
+
   type Props = {
     label: string;
     value: number;
@@ -11,11 +13,19 @@
     onvalue: (value: number) => void;
   };
   let { label, value, min = 0, max, step = 1, text, onvalue }: Props = $props();
+  const id = $props.id();
+
+  /** Une valeur écrite peut tomber entre deux crans du curseur. */
+  function write(value: number) {
+    const rounded = Number(value.toFixed(step < 1 ? 1 : 0));
+    onvalue(Math.min(max, Math.max(min, rounded)));
+  }
 </script>
 
-<label>
-  <span class="name">{label}</span>
+<div class="field">
+  <label for={id}>{label}</label>
   <input
+    {id}
     type="range"
     {min}
     {max}
@@ -24,25 +34,26 @@
     aria-valuetext={text}
     oninput={(event) => onvalue(event.currentTarget.valueAsNumber)}
   />
-  <span class="mono" aria-hidden="true">{text}</span>
-</label>
+  <span class="mono"><ValueField {label} {text} onvalue={write} /></span>
+</div>
 
 <style>
-  label {
+  .field {
     display: flex;
     align-items: center;
     gap: 10px;
     font: 400 var(--texte-legende) var(--police-texte);
   }
 
-  .name {
+  label {
     width: var(--nom-largeur, auto);
   }
 
   .mono {
-    width: 50px;
+    --valeur-largeur: 50px;
+
+    display: flex;
     text-align: right;
-    white-space: nowrap;
   }
 
   input {

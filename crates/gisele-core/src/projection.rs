@@ -131,9 +131,25 @@ impl Projection {
         self.contains(lon, lat).then_some((lon, lat))
     }
 
-    /// Coordonnées en mètres, si la projection s'exprime ainsi pour l'utilisateur.
-    pub fn meters(self, world: [f64; 2]) -> Option<[f64; 2]> {
-        (self == Self::Lambert93).then(|| world_to_lambert(world))
+    /// Coordonnées de cet endroit du monde dans le système de la carte : en mètres, ou en degrés
+    /// (longitude, latitude) pour le WGS 84.
+    pub fn coordinates(self, [x, y]: [f64; 2]) -> Position {
+        let size = match self {
+            Self::WebMercator => EARTH_CIRCUMFERENCE,
+            Self::Wgs84 => 360.0,
+            Self::Lambert93 => return world_to_lambert([x, y]),
+        };
+        [(x.rem_euclid(1.0) - 0.5) * size, (0.5 - y) * size]
+    }
+
+    /// Inverse de [`Self::coordinates`].
+    pub fn locate(self, [x, y]: Position) -> [f64; 2] {
+        let size = match self {
+            Self::WebMercator => EARTH_CIRCUMFERENCE,
+            Self::Wgs84 => 360.0,
+            Self::Lambert93 => return lambert_to_world([x, y]),
+        };
+        [0.5 + x / size, 0.5 - y / size]
     }
 
     /// Limites du monde représenté.
@@ -279,11 +295,21 @@ mod tests {
         // Par définition du Lambert 93.
         let origin = Projection::Lambert93.to_world(3.0, 46.5);
         assert!(close(origin[0], 0.5, 1e-12) && close(origin[1], 0.5, 1e-12));
-        // La tour Eiffel, calculée avec PROJ 9.
-        let [x, y] = Projection::Lambert93
-            .meters(Projection::Lambert93.to_world(2.2945, 48.8584))
-            .unwrap();
-        assert!(close(x, 648_237.301_5, 1e-3) && close(y, 6_862_271.681_6, 1e-3));
+        // La tour Eiffel, calculée avec PROJ 9 (Lambert 93) et la formule d'EPSG (3857).
+        for (projection, expected) in [
+            (Projection::Lambert93, [648_237.301_5, 6_862_271.681_6]),
+            (Projection::WebMercator, [255_422.571_7, 6_250_868.901_5]),
+            (Projection::Wgs84, [2.2945, 48.8584]),
+        ] {
+            let world = projection.to_world(2.2945, 48.8584);
+            let [x, y] = projection.coordinates(world);
+            assert!(
+                close(x, expected[0], 1e-3) && close(y, expected[1], 1e-3),
+                "{projection:?} : {x} {y}"
+            );
+            let back = projection.locate([x, y]);
+            assert!(close(back[0], world[0], 1e-12) && close(back[1], world[1], 1e-12));
+        }
     }
 
     #[test]

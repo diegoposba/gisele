@@ -26,5 +26,5 @@ export type RenderStats = Orientation & {
   is3d: boolean;
 };
 
-/** Lieu sous le curseur, en degrés (WGS 84) et, si le système de la carte est en mètres, dans celui-ci. */
-export type CursorPlace = { lon: number; lat: number; meters: [number, number] | null };
+/** Coordonnées dans le système de la carte : en mètres ou, pour le WGS 84, en degrés. */
+export type CursorPlace = [number, number];
