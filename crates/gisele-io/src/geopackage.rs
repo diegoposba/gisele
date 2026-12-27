@@ -140,23 +140,23 @@ fn quoted(name: &str) -> String {
 }
 
 /// Lit toutes les géométries d'une couche.
-pub fn read(path: &Path, table: &Table) -> Result<Dataset, ReadError> {
+pub fn read(path: &Path, table: &str) -> Result<Dataset, ReadError> {
     let base = open(path)?;
     let (column, srs): (String, i64) = base.query_row(
         "SELECT column_name, srs_id FROM gpkg_geometry_columns WHERE table_name = ?1 COLLATE NOCASE",
-        [&table.name],
+        [table],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let mut data = VectorData::default();
     let mut rows_read = Rows {
         path: path.to_owned(),
-        table: table.name.clone(),
+        table: table.to_owned(),
         geometry: column.clone(),
-        key: key(&base, &table.name)?,
+        key: key(&base, table)?,
         ids: Vec::new(),
     };
     let id = rows_read.key.as_deref().map_or("NULL".into(), quoted);
-    let (column, name) = (quoted(&column), quoted(&table.name));
+    let (column, name) = (quoted(&column), quoted(table));
     let query = format!("SELECT {column}, {id} FROM {name}");
     let mut statement = base.prepare(&query)?;
     let mut rows = statement.query([])?;
@@ -171,7 +171,10 @@ pub fn read(path: &Path, table: &Table) -> Result<Dataset, ReadError> {
             rows_read.ids.push(row.get(1)?);
         }
     }
-    Dataset::new(data, Attributes::Rows(rows_read), find_crs(&base, srs)?)
+    Ok(Dataset {
+        table: Some(table.to_owned()),
+        ..Dataset::new(data, Attributes::Rows(rows_read), find_crs(&base, srs)?)?
+    })
 }
 
 /// Colonne qui numérote les lignes. La norme l'impose aux tables, mais pas aux vues.
@@ -327,7 +330,7 @@ mod tests {
 
     use super::*;
     use crate::attributes::Field;
-    use crate::vector::{Contents, read_file, read_table};
+    use crate::vector::{Contents, read_again, read_file, read_table};
     use crate::wkb::tests::{geometry as wkb, numbers};
 
     /// En-tête petit-boutiste, sans emprise, en Lambert 93.
@@ -387,6 +390,26 @@ mod tests {
             Contents::Layer(dataset) => dataset,
             Contents::Tables(tables) => panic!("plusieurs couches : {tables:?}"),
         }
+    }
+
+    /// Un projet garde le nom de la couche : elle se retrouve même si d'autres s'ajoutent.
+    #[test]
+    fn a_layer_is_read_again_by_its_name() {
+        let (_folder, path) = package("ville.gpkg", |base| {
+            add(base, "rues", 2154, &[Some(point(1.0, 2.0))]);
+        });
+        let first = only_layer(&path);
+        assert_eq!(first.table.as_deref(), Some("rues"));
+        assert_eq!(read_again(&path, Some("rues")).unwrap(), first);
+        let base = Connection::open(&path).unwrap();
+        add(&base, "arbres", 2154, &[Some(point(3.0, 4.0))]);
+        drop(base);
+        assert_eq!(read_again(&path, Some("rues")).unwrap(), first);
+        for absent in [Some("parcs"), None] {
+            assert_eq!(read_again(&path, absent), Err(ReadError::Content));
+        }
+        let gone = path.with_file_name("absent.gpkg");
+        assert_eq!(read_again(&gone, Some("rues")), Err(ReadError::File));
     }
 
     #[test]

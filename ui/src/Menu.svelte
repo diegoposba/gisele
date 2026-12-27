@@ -17,10 +17,24 @@
   };
   let { label, groups, focus, opener, onclose }: Props = $props();
 
+  /** Traverser la liste n'ouvre rien. */
+  const OPEN_DELAY = 120;
+  /** Le temps d'aller vers les choix en biais, en passant sur d'autres entrées. */
+  const CLOSE_DELAY = 250;
+
+  /** Vide gardé sous les choix, au bord de la fenêtre. */
+  const MARGIN = 8;
+
+  let box = $state<HTMLElement>();
   let list = $state<HTMLElement>();
-  /** Entrée dont on montre les choix, à la place de la liste. */
-  let inner = $state<Item | null>(null);
-  const shown = $derived<Group[]>(inner?.choices ?? groups);
+  /** Entrée dont les choix sont montrés sur le côté : son groupe, puis son rang. */
+  let side = $state<[number, number] | null>(null);
+  const beside = $derived(side && groups[side[0]]?.items[side[1]]);
+  /** Hauteur de cette entrée dans le menu. */
+  let level = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  $effect(() => () => clearTimeout(timer));
 
   $effect(() => {
     // Longue liste : son choix actuel est sous les yeux dès l'ouverture.
@@ -31,25 +45,67 @@
     if (focus === 'current') (current ?? entries()[0])?.focus();
   });
 
-  function entries() {
-    return [...(list?.querySelectorAll('button') ?? [])];
+  function entries(menu: Element | null | undefined = list) {
+    return [...(menu?.querySelectorAll('button') ?? [])];
   }
 
-  async function choose(item: Item) {
-    const { run, choices } = item;
-    if (choices) {
-      inner = item;
-      await tick();
-      entries()[0]?.focus();
+  function open(place: [number, number], entry: HTMLElement) {
+    clearTimeout(timer);
+    level = entry.getBoundingClientRect().top - box!.getBoundingClientRect().top;
+    side = place;
+  }
+
+  /** Au survol d'une entrée de la liste. */
+  function hover(item: Item, place: [number, number], entry: HTMLElement) {
+    clearTimeout(timer);
+    if (item === beside) return;
+    const next = () => (item.choices ? open(place, entry) : (side = null));
+    timer = setTimeout(next, side ? CLOSE_DELAY : OPEN_DELAY);
+  }
+
+  async function enter(place: [number, number], entry: HTMLElement) {
+    open(place, entry);
+    await tick();
+    entries(box?.querySelector('.side'))[0]?.focus();
+  }
+
+  /** Pose les choix à droite de leur entrée, ou à gauche si la place manque. */
+  function settle(menu: HTMLElement) {
+    const { top, right } = box!.getBoundingClientRect();
+    const { width, height } = menu.getBoundingClientRect();
+    const inset = parseFloat(getComputedStyle(menu.firstElementChild!).paddingTop);
+    const lowest = window.innerHeight - MARGIN - height - top;
+    menu.style.top = `${Math.min(level - inset, lowest)}px`;
+    menu.style[right + width > window.innerWidth ? 'right' : 'left'] = '100%';
+  }
+
+  function click(event: MouseEvent, item: Item, place: [number, number] | null) {
+    if (item.choices && place) {
+      const entry = event.currentTarget as HTMLElement;
+      // `detail` vaut 0 quand le clic vient du clavier.
+      if (event.detail === 0) void enter(place, entry);
+      else open(place, entry);
     }
-    if (!run) return;
+    if (!item.run) return;
     onclose(true);
-    run();
+    item.run();
+  }
+
+  /** Flèche droite pour entrer dans les choix, gauche pour en sortir. */
+  function across(event: KeyboardEvent, item: Item, place: [number, number] | null) {
+    if (event.key === 'ArrowRight' && item.choices && place) {
+      void enter(place, event.currentTarget as HTMLElement);
+    } else if (event.key === 'ArrowLeft' && !place) {
+      list?.querySelector<HTMLElement>('[aria-expanded="true"]')?.focus();
+      side = null;
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Tab') return onclose(false);
-    const all = entries();
+    const all = entries(event.currentTarget as Element);
     const current = all.indexOf(document.activeElement as HTMLButtonElement);
     const next = {
       ArrowDown: (current + 1) % all.length,
@@ -71,7 +127,7 @@
   }
 
   function pointerdown({ target }: PointerEvent) {
-    if (!list?.contains(target as Node) && !opener?.contains(target as Node)) onclose(false);
+    if (!box?.contains(target as Node) && !opener?.contains(target as Node)) onclose(false);
   }
 </script>
 
@@ -81,35 +137,77 @@
   onblur={() => onclose(false)}
 />
 
-<div bind:this={list} class="menu" role="menu" tabindex="-1" aria-label={label} onkeydown={keydown}>
-  {#if inner}<p class="detail inner">{inner.text}</p>{/if}
-  {#each shown as group, i (i)}
+{#snippet content(groups: Group[], main: boolean)}
+  {#each groups as group, i (i)}
     <div class="group" role="group" aria-label={group.title}>
       {#if group.title}<p class="detail">{group.title}</p>{/if}
       {#each group.items as item, j (j)}
+        {const place = $derived<[number, number] | null>(main ? [i, j] : null)}
         <button
           role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
           aria-checked={item.checked}
           aria-disabled={!item.run && !item.choices}
           aria-haspopup={item.choices && 'menu'}
+          aria-expanded={item.choices && item === beside}
           title={item.soon ? m.soon() : undefined}
           tabindex="-1"
-          onclick={() => choose(item)}
+          onclick={(event) => click(event, item, place)}
+          onkeydown={(event) => across(event, item, place)}
+          onpointerenter={(event) => place && hover(item, place, event.currentTarget)}
         >
           {#if item.icon}<Icon name={item.icon} />{/if}
           {#if item.color}
             <span class="color" style:background="rgb({item.color.join(' ')})"></span>
           {/if}
           <span class="text">{item.text}</span>
+          {#if item.keys}<span class="detail">{item.keys}</span>{/if}
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}
           {#if item.choices}<span class="next"><Icon name="chevron-bas" size={14} /></span>{/if}
         </button>
       {/each}
     </div>
   {/each}
+{/snippet}
+
+<div bind:this={box} class="box">
+  <div
+    bind:this={list}
+    class="menu"
+    role="menu"
+    tabindex="-1"
+    aria-label={label}
+    onkeydown={keydown}
+    onscroll={() => (side = null)}
+  >
+    {@render content(groups, true)}
+  </div>
+  {#if beside?.choices}
+    {#key side}
+      <div
+        class="menu side"
+        role="menu"
+        tabindex="-1"
+        aria-label={beside.text}
+        onkeydown={keydown}
+        onpointerenter={() => clearTimeout(timer)}
+        {@attach settle}
+      >
+        {@render content(beside.choices, false)}
+      </div>
+    {/key}
+  {/if}
 </div>
 
 <style>
+  .box {
+    position: relative;
+    width: max-content;
+  }
+
+  .side {
+    position: absolute;
+  }
+
   .menu {
     width: max-content;
     min-width: 190px;
@@ -149,10 +247,6 @@
     text-align: left;
   }
 
-  .inner {
-    padding: 8px 16px 2px;
-  }
-
   /* Un nom de groupe peut être long. */
   .text {
     flex: 1;
@@ -173,7 +267,7 @@
     transform: rotate(-90deg);
   }
 
-  button:is(:hover, :focus-visible) {
+  button:is(:hover, :focus-visible, [aria-expanded='true']) {
     background: var(--couleur-retrait);
   }
 

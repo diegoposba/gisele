@@ -4,10 +4,16 @@ import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 import type { LayerStyle } from './style';
 
+/** Où en est la lecture de son fichier : introuvable (`missing`) ou illisible, elle garde sa place. */
+export type LayerState = 'loading' | 'ready' | 'missing' | 'unreadable';
+
 /** Mêmes champs que `LayerInfo`, dans src-tauri/src/layers.rs. */
 export type Layer = {
   id: number;
   name: string;
+  state: LayerState;
+  /** D'où elle vient. */
+  source: { file: string; folder: string };
   style: LayerStyle;
   /** Aspect à l'ouverture du fichier. */
   firstStyle: LayerStyle;
@@ -47,7 +53,8 @@ export type FileChoice = {
   tables: { name: string; kind: Layer['kind'] | null; features: number }[];
 };
 
-export type LayerError = { file: string; code: string };
+/** Couche ou projet qui n'a pas pu être ouvert ou enregistré. */
+export type FileError = { file: string; code: string };
 
 export function chooseLayers() {
   void invoke('choose_layers', { title: m.layers_add(), filter: m.layers_file_type() });
@@ -135,9 +142,25 @@ export function describeContent(kind: Layer['kind'] | null, features: number): s
   return kind ? `${kinds[kind]()}, ${total}` : total;
 }
 
-export function describeLayer({ kind, features, visible, offMap }: Layer): string {
-  const state = visible ? (offMap ? `${m.layer_off_map()}. ` : '') : `${m.layer_hidden()}. `;
-  return state + describeContent(kind, features);
+/** Son fichier est introuvable ou illisible. */
+export function isLost({ state }: Layer): boolean {
+  return state === 'missing' || state === 'unreadable';
+}
+
+export function describeState(state: Exclude<LayerState, 'ready'>): string {
+  const states = {
+    loading: m.layer_loading,
+    missing: m.layer_missing,
+    unreadable: m.layer_unreadable,
+  };
+  return states[state]();
+}
+
+export function describeLayer({ kind, features, visible, offMap, state }: Layer): string {
+  const hidden = visible ? '' : `${m.layer_hidden()}. `;
+  if (state !== 'ready') return hidden + describeState(state);
+  const off = visible && offMap ? `${m.layer_off_map()}. ` : '';
+  return hidden + off + describeContent(kind, features);
 }
 
 export function describeGroup({ visible }: LayerGroup, layers: number): string {
@@ -146,7 +169,7 @@ export function describeGroup({ visible }: LayerGroup, layers: number): string {
   return visible ? total : `${m.group_hidden()}. ${total}`;
 }
 
-export function describeError({ file, code }: LayerError): string {
+export function describeError({ file, code }: FileError): string {
   const reasons: Record<string, (inputs: { file: string }) => string> = {
     file: m.error_layer_file,
     format: m.error_layer_format,
@@ -154,6 +177,10 @@ export function describeError({ file, code }: LayerError): string {
     empty: m.error_layer_empty,
     too_large: m.error_layer_too_large,
     curves: m.error_layer_curves,
+    project_file: m.error_project_file,
+    project_content: m.error_project_content,
+    project_newer: m.error_project_newer,
+    project_save: m.error_project_save,
   };
   return (reasons[code] ?? m.error_layer_content)({ file });
 }

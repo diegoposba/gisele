@@ -1,6 +1,6 @@
 //! Données d'une couche vecteur, telles que lues dans le fichier.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Position dans le système de la couche : est puis nord, ou longitude puis latitude.
 pub type Position = [f64; 2];
@@ -43,7 +43,7 @@ pub enum Shape {
     Points,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GeometryKind {
     Points,

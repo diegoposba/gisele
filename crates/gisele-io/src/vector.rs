@@ -54,6 +54,8 @@ pub struct Dataset {
     pub attributes: Arc<Attributes>,
     /// Système des coordonnées. `None` : le fichier ne le dit pas, ou Gisèle ne le connaît pas.
     pub crs: Option<Crs>,
+    /// Nom de la couche dans son fichier, si ce format permet d'en réunir plusieurs.
+    pub table: Option<String>,
 }
 
 impl Dataset {
@@ -74,6 +76,7 @@ impl Dataset {
             data,
             attributes: Arc::new(attributes),
             crs,
+            table: None,
         })
     }
 }
@@ -104,7 +107,7 @@ pub fn read_file(path: &Path) -> Result<Contents, ReadError> {
         "gpkg" => {
             let tables = geopackage::tables(path)?;
             match tables.as_slice() {
-                [table] => geopackage::read(path, table).map(Contents::Layer),
+                [table] => geopackage::read(path, &table.name).map(Contents::Layer),
                 _ => Ok(Contents::Tables(tables)),
             }
         }
@@ -114,7 +117,20 @@ pub fn read_file(path: &Path) -> Result<Contents, ReadError> {
 
 /// Lit une des couches trouvées par `read_file`.
 pub fn read_table(path: &Path, table: &Table) -> Result<Dataset, ReadError> {
-    geopackage::read(path, table)
+    geopackage::read(path, &table.name)
+}
+
+/// Relit une couche déjà ouverte une fois. `table` : voir [`Dataset::table`]. Ce nom ne sert plus
+/// si le fichier a été remplacé par un autre, d'un format à une seule couche.
+pub fn read_again(path: &Path, table: Option<&str>) -> Result<Dataset, ReadError> {
+    let extension = path.extension().unwrap_or_default();
+    match table {
+        Some(table) if extension.eq_ignore_ascii_case("gpkg") => geopackage::read(path, table),
+        _ => match read_file(path)? {
+            Contents::Layer(dataset) => Ok(dataset),
+            Contents::Tables(_) => Err(ReadError::Content),
+        },
+    }
 }
 
 #[cfg(test)]

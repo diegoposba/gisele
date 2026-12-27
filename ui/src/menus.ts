@@ -1,8 +1,10 @@
 // Contenu des menus et de la barre de raccourcis, choisi par Diego (docs/DECISIONS.md, D015).
 // Une fonction qui n'existe pas encore est grisée : on voit déjà où elle sera.
 import type { Rgb } from './color';
+import { keyName } from './keys';
 import {
   chooseLayers,
+  isLost,
   joinGroup,
   moveLayer,
   removeLayer,
@@ -13,9 +15,19 @@ import {
 } from './layers';
 import { show3d, showLayers, zoomCenter } from './map';
 import { m } from './paraglide/messages.js';
+import {
+  locateFile,
+  newProject,
+  openProject,
+  openRecent,
+  project,
+  saveProject,
+} from './project.svelte';
 
 export type Item = {
   text: string;
+  /** Raccourci du clavier. */
+  keys?: string;
   icon?: string;
   /** Couleur d'une couche, montrée devant son nom. */
   color?: Rgb;
@@ -69,6 +81,18 @@ function onLayer(layer: Layer | undefined, run: (layer: Layer) => void) {
   return layer && (() => run(layer));
 }
 
+/** Derniers projets. Aucun : l'entrée du menu est grisée. */
+function recents(): Group[] | undefined {
+  const all = project.recents;
+  const items = all.map(({ name, folder, path }) => {
+    // Deux projets du même nom : leur dossier les distingue.
+    const twin = all.some((other) => other.path !== path && other.name === name);
+    const text = twin ? `${name} (${folder.split(/[\\/]/).at(-1)})` : name;
+    return { text, run: () => openRecent(path) };
+  });
+  return items.length ? [{ items }] : undefined;
+}
+
 export function mainMenus(context: Context): MenuContent[] {
   const { layers, selected, is3d } = context;
   return [
@@ -76,9 +100,25 @@ export function mainMenus(context: Context): MenuContent[] {
       id: 'project',
       title: m.menu_project(),
       groups: [
-        { items: [later(m.project_new()), later(m.project_open()), later(m.project_recent())] },
-        { items: [later(m.project_save()), later(m.project_save_as())] },
-        { items: [later(m.project_close())] },
+        // Page d'accueil avec les projets, souhait de Diego.
+        { items: [later(m.project_home())] },
+        {
+          items: [
+            { text: m.project_new(), keys: keyName('N'), run: newProject },
+            { text: m.project_open(), keys: keyName('O'), run: openProject },
+            { text: m.project_recent(), choices: recents() },
+          ],
+        },
+        {
+          items: [
+            { text: m.project_save(), keys: keyName('S'), run: () => void saveProject() },
+            {
+              text: m.project_save_as(),
+              keys: keyName('S', true),
+              run: () => void saveProject(true),
+            },
+          ],
+        },
       ],
     },
     {
@@ -121,7 +161,17 @@ export function mainMenus(context: Context): MenuContent[] {
             { text: m.layer_table(), run: onLayer(selected, context.openTable) },
           ],
         },
-        { items: [{ text: m.layer_crs_menu(), run: onLayer(selected, context.chooseLayerCrs) }] },
+        {
+          items: [
+            {
+              text: m.layer_crs_menu(),
+              run: onLayer(
+                selected?.state === 'ready' ? selected : undefined,
+                context.chooseLayerCrs,
+              ),
+            },
+          ],
+        },
       ],
     },
     {
@@ -199,7 +249,6 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
   ];
 }
 
-/** Menu du clic droit sur une couche. */
 /** Choix d'une couche, dans l'ordre du panneau Couches et sous le nom de leur groupe. */
 export function layerChoices(
   { layers, groups, selected }: Context,
@@ -223,9 +272,13 @@ export function layerChoices(
   return choices;
 }
 
+/** Menu du clic droit sur une couche. */
 export function layerMenu(layer: Layer, context: Context): Group[] {
   const { duplicate, rename, openStyle, openTable, chooseLayerCrs } = context;
+  const { id, source, state } = layer;
+  const locate = { text: m.layer_locate(), run: () => locateFile(id, source.file) };
   return [
+    ...(isLost(layer) ? [{ items: [locate] }] : []),
     {
       items: [
         { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
@@ -236,7 +289,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
       items: [
         { text: m.layer_style(), run: () => openStyle(layer) },
         { text: m.layer_table(), run: () => openTable(layer) },
-        { text: m.layer_crs(), run: () => chooseLayerCrs(layer) },
+        { text: m.layer_crs(), run: state === 'ready' ? () => chooseLayerCrs(layer) : undefined },
       ],
     },
     {
@@ -260,7 +313,7 @@ export function shortcuts({ tableOpen, toggleTable }: Context): Shortcut[] {
     groups: [{ items }],
   });
   return [
-    { ...later(m.project_save()), icon: 'projet-enregistrer' },
+    { text: m.project_save(), icon: 'projet-enregistrer', run: () => void saveProject() },
     { text: m.layers_add(), icon: 'couche-ajouter', run: chooseLayers },
     // Seul outil de souris pour l'instant : il est toujours actif.
     { text: m.tool_navigate(), icon: 'main', checked: true, run: () => {} },

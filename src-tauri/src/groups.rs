@@ -191,7 +191,7 @@ impl LayerList {
             .map_or(to, |members| members.end)
     }
 
-    fn forget_empty(&mut self) {
+    pub fn forget_empty(&mut self) {
         let layers = &self.layers;
         self.groups
             .retain(|group| layers.iter().any(|layer| layer.group == Some(group.id)));
