@@ -265,7 +265,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Zoomer sur une emprise très petite, comme une parcelle, va maintenant jusqu'au niveau 19 au lieu de 16. Un point seul reste à 16.
   - Au-delà d'environ un million de rangées, le défilement à la souris saute des rangées, faute de hauteur dans la page. Les flèches du clavier les atteignent toutes.
 
-## D026. Projet (à valider, 2026-12-27)
+## D026. Projet (validée, 2026-12-27)
 - **Contexte** : retrouver sa carte telle qu'on l'a laissée, même si les fichiers ont changé de place entre-temps.
 - **Options** : copier les données dans le projet, ou retenir où elles sont ; un format binaire, ou un texte lisible ; refuser un projet incomplet, ou l'ouvrir sans les fichiers manquants.
 - **Décision** :
