@@ -7,8 +7,13 @@
 
   let { layer }: { layer: Layer } = $props();
 
-  // Seul ce curseur change l'opacité : attendre la réponse de Rust le ferait reculer sous la main.
-  let value = $state(untrack(() => layer.opacity));
+  const edition = $derived(layer.edition);
+  // Attendre la réponse de Rust ferait reculer le curseur sous la main : elle ne compte que si
+  // l'opacité change autrement, quand on annule par exemple.
+  let value = $derived.by(() => {
+    void edition;
+    return untrack(() => layer.opacity);
+  });
 
   function set(next: number) {
     value = next;

@@ -285,7 +285,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Sur Mac, Cmd+Q pose aussi la question, mais pas « Quitter » dans le menu du Dock. À vérifier sur un Mac.
   - Pas d'enregistrement automatique. Ouvrir un projet par un double-clic dans l'explorateur attend le programme d'installation.
 
-## D027. Retouches de M2 (première partie validée, 2026-12-27)
+## D027. Retouches de M2 (validé, 2026-12-27)
 - **Contexte** : liste de Diego après avoir tout essayé, avant de passer à M3.
 - **Décision** :
   - Tout ce qui se ferme a la même croix en haut à droite : panneaux, messages, fenêtres. Elle remplace « Fermer », « Annuler » et « Plus tard ». Il ne reste en bas d'une fenêtre que les boutons qui répondent à sa question. Échap fait la même chose que la croix.
@@ -295,5 +295,12 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Coordonnées, zoom, opacités, épaisseurs et tailles se réécrivent sur place : un clic, une valeur, Entrée. Échap ou un texte qui n'est pas un nombre rend l'ancienne valeur ; une valeur trop grande ou trop petite est ramenée à la limite. Virgule ou point, avec ou sans unité. Écrire une coordonnée amène cette valeur au centre de la partie visible, sans changer l'autre ni le zoom.
   - Symbologie et Table d'attributs quittent le menu Couche : elles sont déjà dans Panneau, au clic droit et dans la barre. « Copier » une couche disparaît, « Dupliquer » suffit.
   - Quand Préférences et Symbologie manquent de place, ce sont les Préférences qui rétrécissent.
+  - **Annuler** (Ctrl+Z) et **Rétablir** (Ctrl+Y ou Ctrl+Maj+Z) remplacent « Revenir en arrière » et « Revenir en avant ». Cent actions, au plus. S'annule tout ce qu'un projet enregistre : ajouter, retirer, dupliquer, renommer, ranger, grouper, montrer ou cacher, opacité, symbologie, système d'une couche ou de la carte, fond. Ne s'annulent pas : bouger la carte, choisir une entité, replier un groupe. Ouvrir un autre projet vide l'historique.
+  - Un curseur que l'on fait glisser compte pour une seule action, tant qu'il ne s'arrête pas plus de 0,8 seconde. Des fichiers ouverts ensemble aussi.
+  - Dans un champ de texte, Ctrl+Z annule la frappe, comme partout ailleurs.
+  - **Rafraîchir** (F5 ou Ctrl+R) relit les fichiers de toutes les couches, qui gardent leur aspect, leur ordre et leur nom. Un fichier disparu ouvre la fenêtre « Fichiers introuvables ». Un fichier abîmé, ou qu'un autre logiciel est en train d'écrire, laisse sa couche telle quelle, avec un message.
+  - Une couche garde aussi le système de coordonnées choisi à la main, sauf si son fichier en annonce un autre qu'à la lecture précédente : il a été converti, et la couche le suit.
 - **Conséquences** :
   - Qui avait gardé le thème « Système » passe en clair.
+  - L'historique (`history.rs`) garde la liste d'avant chaque action, sans les données. Annuler le retrait d'une couche relit donc son fichier : quelques secondes pour 690 000 parcelles, mais la mémoire est rendue dès le retrait. Une copie encore sur la carte évite cette lecture.
+  - Rafraîchir relit tout, même ce qui n'a pas changé : un Shapefile est fait de plusieurs fichiers, et leur date ne suffit pas à savoir lequel a bougé.

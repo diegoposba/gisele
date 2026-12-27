@@ -135,7 +135,10 @@
         </div>
       {:else}
         <span class="tip" aria-hidden="true">
-          {slot.text}{#if slot.soon}<span class="soon">{m.soon()}</span>{/if}
+          {slot.text}
+          {#if slot.soon || slot.keys}
+            <span class="more">{slot.soon ? m.soon() : slot.keys}</span>
+          {/if}
         </span>
       {/if}
     </div>
@@ -251,7 +254,7 @@
     transform: translateX(-50%);
   }
 
-  .soon {
+  .more {
     display: block;
     opacity: 0.75;
   }

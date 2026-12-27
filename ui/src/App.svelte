@@ -10,7 +10,7 @@
   import LayerCrsDialog from './LayerCrsDialog.svelte';
   import { feature, followAnchor, pickAt, unselect } from './feature.svelte';
   import FeatureCard from './FeatureCard.svelte';
-  import { projectKeys } from './keys';
+  import { shortcutKeys } from './keys';
   import {
     duplicateLayer,
     isLost,
@@ -68,13 +68,14 @@
     loading: 0,
     unplaced: [],
     choices: [],
+    history: { undo: false, redo: false },
   });
   let fileErrors = $state<FileError[]>([]);
   /** Ce que des fichiers tenus au-dessus de la fenêtre ouvriraient. */
   let hovering = $state<'layers' | 'project' | null>(null);
   /** Un fichier met du temps à se lire. */
   let reading = $state(false);
-  /** Il manque des fichiers au projet qui vient de s'ouvrir. */
+  /** Des fichiers manquent au projet qui vient de s'ouvrir, ou à une relecture. */
   let missingOpen = $state(false);
   let layersOpen = $state(true);
   /** Barre de raccourcis gardée ouverte, d'une session à l'autre. */
@@ -102,6 +103,8 @@
   const context = $derived<Context>({
     layers: layerList.layers,
     groups: layerList.groups,
+    history: layerList.history,
+    loading: layerList.loading > 0,
     selected,
     is3d: stats?.is3d ?? false,
     layersOpen,
@@ -271,7 +274,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return projectKeys(event);
+    if (event.key !== 'Escape') return shortcutKeys(event);
     if (preferencesOpen) closePreferences();
     else if (feature.chosen) unselect();
   }

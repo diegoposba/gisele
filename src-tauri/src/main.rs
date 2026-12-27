@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod groups;
+mod history;
 mod layers;
 mod map_view;
 mod measure;
@@ -198,6 +199,24 @@ fn ungroup(id: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
 #[tauri::command]
 fn open_group(id: u32, open: bool, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_open(&app, id, open);
+}
+
+/// Annule la dernière action.
+#[tauri::command]
+fn undo(app: AppHandle) {
+    layers::travel(app, true);
+}
+
+/// Rétablit la dernière action annulée.
+#[tauri::command]
+fn redo(app: AppHandle) {
+    layers::travel(app, false);
+}
+
+/// Relit les fichiers de toutes les couches.
+#[tauri::command]
+fn refresh_layers(app: AppHandle) {
+    layers::refresh(app);
 }
 
 /// Entités sous un point de l'écran.
@@ -526,6 +545,9 @@ fn main() {
             map_cursor,
             reset_view,
             show_basemap,
+            undo,
+            redo,
+            refresh_layers,
             set_map_dark,
             map_turn,
             show_3d,

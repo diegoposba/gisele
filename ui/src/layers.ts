@@ -26,6 +26,8 @@ export type Layer = {
   group: number | null;
   /** Code EPSG de ses coordonnées. */
   crs: number;
+  /** Augmente quand son fichier est relu, ou quand on annule : ce qui en est affiché est à refaire. */
+  edition: number;
   /** Rien de la couche ne tient sur la carte, dans la projection en cours. */
   offMap: boolean;
 };
@@ -44,6 +46,8 @@ export type LayerList = {
   unplaced: { id: number; file: string; tables?: undefined }[];
   /** Fichiers dont il faut demander quelles couches ouvrir. */
   choices: FileChoice[];
+  /** Ce que l'on peut annuler ou rétablir. */
+  history: { undo: boolean; redo: boolean };
 };
 
 /** Fichier à plusieurs couches. */
@@ -58,6 +62,19 @@ export type FileError = { file: string; code: string };
 
 export function chooseLayers() {
   void invoke('choose_layers', { title: m.layers_add(), filter: m.layers_file_type() });
+}
+
+export function undo() {
+  void invoke('undo');
+}
+
+export function redo() {
+  void invoke('redo');
+}
+
+/** Relit les fichiers de toutes les couches. */
+export function refreshLayers() {
+  void invoke('refresh_layers');
 }
 
 /** `ranks` : rangs des couches à ouvrir. Aucun : le fichier est abandonné. */

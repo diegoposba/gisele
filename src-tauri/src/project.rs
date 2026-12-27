@@ -220,6 +220,8 @@ impl Project {
                 opacity: layer.opacity.min(100),
                 group,
                 crs: layer.crs,
+                declared: None,
+                edition: 0,
                 off_map: true,
                 data: Arc::default(),
                 attributes: Arc::default(),

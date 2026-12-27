@@ -26,8 +26,8 @@ Les 11 emplacements choisis par Diego en M2.2, dans l'ordre (le douzième, « In
 | Table d'attributs | `table` | `table`, `table-selection` |
 | Ajouter à la carte | `dessin` | `dessin-pin`, `dessin-ligne`, `dessin-route`, `dessin-polygone`, `dessin-carre`, `dessin-cercle`, `dessin-texte` |
 | Dashboards | `dashboards` | `dashboard-statistiques`, `dashboard-barres`, `dashboard-histogramme`, `dashboard-courbe` |
-| Revenir en arrière | `annuler` | |
-| Revenir en avant | `retablir` | |
+| Annuler | `annuler` | |
+| Rétablir | `retablir` | |
 | Rafraîchir | `actualiser` | |
 
 S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand la fenêtre est trop étroite.

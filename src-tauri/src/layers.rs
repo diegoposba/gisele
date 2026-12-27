@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 use gisele_core::camera::View;
 use gisele_core::crs::{Crs, Placer};
@@ -23,6 +24,7 @@ use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::groups::LayerGroup;
+use crate::history::{History, Reach, Series};
 use crate::map_view::{Basemap, MapView, Message};
 use crate::{project, session};
 
@@ -94,6 +96,12 @@ pub struct LayerInfo {
     pub group: Option<u32>,
     /// Code EPSG de ses coordonnées.
     pub crs: u16,
+    /// Celui que son fichier annonçait à la dernière lecture. `None` : aucun, ou pas encore lu.
+    #[serde(skip)]
+    pub declared: Option<u16>,
+    /// Augmente quand son fichier est relu, ou quand on annule : ce qui en est affiché est à
+    /// refaire.
+    pub edition: u32,
     /// Rien de la couche ne tient sur la carte, dans la projection en cours.
     pub off_map: bool,
     /// Géométries dans leur système d'origine, partagées avec les copies de la couche.
@@ -114,6 +122,9 @@ pub struct UnplacedFile {
     name: String,
     #[serde(skip)]
     source: Source,
+    /// Voir [`LayerInfo::declared`].
+    #[serde(skip)]
+    declared: Option<u16>,
     #[serde(skip)]
     data: Arc<VectorData>,
     #[serde(skip)]
@@ -166,6 +177,8 @@ pub struct LayerList {
     pub unplaced: Vec<UnplacedFile>,
     /// Fichiers dont il faut demander quelles couches ouvrir.
     pub choices: Vec<FileChoice>,
+    /// Ce que l'on peut annuler ou rétablir.
+    pub history: Reach,
     /// Change quand un autre projet s'ouvre : les travaux commencés avant n'ont plus d'effet.
     #[serde(skip)]
     pub session: u32,
@@ -185,19 +198,42 @@ impl LayerInfo {
     pub fn is_lost(&self) -> bool {
         matches!(self.state, LayerState::Missing | LayerState::Unreadable)
     }
+
+    /// Elle est sur la carte, même si elle attend d'y être replacée.
+    pub fn is_drawn(&self) -> bool {
+        self.data.features > 0
+    }
 }
 
 impl LayerList {
-    /// Couches qui attendent la lecture d'un fichier.
-    fn waiting(&mut self, source: &Source) -> impl Iterator<Item = &mut LayerInfo> {
+    /// Un fichier ne peut plus être lu. `gone` : il a disparu, et ses couches quittent la carte.
+    /// Sinon, celles qui se voyaient restent telles quelles. Renvoie les couches à effacer.
+    fn lose(&mut self, source: &Source, gone: bool) -> Vec<u32> {
+        let mut erased = Vec::new();
         let layers = self.layers.iter_mut();
-        layers.filter(move |layer| layer.state == LayerState::Loading && layer.source == *source)
+        for layer in layers.filter(|layer| layer.source == *source && !layer.is_lost()) {
+            layer.state = match (gone, layer.is_drawn()) {
+                (true, _) => LayerState::Missing,
+                (false, true) => LayerState::Ready,
+                (false, false) => LayerState::Unreadable,
+            };
+            if gone && layer.is_drawn() {
+                erased.push(layer.id);
+                layer.features = 0;
+                layer.data = Arc::default();
+                layer.attributes = Arc::default();
+                layer.index = Arc::default();
+            }
+        }
+        erased
     }
 }
 
 #[derive(Default)]
 pub struct Layers {
     list: Mutex<LayerList>,
+    /// À prendre après la liste, jamais avant.
+    history: Mutex<History>,
     /// Prochain identifiant. Celui d'une couche retirée ne sert plus jamais.
     next_id: AtomicU32,
     /// Un seul travail à la fois : l'ordre des couches et la mémoire restent maîtrisés.
@@ -243,6 +279,7 @@ impl Layers {
         let (result, list) = {
             let mut list = self.list.lock().unwrap();
             let result = change(&mut list);
+            list.history = self.history.lock().unwrap().reach();
             let placed = list.placed();
             app.state::<MapView>().send(Message::ArrangeLayers(placed));
             (result, list.clone())
@@ -252,6 +289,19 @@ impl Layers {
         result
     }
 
+    /// Modifie la liste à la demande de l'utilisateur, qui pourra l'annuler.
+    fn act<T>(
+        &self,
+        app: &AppHandle,
+        series: Option<Series>,
+        change: impl FnOnce(&mut LayerList) -> T,
+    ) -> T {
+        self.change(app, |list| {
+            let mut history = self.history.lock().unwrap();
+            history.record(list, series, Instant::now(), change)
+        })
+    }
+
     /// Remplace tout par le contenu d'un autre projet, ou par rien.
     pub fn replace(&self, app: &AppHandle, next: LayerList, view: Option<View>) {
         self.change(app, |list| {
@@ -259,6 +309,7 @@ impl Layers {
             for layer in &list.layers {
                 map.send(Message::RemoveLayer(layer.id));
             }
+            *self.history.lock().unwrap() = History::default();
             map.send(Message::Open {
                 projection: next.projection,
                 basemap: next.basemap,
@@ -272,8 +323,9 @@ impl Layers {
     }
 
     pub fn show_basemap(&self, app: &AppHandle, basemap: Basemap) {
-        self.change(app, |list| list.basemap = Some(basemap));
-        app.state::<MapView>().send(Message::ShowBasemap(basemap));
+        self.act(app, None, |list| list.basemap = Some(basemap));
+        app.state::<MapView>()
+            .send(Message::ShowBasemap(Some(basemap)));
     }
 
     /// Système actuel d'une couche, et systèmes probables d'après ses coordonnées.
@@ -298,13 +350,13 @@ impl Layers {
 
     /// Renomme une couche ou un groupe.
     pub fn rename(&self, app: &AppHandle, id: u32, name: &str) {
-        self.change(app, |list| list.rename(id, name));
+        self.act(app, None, |list| list.rename(id, name));
     }
 
     /// `name` : nom de la copie, déjà traduit. Renvoie son identifiant.
     pub fn duplicate(&self, app: &AppHandle, id: u32, name: String) -> Option<u32> {
         let copy = self.new_id();
-        self.change(app, |list| {
+        self.act(app, None, |list| {
             list.duplicate(id, copy, name).then(|| {
                 app.state::<MapView>()
                     .send(Message::DuplicateLayer { id, copy });
@@ -316,7 +368,7 @@ impl Layers {
     /// Retire de la carte une couche, ou un groupe avec ses couches. Les fichiers ne sont pas
     /// touchés.
     pub fn remove(&self, app: &AppHandle, id: u32) {
-        self.change(app, |list| {
+        self.act(app, None, |list| {
             for layer in list.remove(id) {
                 app.state::<MapView>().send(Message::RemoveLayer(layer));
             }
@@ -325,41 +377,45 @@ impl Layers {
 
     /// Change l'ordre de dessin d'une couche, et son groupe. `to` : voir [`LayerList::move_layer`].
     pub fn move_layer(&self, app: &AppHandle, id: u32, group: Option<u32>, to: usize) {
-        self.change(app, |list| list.move_layer(id, group, to));
+        self.act(app, None, |list| list.move_layer(id, group, to));
     }
 
     pub fn move_group(&self, app: &AppHandle, id: u32, to: usize) {
-        self.change(app, |list| list.move_group(id, to));
+        self.act(app, None, |list| list.move_group(id, to));
     }
 
     /// Montre ou cache une couche ou un groupe.
     pub fn set_visible(&self, app: &AppHandle, id: u32, visible: bool) {
-        self.change(app, |list| list.set_visible(id, visible));
+        self.act(app, None, |list| list.set_visible(id, visible));
     }
 
     /// `opacity` : en pour cent.
     pub fn set_opacity(&self, app: &AppHandle, id: u32, opacity: u8) {
-        self.change(app, |list| list.set_opacity(id, opacity));
+        let series = Some(Series::Opacity(id));
+        self.act(app, series, |list| list.set_opacity(id, opacity));
     }
 
     pub fn set_style(&self, app: &AppHandle, id: u32, style: LayerStyle) {
-        self.change(app, |list| list.set_style(id, style));
+        let series = Some(Series::Style(id));
+        self.act(app, series, |list| list.set_style(id, style));
     }
 
     /// Ajoute une couche à un groupe.
     pub fn join(&self, app: &AppHandle, id: u32, group: u32) {
-        self.change(app, |list| list.join(id, group));
+        self.act(app, None, |list| list.join(id, group));
     }
 
     /// Crée un groupe autour d'une couche. `name` : son nom, déjà traduit. Renvoie son
     /// identifiant.
     pub fn wrap(&self, app: &AppHandle, id: u32, name: String) -> Option<u32> {
         let group = self.new_id();
-        self.change(app, |list| list.wrap(id, group, name).then_some(group))
+        self.act(app, None, |list| {
+            list.wrap(id, group, name).then_some(group)
+        })
     }
 
     pub fn ungroup(&self, app: &AppHandle, id: u32) {
-        self.change(app, |list| list.ungroup(id));
+        self.act(app, None, |list| list.ungroup(id));
     }
 
     /// Déplie ou replie un groupe dans le panneau.
@@ -374,6 +430,8 @@ struct Job<'a> {
     app: &'a AppHandle,
     layers: &'a Layers,
     session: u32,
+    /// Son numéro, pour annuler d'un coup tout ce qu'il ajoute.
+    id: u32,
     /// Projection des couches. Elle ne change pas pendant un travail, sauf par lui.
     projection: Projection,
 }
@@ -382,6 +440,17 @@ impl Job<'_> {
     /// `None` : un autre projet s'est ouvert.
     fn change<T>(&self, change: impl FnOnce(&mut LayerList) -> T) -> Option<T> {
         self.layers.change(self.app, |list| {
+            (list.session == self.session).then(|| change(list))
+        })
+    }
+
+    /// Même chose, pour ce que l'utilisateur pourra annuler.
+    fn act<T>(
+        &self,
+        series: Option<Series>,
+        change: impl FnOnce(&mut LayerList) -> T,
+    ) -> Option<T> {
+        self.layers.act(self.app, series, |list| {
             (list.session == self.session).then(|| change(list))
         })
     }
@@ -414,10 +483,12 @@ fn in_background(app: AppHandle, steps: usize, work: impl FnOnce(&Job) + Send + 
     let session = app.state::<Layers>().list.lock().unwrap().session;
     thread::spawn(move || {
         let layers = app.state::<Layers>();
+        let id = layers.new_id();
         let job = |projection| Job {
             app: &app,
             layers: &layers,
             session,
+            id,
             projection,
         };
         job(Projection::default()).change(|list| list.loading += steps);
@@ -537,6 +608,7 @@ fn receive(job: &Job, path: PathBuf, file: String, name: String, dataset: Datase
             path,
             table: dataset.table,
         },
+        declared: dataset.crs.map(Crs::code),
         data: Arc::new(dataset.data),
         attributes: dataset.attributes,
     };
@@ -573,7 +645,7 @@ pub fn set_crs(app: AppHandle, id: u32, crs: Crs) {
         if let Some(layer) = layer.filter(|layer| layer.state == LayerState::Ready) {
             match prepare(&layer.data, crs, job.projection) {
                 Ok(mesh) => {
-                    job.change(|list| {
+                    job.act(None, |list| {
                         if let Some(rank) = list.rank(id) {
                             list.layers[rank].crs = crs.code();
                             list.layers[rank].off_map = mesh.bounds.is_none();
@@ -594,8 +666,13 @@ pub fn set_crs(app: AppHandle, id: u32, crs: Crs) {
 /// Change la projection de la carte : toutes les couches sont replacées, puis montrées d'un coup.
 pub fn set_projection(app: AppHandle, projection: Projection) {
     let layers = app.state::<Layers>();
-    layers.change(&app, |list| list.wanted = projection);
-    in_background(app.clone(), 1, |job| {
+    layers.act(&app, None, |list| list.wanted = projection);
+    follow_projection(app.clone());
+}
+
+/// Replace toutes les couches dans la projection voulue.
+fn follow_projection(app: AppHandle) {
+    in_background(app, 1, |job| {
         let wanted = job.layers.list.lock().unwrap().wanted;
         if wanted != job.projection
             && let Err((name, code)) = reproject(job, wanted)
@@ -616,8 +693,7 @@ fn reproject(job: &Job, projection: Projection) -> Result<(), (String, &'static 
     let same = |a: &LayerInfo, b: &LayerInfo| Arc::ptr_eq(&a.data, &b.data) && a.crs == b.crs;
     let mut models: Vec<LayerInfo> = Vec::new();
     for layer in job.layers.list().layers {
-        let ready = layer.state == LayerState::Ready;
-        if ready && !models.iter().any(|model| same(model, &layer)) {
+        if layer.is_drawn() && !models.iter().any(|model| same(model, &layer)) {
             models.push(layer);
         }
     }
@@ -663,13 +739,14 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
         id,
         name,
         source,
+        declared,
         data,
         attributes,
         ..
     } = file;
     let style = LayerStyle::new(COLORS[id as usize % COLORS.len()]);
     let kind = data.kind()?;
-    job.change(|list| {
+    job.act(Some(Series::Opening(job.id)), |list| {
         list.layers.push(LayerInfo {
             id,
             name,
@@ -683,6 +760,8 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             opacity: 100,
             group: None,
             crs: crs.code(),
+            declared,
+            edition: 0,
             off_map: mesh.bounds.is_none(),
             data,
             attributes,
@@ -695,68 +774,179 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
     })
 }
 
-/// Lit les couches d'un projet qui attendent leur fichier.
-pub fn load(app: AppHandle) {
-    let mut sources: Vec<Source> = Vec::new();
-    for layer in app.state::<Layers>().list().layers {
-        if layer.state == LayerState::Loading && !sources.contains(&layer.source) {
-            sources.push(layer.source);
+/// Relit les fichiers de toutes les couches, qui gardent leur aspect.
+pub fn refresh(app: AppHandle) {
+    let layers = app.state::<Layers>();
+    let busy = layers.change(&app, |list| {
+        if list.loading > 0 {
+            return true;
         }
-    }
-    if !sources.is_empty() {
-        in_background(app, sources.len(), move |job| {
-            for source in sources {
-                if job.is_over() {
-                    return;
-                }
-                if let Err(code) = fill(job, &source) {
-                    let state = if source.path.is_file() {
-                        LayerState::Unreadable
-                    } else {
-                        LayerState::Missing
-                    };
-                    job.change(|list| {
-                        for layer in list.waiting(&source) {
-                            layer.state = state;
-                        }
-                    });
-                    job.report(text(source.path.file_name()), code);
-                }
-                job.step();
-            }
-        });
+        // Un fichier perdu est peut-être revenu.
+        for layer in list.layers.iter_mut().filter(|layer| layer.is_lost()) {
+            layer.state = LayerState::Loading;
+        }
+        false
+    });
+    if !busy {
+        read(app.clone(), true);
     }
 }
 
-/// Lit un fichier pour toutes les couches qui l'attendent.
-fn fill(job: &Job, source: &Source) -> Result<(), &'static str> {
-    let dataset = guard(|| read_again(&source.path, source.table.as_deref()))?;
-    let data = Arc::new(dataset.data);
-    let kind = data.kind().ok_or("empty")?;
+/// Revient sur la dernière action, ou la rétablit.
+pub fn travel(app: AppHandle, back: bool) {
+    let layers = app.state::<Layers>();
+    let found = layers.change(&app, |list| {
+        let then = layers.history.lock().unwrap().step(back, list)?;
+        let (basemap, wanted) = (list.basemap, list.wanted);
+        let follow = list.restore(then);
+        let map = app.state::<MapView>();
+        if list.basemap != basemap {
+            map.send(Message::ShowBasemap(list.basemap));
+        }
+        for (id, copy) in follow.copies {
+            map.send(Message::DuplicateLayer { id, copy });
+        }
+        for id in follow.removed {
+            map.send(Message::RemoveLayer(id));
+        }
+        Some(list.wanted != wanted)
+    });
+    if found == Some(true) {
+        follow_projection(app.clone());
+    }
+    if found.is_some() {
+        load(app.clone());
+    }
+}
+
+/// Lit les fichiers que des couches attendent.
+pub fn load(app: AppHandle) {
+    read(app, false);
+}
+
+/// `again` : relit aussi les fichiers des autres couches.
+fn read(app: AppHandle, again: bool) {
+    let mut sources: Vec<Source> = Vec::new();
+    for layer in app.state::<Layers>().list().layers {
+        let wanted = again || layer.state == LayerState::Loading;
+        if wanted && !sources.contains(&layer.source) {
+            sources.push(layer.source);
+        }
+    }
+    if sources.is_empty() {
+        return;
+    }
+    in_background(app, sources.len(), move |job| {
+        let mut missing = false;
+        for source in sources {
+            if job.is_over() {
+                return;
+            }
+            if let Err(code) = fill(job, &source, again) {
+                let gone = !source.path.is_file();
+                job.change(|list| {
+                    for id in list.lose(&source, gone) {
+                        job.app.state::<MapView>().send(Message::RemoveLayer(id));
+                    }
+                });
+                if gone {
+                    missing = true;
+                } else {
+                    job.report(text(source.path.file_name()), code);
+                }
+            }
+            job.step();
+        }
+        if missing && !job.is_over() {
+            let _ = job.app.emit("files-missing", ());
+        }
+    });
+}
+
+/// Ce que donne un fichier, partagé entre une couche et ses copies.
+struct Content {
+    data: Arc<VectorData>,
+    attributes: Arc<Attributes>,
+    table: Option<String>,
+    declared: Option<u16>,
+}
+
+impl Content {
+    fn read(source: &Source) -> Result<Self, &'static str> {
+        let dataset = guard(|| read_again(&source.path, source.table.as_deref()))?;
+        Ok(Self {
+            data: Arc::new(dataset.data),
+            attributes: dataset.attributes,
+            table: dataset.table,
+            declared: dataset.crs.map(Crs::code),
+        })
+    }
+
+    /// Celui d'une couche déjà lue.
+    fn of(layer: &LayerInfo) -> Self {
+        Self {
+            data: layer.data.clone(),
+            attributes: layer.attributes.clone(),
+            table: layer.source.table.clone(),
+            declared: layer.declared,
+        }
+    }
+
+    /// Système d'une couche avec ce contenu. Celui que l'utilisateur a choisi reste, sauf si le
+    /// fichier en annonce maintenant un autre.
+    fn crs(&self, layer: &LayerInfo) -> u16 {
+        match layer.declared.zip(self.declared) {
+            Some((before, now)) if before != now => now,
+            _ => layer.crs,
+        }
+    }
+
+    /// Une couche de ce fichier n'a pas encore ce contenu.
+    fn is_new(&self, layer: &LayerInfo) -> bool {
+        layer.state == LayerState::Loading
+            || layer.state == LayerState::Ready && !Arc::ptr_eq(&layer.data, &self.data)
+    }
+}
+
+/// Lit un fichier pour toutes les couches qui en viennent. Sans `again`, seulement si l'une d'elles
+/// l'attend et qu'aucune autre ne l'a déjà lu.
+fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
+    let mut layers = job.layers.list().layers;
+    layers.retain(|layer| layer.source == *source);
+    if !again
+        && layers
+            .iter()
+            .all(|layer| layer.state != LayerState::Loading)
+    {
+        return Ok(());
+    }
+    let known = layers.iter().find(|layer| !again && layer.is_drawn());
+    let content = known.map_or_else(|| Content::read(source), |known| Ok(Content::of(known)))?;
+    let kind = content.data.kind().ok_or("empty")?;
+    let concerned = |layer: &LayerInfo| layer.source == *source && content.is_new(layer);
     // Les copies d'une couche partagent tout, sauf si leur système de coordonnées diffère.
     loop {
-        let next = job.layers.list().waiting(source).next().map(|l| l.crs);
-        let Some(code) = next.filter(|_| !job.is_over()) else {
+        let layers = job.layers.list().layers;
+        let next = layers.iter().find(|layer| concerned(layer));
+        let Some(code) = next.filter(|_| !job.is_over()).map(|l| content.crs(l)) else {
             return Ok(());
         };
         let crs = Crs::from_code(code).ok_or("content")?;
-        let mesh = prepare(&data, crs, job.projection)?;
+        let mesh = prepare(&content.data, crs, job.projection)?;
         job.change(|list| {
             let map = job.app.state::<MapView>();
             let (index, off_map) = (mesh.index.clone(), mesh.bounds.is_none());
+            let mut layers: Vec<_> = (list.layers.iter_mut())
+                .filter(|layer| concerned(layer) && content.crs(layer) == code)
+                .collect();
+            // D'abord celles que la carte montre déjà : elle ne fait que les replacer.
+            layers.sort_by_key(|layer| !layer.is_drawn());
             let mut mesh = Some(mesh);
             let mut first = None;
-            for layer in list.waiting(source).filter(|layer| layer.crs == code) {
-                layer.state = LayerState::Ready;
-                layer.source.table.clone_from(&dataset.table);
-                layer.kind = kind;
-                layer.features = data.features;
-                layer.off_map = off_map;
-                layer.data = data.clone();
-                layer.attributes = dataset.attributes.clone();
-                layer.index = index.clone();
+            for layer in layers {
                 let id = *first.get_or_insert(layer.id);
                 map.send(match mesh.take() {
+                    Some(mesh) if layer.is_drawn() => Message::ReplaceLayer { id, mesh },
                     Some(mesh) => Message::AddLayer {
                         id,
                         style: layer.style,
@@ -764,6 +954,17 @@ fn fill(job: &Job, source: &Source) -> Result<(), &'static str> {
                     },
                     None => Message::DuplicateLayer { id, copy: layer.id },
                 });
+                layer.state = LayerState::Ready;
+                layer.source.table.clone_from(&content.table);
+                layer.kind = kind;
+                layer.features = content.data.features;
+                layer.crs = code;
+                layer.declared = content.declared;
+                layer.edition += 1;
+                layer.off_map = off_map;
+                layer.data = content.data.clone();
+                layer.attributes = content.attributes.clone();
+                layer.index = index.clone();
             }
         });
     }
@@ -825,6 +1026,8 @@ pub mod tests {
             opacity: 100,
             group: None,
             crs: 2154,
+            declared: None,
+            edition: 0,
             off_map: false,
             data: Arc::default(),
             attributes: Arc::default(),
@@ -868,6 +1071,62 @@ pub mod tests {
         assert!(opened(&[]).is_empty());
     }
 
+    fn drawn(list: &mut LayerList, id: u32) -> &mut LayerInfo {
+        let rank = list.rank(id).unwrap();
+        let layer = &mut list.layers[rank];
+        layer.data = Arc::new(VectorData {
+            features: 3,
+            ..VectorData::default()
+        });
+        layer
+    }
+
+    #[test]
+    fn a_file_that_vanishes_leaves_the_map() {
+        let after = |gone| {
+            let mut list = list(&["a", "b", "c"]);
+            let source = drawn(&mut list, 0).source.clone();
+            drawn(&mut list, 1);
+            // Une copie de la première, que la carte n'a pas encore.
+            list.layers[2].source = source.clone();
+            list.layers[2].state = LayerState::Loading;
+            let erased = list.lose(&source, gone);
+            let states: Vec<_> = list
+                .layers
+                .iter()
+                .map(|l| (l.state, l.is_drawn()))
+                .collect();
+            (erased, states)
+        };
+        use LayerState::{Missing, Ready, Unreadable};
+        let left = vec![(Missing, false), (Ready, true), (Missing, false)];
+        assert_eq!(after(true), (vec![0], left));
+        // Un fichier abîmé, ou qu'un autre logiciel est en train d'écrire.
+        let kept = vec![(Ready, true), (Ready, true), (Unreadable, false)];
+        assert_eq!(after(false), (vec![], kept));
+    }
+
+    #[test]
+    fn a_file_read_again_keeps_the_chosen_system() {
+        let mut list = list(&["a"]);
+        let layer = drawn(&mut list, 0);
+        (layer.crs, layer.declared) = (2154, Some(4326));
+        let mut content = Content::of(layer);
+        assert!(!content.is_new(layer), "le même contenu");
+        content.data = Arc::default();
+        assert!(content.is_new(layer));
+        assert_eq!(content.crs(layer), 2154, "corrigé par l'utilisateur");
+        content.declared = None;
+        assert_eq!(content.crs(layer), 2154);
+        content.declared = Some(3857);
+        assert_eq!(content.crs(layer), 3857, "le fichier a été converti");
+        // Un projet ne sait pas ce que le fichier annonçait : la couche garde son système.
+        layer.declared = None;
+        assert_eq!(content.crs(layer), 2154);
+        layer.state = LayerState::Missing;
+        assert!(!content.is_new(layer));
+    }
+
     /// L'interface lit ces champs par leur nom : ce test fige le contrat.
     #[test]
     fn the_list_matches_what_the_interface_reads() {
@@ -888,6 +1147,7 @@ pub mod tests {
                 file: "cc44.geojson".into(),
                 name: "cc44".into(),
                 source: Source::default(),
+                declared: None,
                 data: Arc::default(),
                 attributes: Arc::default(),
             }],
@@ -902,7 +1162,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données"},"style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"offMap":false}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}]}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données"},"style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

@@ -52,6 +52,8 @@ Principe central : **Rust détient les données et l'état, l'interface les affi
 
 **Projet** (D026) : `project.rs` traduit la liste des couches et la carte en fichier `.gisele`, et retour ; `session.rs` tient le projet ouvert, les derniers projets et la question avant de les quitter. À l'ouverture, les couches prennent leur place tout de suite, puis se remplissent une par une. Changer de projet rend sans effet les lectures commencées pour l'ancien.
 
+**Annuler, rétablir, rafraîchir** (D027) : toute action de l'utilisateur passe par `Layers::act`, qui confie à `history.rs` la liste d'avant, sans les données. Y revenir change la liste aussitôt ; ce qui demande un calcul (projection) ou un fichier suit en arrière-plan, par le même chemin que l'ouverture d'un projet. Rafraîchir emprunte ce chemin pour toutes les couches.
+
 **Types partagés** : les types TypeScript sont générés depuis Rust, afin que les deux côtés ne divergent pas.
 
 **Fils d'exécution** : interface système, rendu (seul propriétaire de wgpu), et un groupe de fils pour les calculs. Ils communiquent par files de messages. Une image n'est dessinée que si quelque chose change, pour épargner la batterie.
