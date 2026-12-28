@@ -49,18 +49,20 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 
 ## M3. Explorer et représenter
 
-Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 décembre 2026, à confirmer par Diego.
+Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 décembre 2026, revu le 28 avec les types de représentation voulus par Diego (D028). Ordre à confirmer.
 
 - [ ] **M3.1** Table : tri, filtres et requêtes, qui agissent aussi sur la carte
 - [ ] **M3.2** Ouvrir un CSV et le relier à une couche par un champ (avancé de M4.3)
-- [ ] **M3.3** Catégories : une couleur par valeur. Base des cartes thématiques, avec la légende dans le panneau Couches
-- [ ] **M3.4** Choroplèthes : quantiles, intervalles égaux, Jenks, moyenne et écart-type, manuelle, avec histogramme
-- [ ] **M3.5** Symboles proportionnels
-- [ ] **M3.6** Carte de chaleur
-- [ ] **M3.7** Étiquettes avec halo et collisions
-- [ ] **M3.8** WMTS et WMS (dont GeoServer), catalogue Géoplateforme
-- [ ] **M3.9** WFS (dont GeoServer)
-- [ ] **M3.10** Export SVG, sans fond de carte
+- [ ] **M3.3** Choix de la représentation dans la symbologie, et catégories : une couleur par valeur. Points, lignes et polygones, avec la légende dans le panneau Couches
+- [ ] **M3.4** Choroplèthes : continue, Jenks, quantiles, intervalles égaux, moyenne et écart-type, manuelle, avec histogramme. Points, lignes et polygones
+- [ ] **M3.5** Choroplèthe bivariée, sur les polygones
+- [ ] **M3.6** Taille (symboles proportionnels) : cercles sur les points et au centre des polygones, épaisseur des lignes
+- [ ] **M3.7** Heatmap, sur les points
+- [ ] **M3.8** H3 : points regroupés par hexagones
+- [ ] **M3.9** Étiquettes avec halo et collisions
+- [ ] **M3.10** WMTS et WMS (dont GeoServer), catalogue Géoplateforme
+- [ ] **M3.11** WFS (dont GeoServer)
+- [ ] **M3.12** Export SVG, sans fond de carte
 
 **Première version publique (0.1)** : installateurs Windows et macOS, et notice.
 

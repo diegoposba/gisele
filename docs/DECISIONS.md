@@ -304,3 +304,14 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Qui avait gardé le thème « Système » passe en clair.
   - L'historique (`history.rs`) garde la liste d'avant chaque action, sans les données. Annuler le retrait d'une couche relit donc son fichier : quelques secondes pour 690 000 parcelles, mais la mémoire est rendue dès le retrait. Une copie encore sur la carte évite cette lecture.
   - Rafraîchir relit tout, même ce qui n'a pas changé : un Shapefile est fait de plusieurs fichiers, et leur date ne suffit pas à savoir lequel a bougé.
+
+## D028. Types de représentation (validée, 2026-12-28)
+- **Contexte** : M3 donne un aspect à chaque entité. Il faut savoir quels types proposer, et où, avant de construire la base commune.
+- **Options** : quelques types pour toutes les couches, ou une liste propre à chaque géométrie.
+- **Décision** de Diego : on choisit le type en haut du panneau Symbologie, parmi ceux qui conviennent à la couche.
+  - Points : Simple, Catégories, Choroplèthe, Taille, Heatmap, H3.
+  - Lignes : Simple, Catégories, Choroplèthe, Taille.
+  - Polygones : Simple, Catégories, Choroplèthe simple ou bivariée, Taille. Pour la taille, Gisèle place elle-même un cercle au centre de chaque polygone.
+  - Catégories et choroplèthes proposent des palettes adaptées à leur type.
+  - Une choroplèthe demande le nombre de classes et la méthode : continue, Jenks, quantiles, intervalles égaux, manuelle, etc.
+- **Conséquences** : M3 passe de dix à douze étapes (`docs/M3.md`), la bivariée et H3 étant nouvelles. Des palettes sont à créer, dont des grilles pour la bivariée. H3 demandera sans doute une bibliothèque de plus.

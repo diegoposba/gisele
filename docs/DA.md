@@ -84,7 +84,7 @@ Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une applic
 - **Icônes.** Dessinées pour Gisèle, dans `design/icones/`, avec leur charte. Traits de 2 px à bouts ronds : la main dans les icônes, les angles vifs dans l'interface. Toujours à 20 px, à la couleur du texte voisin.
 - **Nord.** Le bouton du nord, sous le zoom, tourne avec la carte et se couche avec elle en 3D, aux trois quarts de son angle : couché autant qu'elle, on ne lirait plus sa direction. Un clic remet le nord en haut sans changer l'inclinaison. Il remplace « Vue de départ ». Demande de Diego.
 - **Drapeaux.** Les langues sont montrées par leur drapeau (`flag-icons`), seule exception à la règle des icônes propres à Gisèle. Demande de Diego.
-- **Étiquettes.** Les noms de villes font partie des tuiles, donc une couche opaque les recouvre. Les étiquettes de Gisèle arrivent en M3.7.
+- **Étiquettes.** Les noms de villes font partie des tuiles, donc une couche opaque les recouvre. Les étiquettes de Gisèle arrivent en M3.9.
 - Les données sont réelles : communes du Vaucluse (geo.api.gouv.fr) et fond © les contributeurs d'OpenStreetMap.
 
 ## Modifier la direction
