@@ -7,7 +7,7 @@
     systems: CrsChoice[];
     /** Code du système en cours. */
     current?: number;
-    onpick: (code: number) => void;
+    onpick: (crs: CrsChoice) => void;
   };
   let { title, systems, current, onpick }: Props = $props();
 </script>
@@ -16,13 +16,13 @@
   <h3>{title}</h3>
 {/if}
 <ul aria-label={title}>
-  {#each systems as { code, name, detail } (code)}
+  {#each systems as crs (crs.code)}
     <li>
-      <button data-crs aria-pressed={code === current} onclick={() => onpick(code)}>
-        <strong>{name}</strong>
-        <span class="mono">EPSG:{code}</span>
-        {#if detail}
-          <span class="detail">{detail}</span>
+      <button data-crs aria-pressed={crs.code === current} onclick={() => onpick(crs)}>
+        <strong>{crs.name}</strong>
+        <span class="mono">EPSG:{crs.code}</span>
+        {#if crs.detail}
+          <span class="detail">{crs.detail}</span>
         {/if}
       </button>
     </li>

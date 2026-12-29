@@ -1,6 +1,7 @@
 // Lecture d'un tableau CSV : ce que Gisèle a reconnu, et ce que l'utilisateur corrige.
 import { invoke } from '@tauri-apps/api/core';
 import type { Value } from './feature.svelte';
+import type { Points } from './points';
 
 /** Mêmes valeurs que dans crates/gisele-io : `csv.rs` et `encoding.rs`. */
 export type Separator = 'semicolon' | 'comma' | 'tab' | 'pipe';
@@ -14,6 +15,8 @@ export type CsvSettings = {
   encoding?: Encoding;
   /** Par nom de colonne. */
   kinds?: Record<string, Kind>;
+  /** Se choisit ailleurs : voir points.ts. */
+  points?: Points;
 };
 
 /** Mêmes champs que `Preview`, dans src-tauri/src/csv.rs. */

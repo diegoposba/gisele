@@ -4,6 +4,7 @@ import type { Filter } from './filters';
 import type { Join } from './joins';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
+import type { Points } from './points';
 import type { LayerStyle } from './style';
 
 /** Où en est la lecture de son fichier : introuvable (`missing`) ou illisible, elle garde sa place. */
@@ -14,8 +15,8 @@ export type Layer = {
   id: number;
   name: string;
   state: LayerState;
-  /** D'où elle vient. */
-  source: { file: string; folder: string };
+  /** D'où elle vient. `points` : colonnes qui la placent, si c'est un tableau mis sur la carte. */
+  source: { file: string; folder: string; points: Points | null };
   style: LayerStyle;
   /** Aspect à l'ouverture du fichier. */
   firstStyle: LayerStyle;
@@ -260,6 +261,7 @@ export function describeError({ file, code }: FileError): string {
     filter_column: m.error_filter_column,
     query_lost: m.error_query_lost,
     join_column: m.error_join_column,
+    coordinates: m.error_coordinates,
     too_large: m.error_layer_too_large,
     curves: m.error_layer_curves,
     project_file: m.error_project_file,

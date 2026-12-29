@@ -7,6 +7,11 @@ export type CrsInfo = { code: number; name: string };
 export type CrsChoice = CrsInfo & { detail?: string };
 export type CrsHints = { current: CrsInfo | null; suggested: CrsInfo[] };
 
+/** Système d'une couche ou d'un fichier en attente, et ceux qui lui vont sans doute. */
+export function crsHints(id: number): Promise<CrsHints> {
+  return invoke('crs_hints', { id });
+}
+
 export function setMapCrs(code: number) {
   void invoke('set_map_crs', { code });
 }

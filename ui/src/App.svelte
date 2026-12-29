@@ -15,6 +15,7 @@
   import { shortcutKeys } from './keys';
   import {
     duplicateLayer,
+    isJoined,
     isLost,
     isTable,
     newGroup,
@@ -33,6 +34,7 @@
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
+  import PointsDialog from './PointsDialog.svelte';
   import Preferences from './Preferences.svelte';
   import { followProject, project } from './project.svelte';
   import SidePanel from './SidePanel.svelte';
@@ -92,6 +94,8 @@
   let layerCrsId = $state<number | null>(null);
   /** Tableau dont on règle la lecture. */
   let csvId = $state<number | null>(null);
+  /** Tableau à placer sur la carte. */
+  let pointsId = $state<number | null>(null);
   /** Couche et tableau à relier. */
   let joinIds = $state<{ layer: number; table: number } | null>(null);
   let innerWidth = $state(window.innerWidth);
@@ -138,6 +142,7 @@
     chooseMapCrs: () => (mapCrsOpen = true),
     chooseLayerCrs: (layer) => (layerCrsId = layer.id),
     chooseCsv: (layer) => (csvId = layer.id),
+    choosePoints: (layer) => (pointsId = layer.id),
     chooseJoin: (layer, table) => (joinIds = { layer: layer.id, table: table.id }),
   });
   const clicked = $derived.by(() => {
@@ -148,6 +153,7 @@
   });
   const layerCrs = $derived(findLayer(layerCrsId));
   const csv = $derived(findLayer(csvId));
+  const points = $derived(findLayer(pointsId));
   const join = $derived({ layer: findLayer(joinIds?.layer), table: findLayer(joinIds?.table) });
   const lost = $derived(layerList.layers.filter(isLost));
   /** Couche de l'entité choisie d'un clic. */
@@ -441,6 +447,12 @@
     />
   {:else if csv}
     <CsvDialog layer={csv} onclose={() => (csvId = null)} />
+  {:else if points}
+    <PointsDialog
+      layer={points}
+      joined={isJoined(points, layerList.layers)}
+      onclose={() => (pointsId = null)}
+    />
   {:else if join.layer && join.table}
     <JoinDialog layer={join.layer} table={join.table} onclose={() => (joinIds = null)} />
   {:else if mapCrsOpen}

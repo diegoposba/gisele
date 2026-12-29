@@ -85,6 +85,8 @@ export type Context = {
   chooseLayerCrs: (layer: Layer) => void;
   /** Réglages d'un tableau CSV. */
   chooseCsv: (layer: Layer) => void;
+  /** Colonnes qui placent un tableau sur la carte. */
+  choosePoints: (layer: Layer) => void;
   /** Champs qui relient un tableau à une couche. */
   chooseJoin: (layer: Layer, table: Layer) => void;
 };
@@ -309,7 +311,7 @@ function joining(layer: Layer, { layers, groups, chooseJoin }: Context): Item {
 
 /** Menu du clic droit sur une couche. */
 export function layerMenu(layer: Layer, context: Context): Group[] {
-  const { duplicate, rename, openStyle, openTable, chooseLayerCrs, chooseCsv } = context;
+  const { duplicate, rename, openStyle, openTable, chooseLayerCrs } = context;
   const { id, source, state } = layer;
   const locate = { text: m.layer_locate(), run: () => locateFile(id, source.file) };
   const ready = state === 'ready';
@@ -317,16 +319,17 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     { text: m.layer_table(), run: () => openTable(layer) },
     ...(isFiltered(layer) ? [{ text: m.filters_clear(), run: () => clearFilters(layer.id) }] : []),
   ];
+  const settings = {
+    text: m.csv_menu(),
+    run: ready ? () => context.chooseCsv(layer) : undefined,
+  };
+  // Des colonnes disparues du fichier rendent la couche illisible : il faut pouvoir en changer.
+  const points = {
+    text: layer.source.points ? m.points_menu() : m.points_place(),
+    run: ready || state === 'unreadable' ? () => context.choosePoints(layer) : undefined,
+  };
   const about: Group[] = isTable(layer)
-    ? [
-        {
-          items: [
-            ...table,
-            joining(layer, context),
-            { text: m.csv_menu(), run: ready ? () => chooseCsv(layer) : undefined },
-          ],
-        },
-      ]
+    ? [{ items: [...table, points, joining(layer, context), settings] }]
     : [
         {
           items: [
@@ -342,6 +345,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
             { text: m.layer_crs(), run: ready ? () => chooseLayerCrs(layer) : undefined },
           ],
         },
+        ...(layer.source.points ? [{ items: [points, settings] }] : []),
       ];
   return [
     ...(isLost(layer) ? [{ items: [locate] }] : []),

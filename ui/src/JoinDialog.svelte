@@ -2,12 +2,11 @@
   // Relier un tableau à une couche : quels champs se correspondent, ce que cela donne, et quelles
   // colonnes ajouter. Rien ne change avant le bouton du bas.
   import { untrack } from 'svelte';
+  import ColumnSelect from './ColumnSelect.svelte';
   import Dialog from './Dialog.svelte';
   import { formatValue } from './feature.svelte';
-  import Icon from './Icon.svelte';
   import { joinFields, setJoin, tryJoin, type JoinFields, type Trial } from './joins';
   import { counted, describeError, isFiltered, type Layer } from './layers';
-  import Menu from './Menu.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
 
@@ -25,18 +24,12 @@
   /** L'ancien résultat reste affiché tant que le nouveau n'est pas prêt. */
   let trial = $state.raw<Trial | null>(null);
   let error = $state<string | null>(null);
-  /** Liste de champs ouverte, et le bouton qui l'a ouverte. */
-  let picking = $state.raw<{ side: 'field' | 'key'; opener: HTMLElement } | null>(null);
   let turn = 0;
 
   const names = $derived(found?.keys.map(({ name }) => name) ?? []);
   const usual = $derived(names.filter((name) => name !== key));
   const columns = $derived(checked ? names.filter((name) => checked!.includes(name)) : usual);
   const all = $derived(columns.length === names.length);
-  const sides = $derived([
-    { side: 'field', label: m.join_field(), value: field, options: found?.fields ?? [] },
-    { side: 'key', label: m.join_key(), value: key, options: found?.keys ?? [] },
-  ] as const);
 
   function fail(code: unknown) {
     error = describeError({ file: `${layer.name}, ${table.name}`, code: String(code) });
@@ -64,17 +57,6 @@
   $effect(() => {
     if (field && key) void test(field, key);
   });
-
-  function choose(side: 'field' | 'key', name: string) {
-    if (side === 'field') field = name;
-    else key = name;
-  }
-
-  function open(event: MouseEvent, side: 'field' | 'key') {
-    if (!found) return;
-    const opener = event.currentTarget as HTMLElement;
-    picking = picking?.side === side ? null : { side, opener };
-  }
 
   function check(name: string, on: boolean) {
     checked = on ? [...columns, name] : columns.filter((column) => column !== name);
@@ -105,44 +87,18 @@
 
 <Dialog title={m.join_title({ table: table.name, layer: layer.name })} wide {onclose}>
   <div class="fields">
-    {#each sides as { side, label, value, options } (side)}
-      <div>
-        <h3 id="join-{side}">{label}</h3>
-        <button
-          class="button"
-          id="join-{side}-value"
-          aria-labelledby="join-{side} join-{side}-value"
-          aria-haspopup="menu"
-          aria-expanded={picking?.side === side}
-          onclick={(event) => open(event, side)}
-        >
-          <span class={{ detail: !value }}>{value ?? m.join_choose()}</span>
-          <Icon name="chevron-bas" size={14} />
-        </button>
-        {#if picking?.side === side}
-          <div class="options">
-            <Menu
-              {label}
-              groups={[
-                {
-                  items: options.map(({ name }) => ({
-                    text: name,
-                    checked: name === value,
-                    run: () => choose(side, name),
-                  })),
-                },
-              ]}
-              focus="current"
-              opener={picking.opener}
-              onclose={(refocus) => {
-                if (refocus) picking?.opener.focus();
-                picking = null;
-              }}
-            />
-          </div>
-        {/if}
-      </div>
-    {/each}
+    <ColumnSelect
+      label={m.join_field()}
+      value={field}
+      options={(found?.fields ?? []).map(({ name }) => name)}
+      onchoose={(name) => (field = name)}
+    />
+    <ColumnSelect
+      label={m.join_key()}
+      value={key}
+      options={names}
+      onchoose={(name) => (key = name)}
+    />
   </div>
   <div class="outcome">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (défile au clavier) -->
@@ -211,40 +167,6 @@
 
   .fields {
     padding: 4px 0 18px;
-  }
-
-  .fields > div {
-    position: relative;
-    display: grid;
-    gap: 6px;
-    min-width: 0;
-    padding: 0 22px;
-  }
-
-  .fields button {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    justify-content: space-between;
-    min-width: 0;
-    font-weight: 400;
-    text-align: left;
-  }
-
-  .fields button span {
-    overflow: hidden;
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .options {
-    --place: 300px;
-
-    position: absolute;
-    z-index: 1;
-    top: calc(100% + 4px);
-    left: 22px;
   }
 
   /* Hauteur fixe : la fenêtre ne saute pas d'un champ à l'autre. */
