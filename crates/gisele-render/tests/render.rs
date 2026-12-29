@@ -2,6 +2,7 @@
 //! Sans carte graphique ni rendu logiciel disponible, les tests sont sautés (message affiché).
 
 use std::f64::consts::PI;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gisele_core::block::LocalBlock;
@@ -12,8 +13,8 @@ use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_l
 use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
-    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
-    render_to_image,
+    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene,
+    TileFilter, render_to_image,
 };
 
 const NW: [u8; 3] = [200, 40, 40];
@@ -89,6 +90,7 @@ impl Gpu {
         self.layers.push(DrawnLayer {
             id,
             style: LayerStyle::new(color),
+            classes: None,
             opacity: 100,
         });
     }
@@ -426,6 +428,91 @@ fn tiny_polygons_seen_from_afar_leave_no_hole() {
 }
 
 #[test]
+fn each_feature_can_have_its_own_color() {
+    const COLORS: [[u8; 3]; 3] = [[30, 30, 220], [20, 160, 40], [210, 40, 170]];
+    let Some(mut gpu) = Gpu::new() else { return };
+    // Trois bandes jointives, trois traits en dessous et trois points au-dessus.
+    let mut data = VectorData::default();
+    for west in [-3.0, -1.0, 1.0] {
+        data.polygons.push(vec![ring(west, -1.0, west + 2.0, 1.0)]);
+        data.lines.push(vec![[west, -2.0], [west + 2.0, -2.0]]);
+        data.points.push([west + 1.0, 2.0]);
+        data.close_feature();
+    }
+    gpu.add_layer(&data, RED);
+    gpu.layers[0].style.fill_opacity = 100;
+    let camera = above(0.0, 0.0, 6.0);
+    let mut check = |of: [u32; 3], colors: &[[u8; 3]]| {
+        gpu.layers[0].classes = Some(Classes {
+            of: Arc::new(of.to_vec()),
+            colors: colors.to_vec(),
+        });
+        let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+        // Un degré mesure 45,5 pixels.
+        for (x, class) in [149, 240, 331].into_iter().zip(of) {
+            let expected = colors[class as usize];
+            for (y, what) in [(160, "surface"), (251, "trait"), (69, "point")] {
+                // Un trait de deux pixels, parfois à cheval : le plus proche suffit.
+                let found = (y - 1..=y + 1).any(|y| image.is(x, y, expected));
+                assert!(found, "{what} {class} : {:?}", image.at(x, y));
+            }
+        }
+        image
+    };
+    let first = check([0, 1, 2], &COLORS);
+    // Le contour, commun à deux voisines, garde la couleur du style.
+    let outline = LayerStyle::new(RED).outline;
+    for x in [194, 285] {
+        let pixel = first.at(x, 180);
+        let close = pixel.iter().zip(outline).all(|(a, b)| a.abs_diff(b) < 20);
+        assert!(close, "{pixel:?} au lieu de {outline:?}");
+    }
+    // D'autres couleurs, d'autres classes, puis de nouveau la même pour toutes.
+    check([0, 1, 2], &[COLORS[2], COLORS[0], COLORS[1]]);
+    check([1, 1, 0], &COLORS[..2]);
+    gpu.layers[0].classes = None;
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!([149, 240, 331].iter().all(|x| image.is(*x, 160, RED)));
+}
+
+#[test]
+fn colors_stay_readable_from_afar() {
+    const BLUE: [u8; 3] = [30, 30, 220];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let mut data = parcels(250, 0.01);
+    data.owners = Default::default();
+    for polygon in std::mem::take(&mut data.polygons) {
+        data.polygons.push(polygon);
+        data.close_feature();
+    }
+    data.features = data.polygons.len();
+    gpu.add_layer(&data, RED);
+    gpu.layers[0].style.fill_opacity = 100;
+    // Moitié gauche en bleu, moitié droite en rouge.
+    let side = |rank: u32| u32::from(rank % 250 >= 125);
+    gpu.layers[0].classes = Some(Classes {
+        of: Arc::new((0..data.polygons.len() as u32).map(side).collect()),
+        colors: vec![BLUE, RED],
+    });
+    // De 0,2 à 1,8 pixel par parcelle.
+    for (zoom, half) in [(5.0, 28), (6.0, 56), (7.0, 113)] {
+        let image = gpu.draw_from(&above(0.0, 0.0, zoom), SIZE, LOGICAL, &[], &[]);
+        for (x, y) in (4..half - 2).flat_map(|x| [(x, 160 - half / 2), (x, 160 + half / 2)]) {
+            assert!(
+                image.is(240 - x, y, BLUE),
+                "zoom {zoom} : {:?}",
+                image.at(240 - x, y)
+            );
+            assert!(
+                image.is(240 + x, y, RED),
+                "zoom {zoom} : {:?}",
+                image.at(240 + x, y)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_layer_shows_at_once_then_sharpens() {
     let Some(mut gpu) = Gpu::new() else { return };
     let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
@@ -434,6 +521,7 @@ fn a_layer_shows_at_once_then_sharpens() {
     gpu.layers.push(DrawnLayer {
         id: 0,
         style: LayerStyle::new(RED),
+        classes: None,
         opacity: 100,
     });
     let send = |gpu: &mut Gpu| {
@@ -672,11 +760,12 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
     let copy = DrawnLayer {
         id: 1,
         style: LayerStyle::new(BLUE),
+        classes: None,
         opacity: 100,
     };
     let camera = above(0.0, 0.0, 6.0);
 
-    gpu.layers = vec![copy, gpu.layers[0]];
+    gpu.layers = vec![copy, gpu.layers[0].clone()];
     let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
     assert!(image.is(240, 160, RED), "l'original est au-dessus");
 
@@ -711,7 +800,7 @@ fn the_chosen_feature_takes_the_place_of_the_original() {
     for (data, color) in [(&both, RED), (&both, PINK), (&one, PINK), (&both, BLUE)] {
         gpu.add_layer(data, color);
     }
-    let [layer, pink, own, above_it] = gpu.layers[..] else {
+    let [layer, pink, own, above_it] = &gpu.layers.clone()[..] else {
         unreachable!()
     };
     let camera = above(0.0, 0.0, 6.0);
@@ -725,9 +814,12 @@ fn the_chosen_feature_takes_the_place_of_the_original() {
         gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
     };
     for opacity in [100, 40] {
-        let faded = |layer: DrawnLayer| DrawnLayer { opacity, ..layer };
-        for above in [&[][..], &[above_it]] {
-            let with = |layer: DrawnLayer| [&[faded(layer)], above].concat();
+        let faded = |layer: &DrawnLayer| DrawnLayer {
+            opacity,
+            ..layer.clone()
+        };
+        for above in [&[][..], std::slice::from_ref(above_it)] {
+            let with = |layer| [&[faded(layer)], above].concat();
             let shown = draw(true, &with(layer));
             let (red, pink) = (draw(false, &with(layer)), draw(false, &with(pink)));
             // Une unité du monde mesure 45 pixels : un intérieur et un point de chaque côté.

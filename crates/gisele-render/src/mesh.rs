@@ -5,7 +5,8 @@
 //! est gardé par case d'une grille, à sa vraie place. Il vaut pour toutes les entités du groupe :
 //! leurs limites communes le restent. Les données de la couche ne changent pas.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
@@ -32,6 +33,8 @@ const MAX_GRID: u32 = 24;
 const SMALL: usize = 500;
 /// Au-delà, le partage du travail entre les cœurs en vaut la peine.
 const MANY: usize = 50_000;
+/// Sommet qui ne dit l'entité d'aucune forme.
+const NOBODY: u32 = u32::MAX;
 
 /// Géométries prêtes pour la carte graphique.
 #[derive(Debug, Default, PartialEq)]
@@ -48,6 +51,8 @@ pub struct LayerMesh {
 pub(crate) struct Group {
     pub kind: Shape,
     pub area: FixedArea,
+    /// Nombre de polygones, et côté de celui du milieu, en unités entières.
+    pub polygons: (usize, f64),
     /// De la version exacte à la plus simple. Chacune a au plus 60 % des traits de la précédente.
     pub levels: Vec<Level>,
 }
@@ -66,6 +71,10 @@ pub(crate) struct Mesh {
     pub area: FixedArea,
     /// Deux entiers de 32 bits par sommet.
     pub corners: Vec<u8>,
+    /// Rang d'une entité par sommet, sur 32 bits. Le premier sommet d'un triangle, d'un trait ou
+    /// d'un point dit à laquelle il appartient : les autres peuvent servir à plusieurs. Un contour
+    /// peut nommer une voisine.
+    pub owners: Vec<u8>,
     /// Trois numéros de sommet par triangle, sur 16 bits.
     pub triangles: Vec<u8>,
     /// Deux numéros de sommet par trait. Les mêmes, le trait est un point.
@@ -83,7 +92,7 @@ impl Mesh {
     }
 
     pub fn size(&self) -> usize {
-        self.corners.len() + self.triangles.len() + self.strokes.len()
+        self.corners.len() + self.owners.len() + self.triangles.len() + self.strokes.len()
     }
 }
 
@@ -173,7 +182,6 @@ impl Hasher for Mix {
 }
 
 type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
-type FastSet<K> = HashSet<K, BuildHasherDefault<Mix>>;
 
 fn key([x, y]: [u32; 2]) -> u64 {
     u64::from(x) << 32 | u64::from(y)
@@ -290,6 +298,8 @@ struct Shapes {
     paths: Vec<Range<usize>>,
     /// Pour chaque polygone, sa part de `paths`.
     polygons: Vec<Range<usize>>,
+    /// Pour chaque polygone, ligne ou point, le rang de son entité.
+    owners: Vec<u32>,
 }
 
 impl Shapes {
@@ -314,6 +324,8 @@ impl Shapes {
         };
         for &rank in members {
             let rank = rank as usize;
+            let owner = data.owner(kind, rank).map_or(NOBODY, |owner| owner as u32);
+            shapes.owners.push(owner);
             match kind {
                 Shape::Polygons => {
                     let first = shapes.paths.len();
@@ -367,6 +379,7 @@ impl Shapes {
             route: Vec::new(),
             paths: Vec::new(),
             polygons: Vec::new(),
+            owners: Vec::new(),
         }
     }
 
@@ -389,6 +402,7 @@ impl Shapes {
             shapes.add_path(corners.filter_map(|corner| replace(*corner)));
         }
         shapes.polygons.clone_from(&self.polygons);
+        shapes.owners.clone_from(&self.owners);
         shapes
     }
 
@@ -397,6 +411,7 @@ impl Shapes {
         let mut levels = vec![self.level(0)];
         let areas = levels[0].meshes.iter().map(|mesh| mesh.area);
         let area = areas.reduce(FixedArea::union)?;
+        let polygons = (self.polygons.len(), self.side());
         let mut last = self.weight(0);
         for grid in 1..=MAX_GRID {
             if last <= SMALL {
@@ -412,8 +427,33 @@ impl Shapes {
         Some(Group {
             kind: self.kind,
             area,
+            polygons,
             levels,
         })
+    }
+
+    /// Côté du polygone du milieu, du plus petit au plus grand, comme s'il était carré.
+    fn side(&self) -> f64 {
+        let surface = |rings: &Range<usize>| {
+            let ring = &self.route[self.paths.get(rings.start)?.clone()];
+            let first = self.corners[*ring.first()? as usize].at.map(f64::from);
+            let from = |corner: &u32| {
+                let at = self.corners[*corner as usize].at.map(f64::from);
+                [at[0] - first[0], at[1] - first[1]]
+            };
+            let pairs = ring.windows(2).map(|pair| (from(&pair[0]), from(&pair[1])));
+            let twice: f64 = pairs.map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum();
+            Some(twice.abs() / 2.0)
+        };
+        let mut surfaces: Vec<f64> = self.polygons.iter().filter_map(surface).collect();
+        if surfaces.is_empty() {
+            return 0.0;
+        }
+        let middle = surfaces.len() / 2;
+        surfaces
+            .select_nth_unstable_by(middle, f64::total_cmp)
+            .1
+            .sqrt()
     }
 
     /// Nombre de traits et de points à dessiner sur une grille, limites communes comptées deux fois.
@@ -458,12 +498,15 @@ impl Shapes {
         if self.kind == Shape::Points {
             // Le dernier de chaque case : c'est lui qui cache les autres.
             let mut seen = vec![false; shapes.corners.len()];
-            shapes.paths.reverse();
-            (shapes.paths).retain(|path| {
-                let corner = shapes.route[path.clone()].first();
-                corner.is_some_and(|c| !std::mem::replace(&mut seen[*c as usize], true))
-            });
-            shapes.paths.reverse();
+            let points = shapes.paths.drain(..).zip(shapes.owners.drain(..)).rev();
+            let mut last: Vec<_> = points
+                .filter(|(path, _)| {
+                    let corner = shapes.route[path.clone()].first();
+                    corner.is_some_and(|c| !std::mem::replace(&mut seen[*c as usize], true))
+                })
+                .collect();
+            last.reverse();
+            (shapes.paths, shapes.owners) = last.into_iter().unzip();
         }
         shapes
     }
@@ -474,12 +517,11 @@ impl Shapes {
             Shape::Polygons => {
                 let mut earcut = Earcut::new();
                 let mut triangles: Vec<u32> = Vec::new();
-                for rings in &self.polygons {
+                for (rings, owner) in self.polygons.iter().zip(&self.owners) {
                     let mut corners: Vec<u32> = Vec::new();
                     let mut holes: Vec<u32> = Vec::new();
                     for rank in rings.clone() {
                         let ring = &self.route[self.paths[rank].clone()];
-                        builder.path(ring, true);
                         // Le dernier sommet répète le premier : inutile pour les triangles.
                         let ring = match ring {
                             [start @ .., last] if start.first() == Some(last) => start,
@@ -500,19 +542,25 @@ impl Shapes {
                     earcut.earcut(corners.iter().map(place), &holes, &mut triangles);
                     let (triangles, _) = triangles.as_chunks();
                     for triangle in triangles {
-                        builder.triangle(triangle.map(|i| corners[i as usize]));
+                        builder.triangle(triangle.map(|i| corners[i as usize]), *owner);
+                    }
+                }
+                // Après tous les triangles, pour leur laisser les sommets libres.
+                for (rings, owner) in self.polygons.iter().zip(&self.owners) {
+                    for path in &self.paths[rings.clone()] {
+                        builder.path(&self.route[path.clone()], *owner, true);
                     }
                 }
             }
             Shape::Lines => {
-                for path in &self.paths {
-                    builder.path(&self.route[path.clone()], false);
+                for (path, owner) in self.paths.iter().zip(&self.owners) {
+                    builder.path(&self.route[path.clone()], *owner, false);
                 }
             }
             Shape::Points => {
-                for path in &self.paths {
+                for (path, owner) in self.paths.iter().zip(&self.owners) {
                     for corner in &self.route[path.clone()] {
-                        builder.point(*corner);
+                        builder.point(*corner, *owner);
                     }
                 }
             }
@@ -531,10 +579,12 @@ struct Builder<'a> {
     ranks: Vec<(u32, u16)>,
     meshes: Vec<Mesh>,
     corners: Vec<u8>,
+    owners: Vec<u32>,
     triangles: Vec<u8>,
     strokes: Vec<u8>,
     area: Option<FixedArea>,
-    drawn: FastSet<u64>,
+    /// Place de chaque trait, d'après ses deux bouts.
+    drawn: FastMap<u64, usize>,
 }
 
 impl<'a> Builder<'a> {
@@ -544,10 +594,11 @@ impl<'a> Builder<'a> {
             ranks: vec![(u32::MAX, 0); source.len()],
             meshes: Vec::new(),
             corners: Vec::new(),
+            owners: Vec::new(),
             triangles: Vec::new(),
             strokes: Vec::new(),
             area: None,
-            drawn: FastSet::default(),
+            drawn: FastMap::default(),
         }
     }
 
@@ -567,6 +618,7 @@ impl<'a> Builder<'a> {
             self.meshes.push(Mesh {
                 area,
                 corners: std::mem::take(&mut self.corners),
+                owners: (self.owners.drain(..)).flat_map(u32::to_le_bytes).collect(),
                 triangles: std::mem::take(&mut self.triangles),
                 strokes: std::mem::take(&mut self.strokes),
             });
@@ -583,6 +635,7 @@ impl<'a> Builder<'a> {
         let rank = (self.corners.len() / 8) as u16;
         self.corners
             .extend(at.into_iter().flat_map(u32::to_le_bytes));
+        self.owners.push(NOBODY);
         let place = Some(FixedArea::point(at));
         self.area = unite(self.area, place, FixedArea::union);
         rank
@@ -599,40 +652,72 @@ impl<'a> Builder<'a> {
         rank
     }
 
-    fn triangle(&mut self, corners: [u32; 3]) {
+    /// Numéros de sommets, dont le premier dit l'entité. Un sommet n'en dit qu'une : s'ils sont
+    /// tous pris, l'un d'eux est copié, sauf si le nom d'une voisine suffit (`loose`).
+    fn held<const N: usize>(&mut self, corners: [u32; N], owner: u32, loose: bool) -> [u16; N] {
+        let mut ranks = corners.map(|corner| self.rank(corner));
+        let holder = |wanted| (ranks.iter()).position(|rank| self.owners[*rank as usize] == wanted);
+        let first = holder(owner).or_else(|| holder(NOBODY));
+        if first.is_none() && loose {
+            return ranks;
+        }
+        let first = first.unwrap_or_else(|| {
+            ranks[0] = self.add_corner(corners[0]);
+            self.ranks[corners[0] as usize] = (self.meshes.len() as u32, ranks[0]);
+            0
+        });
+        self.owners[ranks[first] as usize] = owner;
+        ranks.rotate_left(first);
+        ranks
+    }
+
+    fn triangle(&mut self, corners: [u32; 3], owner: u32) {
         self.make_room();
-        let ranks = corners.map(|corner| self.rank(corner));
+        let ranks = self.held(corners, owner, false);
         push(&mut self.triangles, ranks);
     }
 
-    fn path(&mut self, path: &[u32], closed: bool) {
+    /// Traits d'une ligne, ou d'un anneau : ceux-là servent aux deux voisins.
+    fn path(&mut self, path: &[u32], owner: u32, ring: bool) {
         let (Some(first), Some(last)) = (path.first(), path.last()) else {
             return;
         };
         for pair in path.windows(2) {
-            self.stroke(pair[0], pair[1]);
+            self.stroke([pair[0], pair[1]], owner, ring);
         }
-        if path.len() == 1 || closed && first != last {
-            self.stroke(*last, *first);
+        if path.len() == 1 || ring && first != last {
+            self.stroke([*last, *first], owner, ring);
         }
     }
 
-    fn stroke(&mut self, a: u32, b: u32) {
+    fn stroke(&mut self, [a, b]: [u32; 2], owner: u32, shared: bool) {
         let beyond = |corner: u32| self.source[corner as usize].beyond;
         if beyond(a) & beyond(b) != 0 {
             return;
         }
         self.make_room();
-        if self.drawn.insert(key([a.min(b), a.max(b)])) {
-            let ends = [self.rank(a), self.rank(b)];
+        let end = self.strokes.len();
+        let place = match self.drawn.entry(key([a.min(b), a.max(b)])) {
+            Entry::Vacant(free) => *free.insert(end),
+            Entry::Occupied(_) if shared => return,
+            // Une autre ligne passe déjà là : comme pour les points, la dernière la cache.
+            Entry::Occupied(taken) => *taken.get(),
+        };
+        let ends = self.held([a, b], owner, shared);
+        if place == end {
             push(&mut self.strokes, ends);
+        } else {
+            let mut bytes = Vec::with_capacity(4);
+            push(&mut bytes, ends);
+            self.strokes[place..place + 4].copy_from_slice(&bytes);
         }
     }
 
-    fn point(&mut self, corner: u32) {
+    fn point(&mut self, corner: u32, owner: u32) {
         if self.source[corner as usize].beyond == 0 {
             self.make_room();
-            self.add_corner(corner);
+            let rank = self.add_corner(corner);
+            self.owners[rank as usize] = owner;
         }
     }
 }
@@ -643,6 +728,7 @@ fn push<const N: usize>(bytes: &mut Vec<u8>, values: [u16; N]) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::f64::consts::TAU;
 
     use gisele_core::crs::Crs;
@@ -659,12 +745,14 @@ mod tests {
         .unwrap()
     }
 
+    /// Une entité par polygone.
     fn polygons(polygons: Vec<Vec<Vec<Position>>>) -> VectorData {
-        VectorData {
-            features: polygons.len(),
-            polygons,
-            ..VectorData::default()
+        let mut data = VectorData::default();
+        for polygon in polygons {
+            data.polygons.push(polygon);
+            data.close_feature();
         }
+        data
     }
 
     /// Parcelles carrées et jointives, `side` par côté.
@@ -765,6 +853,69 @@ mod tests {
         assert_eq!(corners(&group.levels[0].meshes[0]).len(), 9);
         assert_eq!(strokes(&group.levels[0]), 12);
         assert_eq!(group.levels[0].meshes[0].triangles.len(), 4 * 2 * 6);
+    }
+
+    /// Entité du sommet qui commence chaque forme.
+    fn owners(mesh: &Mesh, list: &[u8], step: usize) -> Vec<u32> {
+        let owners = mesh.owners.as_chunks().0;
+        let firsts = list.as_chunks().0.iter().step_by(step);
+        let owner = |rank: &[u8; 2]| owners[u16::from_le_bytes(*rank) as usize];
+        firsts.map(|rank| u32::from_le_bytes(owner(rank))).collect()
+    }
+
+    #[test]
+    fn each_triangle_knows_its_feature() {
+        let side = 120;
+        let mesh = mesh(&parcels(side));
+        let mut triangles = vec![0; side * side];
+        let mut count = 0;
+        for level in mesh.groups.iter().map(|group| &group.levels[0]) {
+            for mesh in &level.meshes {
+                assert_eq!(mesh.owners.len() * 2, mesh.corners.len());
+                count += mesh.owners.len() / 4;
+                for owner in owners(mesh, &mesh.triangles, 3) {
+                    triangles[owner as usize] += 1;
+                }
+            }
+        }
+        assert!(triangles.iter().all(|count| *count == 2));
+        // Les sommets restent communs aux voisines : quatre par parcelle s'ils ne l'étaient pas.
+        assert!(count < side * side * 11 / 10, "{count} sommets");
+        for group in &mesh.groups {
+            let known = |mesh: &Mesh| {
+                let owners = owners(mesh, &mesh.triangles, 3);
+                owners.iter().all(|owner| (*owner as usize) < side * side)
+            };
+            assert!(group.levels.iter().flat_map(|l| &l.meshes).all(known));
+            // Une parcelle d'un millième de degré, au 47e parallèle.
+            let (width, across) = (1e-3 / 360.0 * 32f64.exp2(), 47f64.to_radians().cos());
+            let (polygons, size) = group.polygons;
+            assert!(polygons > 0 && (size / width * across.sqrt() - 1.0).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn the_last_line_covers_the_others() {
+        let mut data = VectorData::default();
+        let place = |x: f64| [2.0 + x * 1e-3, 47.0];
+        for (from, to) in [(0, 3), (1, 2), (2, 4)] {
+            data.lines
+                .push((from..=to).map(|x| place(f64::from(x))).collect());
+            data.close_feature();
+        }
+        let mesh = mesh(&data);
+        let exact = &mesh.groups[0].levels[0].meshes[0];
+        assert_eq!(owners(exact, &exact.strokes, 2), [0, 1, 2, 2]);
+        // Des points très proches : de loin, il n'en reste que les derniers.
+        let mut data = VectorData::default();
+        for rank in 0..2000 {
+            data.points.push(place(f64::from(rank) * 1e-3));
+            data.close_feature();
+        }
+        let mesh = self::mesh(&data);
+        let last = &mesh.groups[0].levels.last().unwrap().meshes[0];
+        assert!(last.owners.len() <= 4 * 1000, "la moitié au plus");
+        assert!(last.owners.ends_with(&1999u32.to_le_bytes()));
     }
 
     #[test]

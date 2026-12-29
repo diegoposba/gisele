@@ -46,6 +46,7 @@ impl LayerList {
         let placed = layers.map(|layer| Placed {
             id: layer.id,
             style: layer.style,
+            classes: None,
             visible: layer.visible && !layer.group.is_some_and(hidden),
             opacity: layer.opacity,
         });

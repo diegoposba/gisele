@@ -23,6 +23,8 @@ struct Paint {
     // Épaisseur d'un trait ou diamètre d'un point.
     size: f32,
     ring_size: f32,
+    // Part de la couleur propre à l'entité, dans les couches qui en ont.
+    own: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -31,6 +33,11 @@ struct Paint {
 // comptés depuis le premier sommet de leur maillage.
 @group(2) @binding(0) var<storage, read> corners: array<vec2<u32>>;
 @group(2) @binding(1) var<storage, read> strokes: array<u32>;
+// Rang d'une entité par sommet : celle des formes dont il est le premier.
+@group(2) @binding(2) var<storage, read> owners: array<u32>;
+// Couches où chaque entité a sa couleur : numéro de couleur de chaque entité, puis les couleurs.
+@group(3) @binding(0) var<storage, read> classes: array<u32>;
+@group(3) @binding(1) var<storage, read> colors: array<vec4<f32>>;
 
 // En dessous, un point est derrière l'observateur ou tout contre lui.
 const NEAR: f32 = 0.05;
@@ -53,6 +60,13 @@ fn to_screen(p: vec2<u32>) -> vec4<f32> {
     return view.matrix * vec4<f32>(x, south * view.unit, 0.0, 1.0);
 }
 
+// Couleur d'une entité. Le rang d'un sommet qui n'est le premier d'aucune forme n'a pas de sens, et
+// ce qu'il donne ne sert à rien.
+fn own_color(feature: u32) -> vec4<f32> {
+    let rank = classes[min(feature, arrayLength(&classes) - 1u)];
+    return vec4<f32>(mix(paint.color.rgb, colors[rank].rgb, paint.own), paint.color.a);
+}
+
 @vertex
 fn vs_fill(@location(0) position: vec2<u32>) -> @builtin(position) vec4<f32> {
     return to_screen(position);
@@ -63,21 +77,33 @@ fn fs_fill() -> @location(0) vec4<f32> {
     return paint.color;
 }
 
+struct Surface {
+    @builtin(position) position: vec4<f32>,
+    // `flat` : la couleur du premier sommet vaut pour tout le triangle.
+    @location(0) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex
+fn vs_own_fill(@location(0) position: vec2<u32>, @location(1) owner: u32) -> Surface {
+    return Surface(to_screen(position), own_color(owner));
+}
+
+@fragment
+fn fs_own_fill(in: Surface) -> @location(0) vec4<f32> {
+    return in.color;
+}
+
 struct Stroke {
     @builtin(position) position: vec4<f32>,
     // Le long du trait et en travers, en pixels logiques.
     @location(0) offset: vec2<f32>,
     @location(1) @interpolate(flat) length: f32,
+    @location(2) @interpolate(flat) color: vec4<f32>,
 }
 
 // Un triangle par trait, deux fois plus rapide à dessiner qu'un rectangle. Il contient celui du
 // trait, assez large pour des bouts ronds : ils font aussi les angles.
-@vertex
-fn vs_line(
-    @builtin(vertex_index) index: u32,
-    // Premier sommet du maillage.
-    @builtin(instance_index) first: u32,
-) -> Stroke {
+fn stroke(index: u32, first: u32) -> Stroke {
     let ends = strokes[index / 3u];
     let corner = index % 3u;
     var out: Stroke;
@@ -113,6 +139,27 @@ fn vs_line(
     return out;
 }
 
+@vertex
+fn vs_line(
+    @builtin(vertex_index) index: u32,
+    // Premier sommet du maillage.
+    @builtin(instance_index) first: u32,
+) -> Stroke {
+    var out = stroke(index, first);
+    out.color = paint.color;
+    return out;
+}
+
+@vertex
+fn vs_own_line(
+    @builtin(vertex_index) index: u32,
+    @builtin(instance_index) first: u32,
+) -> Stroke {
+    var out = stroke(index, first);
+    out.color = own_color(owners[first + (strokes[index / 3u] & 0xffffu)]);
+    return out;
+}
+
 // Part du pixel couverte par une forme dont le bord est à `distance` : bords lisses.
 fn coverage(distance: f32) -> f32 {
     return clamp(0.5 - distance / view.pixel, 0.0, 1.0);
@@ -122,16 +169,16 @@ fn coverage(distance: f32) -> f32 {
 fn fs_line(in: Stroke) -> @location(0) vec4<f32> {
     let nearest = clamp(in.offset.x, 0.0, in.length);
     let distance = length(in.offset - vec2<f32>(nearest, 0.0)) - paint.size / 2.0;
-    return vec4<f32>(paint.color.rgb, paint.color.a * coverage(distance));
+    return vec4<f32>(in.color.rgb, in.color.a * coverage(distance));
 }
 
 struct Disc {
     @builtin(position) position: vec4<f32>,
     @location(0) offset: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
 }
 
-@vertex
-fn vs_point(@builtin(vertex_index) corner: u32, @location(0) center: vec2<u32>) -> Disc {
+fn disc(corner: u32, center: vec2<u32>) -> Disc {
     var out: Disc;
     out.position = NOWHERE;
     let p = to_screen(center);
@@ -147,9 +194,27 @@ fn vs_point(@builtin(vertex_index) corner: u32, @location(0) center: vec2<u32>) 
     return out;
 }
 
+@vertex
+fn vs_point(@builtin(vertex_index) corner: u32, @location(0) center: vec2<u32>) -> Disc {
+    var out = disc(corner, center);
+    out.color = paint.color;
+    return out;
+}
+
+@vertex
+fn vs_own_point(
+    @builtin(vertex_index) corner: u32,
+    @location(0) center: vec2<u32>,
+    @location(1) owner: u32,
+) -> Disc {
+    var out = disc(corner, center);
+    out.color = own_color(owner);
+    return out;
+}
+
 @fragment
 fn fs_point(in: Disc) -> @location(0) vec4<f32> {
     let distance = length(in.offset) - paint.size / 2.0;
-    let color = mix(paint.ring, paint.color, coverage(distance));
+    let color = mix(paint.ring, in.color, coverage(distance));
     return vec4<f32>(color.rgb, color.a * coverage(distance - paint.ring_size));
 }
