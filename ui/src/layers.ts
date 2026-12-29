@@ -1,6 +1,7 @@
 // Couches ouvertes. Rust les lit et les garde : ici, seulement de quoi les présenter.
 import { invoke } from '@tauri-apps/api/core';
 import type { Filter } from './filters';
+import type { Join } from './joins';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 import type { LayerStyle } from './style';
@@ -35,6 +36,8 @@ export type Layer = {
   filters: Filter[];
   /** Requête, telle qu'elle est écrite. Une entité doit la passer, ainsi que tous les filtres. */
   query: string | null;
+  /** Tableaux dont les colonnes s'ajoutent aux siennes. */
+  joins: Join[];
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */
   kept: { turn: number; count: number } | null;
 };
@@ -161,7 +164,7 @@ const KINDS = {
 type Counted = (inputs: { count: string }) => string;
 
 /** « 0 entité » en français, « 0 features » en anglais. */
-function counted(number: number, one: Counted, many: Counted): string {
+export function counted(number: number, one: Counted, many: Counted): string {
   const single = new Intl.PluralRules(getLocale()).select(number) === 'one';
   return (single ? one : many)({ count: number.toLocaleString(getLocale()) });
 }
@@ -241,6 +244,7 @@ export function describeError({ file, code }: FileError): string {
     encoding: m.error_table_encoding,
     filter_column: m.error_filter_column,
     query_lost: m.error_query_lost,
+    join_column: m.error_join_column,
     too_large: m.error_layer_too_large,
     curves: m.error_layer_curves,
     project_file: m.error_project_file,

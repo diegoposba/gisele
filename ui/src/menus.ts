@@ -83,6 +83,8 @@ export type Context = {
   chooseLayerCrs: (layer: Layer) => void;
   /** Réglages d'un tableau CSV. */
   chooseCsv: (layer: Layer) => void;
+  /** Champs qui relient un tableau à une couche. */
+  chooseJoin: (layer: Layer, table: Layer) => void;
 };
 
 function later(text: string, icon?: string) {
@@ -258,26 +260,43 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
 
 /** Choix d'une couche, dans l'ordre du panneau Couches et sous le nom de leur groupe. */
 export function layerChoices(
-  { layers, groups, selected }: Context,
-  choose: (id: number) => void,
+  layers: Layer[],
+  groups: LayerGroup[],
+  isCurrent: (layer: Layer) => boolean,
+  choose: (layer: Layer) => void,
 ): Group[] {
   const choices: Group[] = [];
   let current: number | null | undefined;
   for (const layer of layers.toReversed()) {
-    const { id, name, style, group } = layer;
+    const { name, style, group } = layer;
     if (group !== current) {
       choices.push({ title: groups.find((g) => g.id === group)?.name, items: [] });
       current = group;
     }
-    const checked = id === selected?.id;
     choices[choices.length - 1].items.push({
       text: name,
       color: isTable(layer) ? undefined : style.color,
-      checked,
-      run: () => choose(id),
+      checked: isCurrent(layer),
+      run: () => choose(layer),
     });
   }
   return choices;
+}
+
+/** Relier un tableau à une couche, depuis l'un ou l'autre. Ceux qui le sont déjà sont cochés. */
+function joining(layer: Layer, { layers, groups, chooseJoin }: Context): Item {
+  const flat = isTable(layer);
+  const pair = (other: Layer) => (flat ? ([other, layer] as const) : ([layer, other] as const));
+  const partners = layers.filter((other) => other.state === 'ready' && isTable(other) !== flat);
+  const isJoined = (other: Layer) => {
+    const [to, from] = pair(other);
+    return to.joins.some(({ table }) => table === from.id);
+  };
+  const choices = layerChoices(partners, groups, isJoined, (other) => chooseJoin(...pair(other)));
+  return {
+    text: flat ? m.join_layer() : m.join_table(),
+    choices: layer.state === 'ready' && choices.length ? choices : undefined,
+  };
 }
 
 /** Menu du clic droit sur une couche. */
@@ -295,6 +314,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
         {
           items: [
             ...table,
+            joining(layer, context),
             { text: m.csv_menu(), run: ready ? () => chooseCsv(layer) : undefined },
           ],
         },
@@ -310,6 +330,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
           items: [
             { text: m.layer_style(), run: () => openStyle(layer) },
             ...table,
+            joining(layer, context),
             { text: m.layer_crs(), run: ready ? () => chooseLayerCrs(layer) : undefined },
           ],
         },

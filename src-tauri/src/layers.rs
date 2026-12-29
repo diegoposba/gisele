@@ -860,14 +860,18 @@ fn join(job: &Job, list: &LayerList, model: &LayerInfo) {
     let mut lost = Vec::new();
     let columns = &job.layers.columns;
     let (attributes, basis) = columns.join(list, model, &model.own, model.features, &mut lost);
-    job.change(|list| {
+    let ids = job.change(|list| {
         let layers = list.layers.iter_mut();
-        for layer in layers.filter(|layer| layer.same_joins(model)) {
+        let layers = layers.filter(|layer| layer.same_joins(model)).map(|layer| {
             layer.attributes = attributes.clone();
             layer.basis = basis.clone();
             layer.edition += 1;
-        }
+            layer.id
+        });
+        layers.collect::<Vec<_>>()
     });
+    // Une fiche ouverte sur la carte est à remplir de nouveau.
+    let _ = job.app.emit("attributes-changed", ids.unwrap_or_default());
     warn(job, &model.name, lost);
 }
 

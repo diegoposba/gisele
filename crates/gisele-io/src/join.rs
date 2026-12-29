@@ -10,10 +10,12 @@ use crate::column::{ColumnValues, NOWHERE, fold};
 use crate::vector::ReadError;
 
 /// Entités ou lignes tirées de chaque côté pour deviner les champs qui se correspondent.
-const SAMPLE: usize = 300;
+const SAMPLE: usize = 1000;
 /// Lignes parmi lesquelles on les cherche : des morceaux à la suite, répartis dans tout le fichier.
 const PIECE: usize = 1000;
 const PIECES: usize = 30;
+/// Ressemblance en dessous de laquelle rien n'est proposé : quelques valeurs communes au hasard.
+const LEAST: f64 = 0.25;
 
 /// Écriture d'une valeur, pour la comparer à une autre : sans majuscules ni espaces autour. Un
 /// nombre vaut le texte qui l'écrit. `None` : une case vide ne se relie à rien.
@@ -279,6 +281,8 @@ struct Sample {
     values: Vec<HashSet<String>>,
     /// Part de valeurs différentes : 1 pour un identifiant, presque 0 pour un nom de région.
     variety: Vec<f64>,
+    /// Part de cases remplies.
+    filled: Vec<f64>,
 }
 
 impl Sample {
@@ -295,18 +299,18 @@ impl Sample {
                 }
             }
         }
-        let variety = values.iter().zip(filled);
+        let share = |part: usize, whole: usize| part as f64 / whole.max(1) as f64;
+        let variety = values.iter().zip(&filled);
         Ok(Self {
             columns,
-            variety: variety
-                .map(|(values, filled)| values.len() as f64 / f64::from(filled.max(1)))
-                .collect(),
+            variety: variety.map(|(v, filled)| share(v.len(), *filled)).collect(),
+            filled: filled.iter().map(|n| share(*n, rows.len())).collect(),
             values,
         })
     }
 
-    /// Pour chacune de ses colonnes, puis chaque colonne d'en face : part de ses valeurs qui s'y
-    /// trouvent.
+    /// Pour chacune de ses colonnes, puis chaque colonne d'en face : part de ses cases dont la
+    /// valeur s'y trouve.
     fn found(
         &self,
         other: &Attributes,
@@ -322,6 +326,12 @@ impl Sample {
             }
         }
         let whole = count <= PIECE * PIECES;
+        // Un identifiant ne se trouve que dans la partie lue : le reste doit lui ressembler.
+        let part = if whole {
+            1.0
+        } else {
+            (PIECE * PIECES) as f64 / count as f64
+        };
         let starts = spread(
             count.div_ceil(PIECE),
             if whole { usize::MAX } else { PIECES },
@@ -345,12 +355,17 @@ impl Sample {
                 there.for_each(|(other, _)| found[rank][other] += share);
             }
         }
+        for (shares, filled) in found.iter_mut().zip(&self.filled) {
+            for share in shares {
+                *share = (*share / part).min(1.0) * filled;
+            }
+        }
         Ok(found)
     }
 }
 
 /// Les deux champs qui se correspondent le mieux, d'une couche et d'un tableau : ceux dont les
-/// valeurs se retrouvent d'un côté à l'autre. `None` : aucun n'a de valeur en commun.
+/// valeurs se retrouvent d'un côté à l'autre. `None` : aucun ne ressemble à un autre.
 pub fn suggest(
     layer: (&Attributes, usize),
     table: (&Attributes, usize),
@@ -359,13 +374,15 @@ pub fn suggest(
         Sample::take(layer.0, layer.1)?,
         Sample::take(table.0, table.1)?,
     );
-    // Des deux côtés : la couche ou le tableau peut ne couvrir qu'une partie de l'autre.
+    // Des deux côtés, et le meilleur compte surtout : la couche ou le tableau peut ne couvrir
+    // qu'une partie de l'autre.
     let forth = here.found(table.0, there.columns.len(), table.1)?;
     let back = there.found(layer.0, here.columns.len(), layer.1)?;
     let mut best: Option<(f64, usize, usize)> = None;
     for (field, column) in here.columns.iter().enumerate() {
         for (key, other) in there.columns.iter().enumerate() {
-            let shared = forth[field][key].max(back[key][field]);
+            let (forth, back) = (forth[field][key], back[key][field]);
+            let shared = 0.8 * forth.max(back) + 0.2 * forth.min(back);
             // Une même région partout se retrouve toujours en face : elle ne distingue rien.
             let variety = here.variety[field].max(there.variety[key]);
             // Deux numérotations de 1 à 100 se ressemblent sans avoir de rapport.
@@ -375,7 +392,7 @@ pub fn suggest(
                 * (0.2 + 0.8 * variety)
                 * if numbers { 0.7 } else { 1.0 }
                 * if named { 1.3 } else { 1.0 };
-            if score > best.map_or(0.0, |(score, ..)| score) {
+            if score > best.map_or(LEAST, |(score, ..)| score) {
                 best = Some((score, field, key));
             }
         }
@@ -555,9 +572,32 @@ mod tests {
         let expected = Some(("nom".to_owned(), "NOM".to_owned()));
         assert_eq!(suggested(&layer, twins), expected);
         assert_eq!(suggested(&layer, "a;b\nx;y\n"), None);
+        // Une valeur commune par hasard, le 7, ne suffit pas.
+        assert_eq!(suggested(&layer, "ville;taux\nx;7\ny;1.5\nz;0.2\n"), None);
+        // Un champ souvent vide relie moins d'entités.
+        let name = |rank: usize| match rank {
+            0..40 => String::new(),
+            rank => format!("Commune {rank}"),
+        };
+        let rows = (0..80).map(|rank| format!("18{rank:03};{}\n", name(rank)));
+        let holed = format!("code;nom\n{}", rows.collect::<String>());
+        let expected = Some(("insee".to_owned(), "code".to_owned()));
+        assert_eq!(suggested(&layer, &holed), expected);
         // Le tableau ne parle que d'une petite partie de la couche.
         let country = open(&folder, "pays.geojson", &towns(0..999));
         let expected = Some(("insee".to_owned(), "code".to_owned()));
         assert_eq!(suggested(&country, &table(500..510, 1)), expected);
+    }
+
+    #[test]
+    fn an_identifier_is_found_in_a_part_of_a_large_table() {
+        let folder = tempfile::tempdir().unwrap();
+        let count = 4 * PIECE * PIECES;
+        let rows = (0..count).map(|rank| format!("P{rank:06};{}\n", rank % 700));
+        let content = format!("id;numero\n{}", rows.collect::<String>());
+        let table = open(&folder, "parcelles.csv", &content);
+        let whole = (&*table.attributes, count);
+        let expected = Some(("id".to_owned(), "id".to_owned()));
+        assert_eq!(suggest(whole, whole).unwrap(), expected);
     }
 }
