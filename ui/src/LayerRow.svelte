@@ -163,9 +163,9 @@
     background: linear-gradient(var(--layer), var(--layer)) center / 4px 100% no-repeat;
   }
 
-  /* Des lignes à la place d'une couleur : un tableau n'est pas sur la carte. */
+  /* Vide : un tableau n'est pas sur la carte. */
   .table {
-    background: repeating-linear-gradient(var(--couleur-filet-fort) 0 1px, transparent 1px 7px);
+    background: none;
   }
 
   .points {

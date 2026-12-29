@@ -339,7 +339,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 ## D030. Tableaux CSV (en cours, 2026-12-29)
 - **Contexte** : un CSV ne dit ni son séparateur, ni son encodage, ni le type de ses colonnes. Il n'a pas non plus de géométrie, alors que tout dans Gisèle part d'une couche.
 - **Décision** :
-  - Un tableau est une couche sans géométrie. Table, tri, filtres, requête, projet, Annuler et Rafraîchir marchent sans rien écrire de particulier. Sur sa ligne, pas d'œil, d'opacité ni de couleur : une marge rayée, qui ouvre sa table. Il se trouve dans le panneau Couches et s'ouvre sans rien demander. Choix de Diego.
+  - Un tableau est une couche sans géométrie. Table, tri, filtres, requête, projet, Annuler et Rafraîchir marchent sans rien écrire de particulier. Sur sa ligne, pas d'œil, d'opacité ni de couleur : la case de la couleur est vide, et ouvre sa table. Il se trouve dans le panneau Couches et s'ouvre sans rien demander. Choix de Diego.
   - Séparateur : celui qui coupe le plus de lignes en autant de cases que la première, parmi point-virgule, virgule, tabulation et barre.
   - Encodage : UTF-8 si tout le fichier s'y prête, sinon Windows. MS-DOS se choisit à la main. L'UTF-16 est refusé, avec une explication.
   - Type : une colonne est faite de nombres si toutes ses cases remplies en sont, ce qui demande de lire tout le fichier. Un code qui perdrait un caractère (`01004`, `+33…`, entier trop long pour être exact) en fait une colonne de textes. Point ou virgule décimale se décide colonne par colonne : un même fichier peut mélanger les deux.
