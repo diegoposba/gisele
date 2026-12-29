@@ -269,8 +269,8 @@ mod tests {
         };
         list.set_filter(0, "commune", Some(bourges));
         let layer = &mut list.layers[0];
-        let (filters, features) = (&layer.filters, layer.features);
-        let kept = columns.sift(&layer.attributes, features, filters, &mut Vec::new());
+        let (sieve, features) = (&layer.sieve, layer.features);
+        let kept = columns.sift(&layer.attributes, features, sieve, &mut Vec::new());
         layer.kept = kept.unwrap();
         assert_eq!(order(&list, None, None), Some(vec![0, 2, 4]));
         assert_eq!(order(&list, None, Some(&up)), Some(vec![4, 0, 2]));

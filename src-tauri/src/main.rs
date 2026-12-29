@@ -14,6 +14,7 @@ mod table;
 
 use std::path::PathBuf;
 
+use filters::Refusal;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
@@ -293,24 +294,32 @@ fn set_filter(id: u32, column: String, rule: Option<Rule>, app: AppHandle) {
     app.state::<Layers>().set_filter(&app, id, &column, rule);
 }
 
-/// Retire tous les filtres d'une couche.
+/// Pose, change ou retire la requête d'une couche, ou dit pourquoi elle ne se lit pas.
+#[tauri::command(async)]
+fn set_query(id: u32, query: Option<String>, app: AppHandle) -> Result<(), Refusal> {
+    app.state::<Layers>().set_query(&app, id, query)
+}
+
+/// Retire tous les filtres d'une couche, et sa requête.
 #[tauri::command]
 fn clear_filters(id: u32, app: AppHandle) {
     app.state::<Layers>().clear_filters(&app, id);
 }
 
 /// Ce qu'une colonne propose de filtrer, ou un code d'erreur. `search` : texte cherché dans ses
-/// valeurs. `skip` : nombre de valeurs que l'interface a déjà.
+/// valeurs. `skip` : nombre de valeurs que l'interface a déjà. `whole` : sans tenir compte des
+/// filtres ni de la requête de la couche.
 #[tauri::command(async)]
 fn column_summary(
     layer: u32,
     column: &str,
     search: &str,
     skip: usize,
+    whole: bool,
     layers: tauri::State<'_, Layers>,
 ) -> Result<ColumnSummary, &'static str> {
     let layer = layers.layer(layer).ok_or("content")?;
-    layers.columns.summary(&layer, column, search, skip)
+    layers.columns.summary(&layer, column, search, skip, whole)
 }
 
 /// Rangées de la table d'une couche, ou un code d'erreur. `turn` : voir [`Survey::turn`].
@@ -619,6 +628,7 @@ fn main() {
             survey_features,
             set_filter,
             clear_filters,
+            set_query,
             column_summary,
             table_rows,
             table_position,

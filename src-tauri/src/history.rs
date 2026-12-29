@@ -135,7 +135,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         visible: then.visible,
         opacity: then.opacity,
         group: then.group,
-        filters: then.filters,
+        sieve: then.sieve,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()
@@ -411,16 +411,22 @@ mod tests {
         filter(&mut desk, 200, 10.0);
         assert!(desk.list.layers[0].is_behind());
         desk.go(true);
-        assert_eq!(desk.list.layers[0].filters[0].rule, rule(100.0));
+        assert_eq!(desk.list.layers[0].sieve.filters[0].rule, rule(100.0));
         desk.go(true);
         let layer = &desk.list.layers[0];
-        assert!(layer.filters.is_empty() && !layer.is_behind());
+        assert!(layer.sieve.is_empty() && !layer.is_behind());
         desk.go(false);
-        assert_eq!(desk.list.layers[0].filters[0].rule, rule(100.0));
+        assert_eq!(desk.list.layers[0].sieve.filters[0].rule, rule(100.0));
+        desk.act(0, None, |list| {
+            list.set_query(0, Some("surface > 5".into()));
+        });
+        assert!(desk.list.layers[0].is_behind());
+        desk.go(true);
+        assert_eq!(desk.list.layers[0].sieve.query, None);
         // Une couche retirée revient avec ses filtres.
         desk.act(0, None, |list| assert_eq!(list.remove(0), [0]));
         desk.go(true);
-        assert_eq!(desk.list.layers[0].filters[0].rule, rule(100.0));
+        assert_eq!(desk.list.layers[0].sieve.filters[0].rule, rule(100.0));
     }
 
     #[test]
