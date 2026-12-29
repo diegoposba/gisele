@@ -1,4 +1,4 @@
-//! Fichiers vecteur, quel que soit leur format.
+//! Fichiers vecteur et tableaux, quel que soit leur format.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,13 +8,14 @@ use gisele_core::layer::{GeometryKind, Position, VectorData};
 use serde::Serialize;
 
 use crate::attributes::Attributes;
+use crate::csv::{Csv, CsvSettings};
 use crate::{geojson, geopackage, shapefile};
 
 /// Dépassement toléré en degrés, dû aux arrondis.
 const TOLERANCE: f64 = 1e-6;
 
 /// Extensions reconnues.
-pub const EXTENSIONS: [&str; 4] = ["geojson", "json", "gpkg", "shp"];
+pub const EXTENSIONS: [&str; 7] = ["geojson", "json", "gpkg", "shp", "csv", "tsv", "txt"];
 
 /// L'interface traduit ces erreurs à partir de leur code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,10 @@ pub enum ReadError {
     Curves,
     /// Le fichier a changé depuis son ouverture.
     Changed,
+    /// Tableau sans aucune ligne, ou réduit à ses noms de colonnes.
+    NoRows,
+    /// Tableau en UTF-16, que Gisèle ne lit pas.
+    Encoding,
 }
 
 impl ReadError {
@@ -42,6 +47,8 @@ impl ReadError {
             Self::Empty => "empty",
             Self::Curves => "curves",
             Self::Changed => "changed",
+            Self::NoRows => "no_rows",
+            Self::Encoding => "encoding",
         }
     }
 }
@@ -56,6 +63,21 @@ pub struct Dataset {
     pub crs: Option<Crs>,
     /// Nom de la couche dans son fichier, si ce format permet d'en réunir plusieurs.
     pub table: Option<String>,
+}
+
+impl From<Csv> for Dataset {
+    /// Un tableau a des entités, mais aucune géométrie.
+    fn from(csv: Csv) -> Self {
+        Self {
+            data: VectorData {
+                features: csv.count(),
+                ..VectorData::default()
+            },
+            attributes: Arc::new(Attributes::Csv(csv)),
+            crs: None,
+            table: None,
+        }
+    }
 }
 
 impl Dataset {
@@ -100,6 +122,11 @@ pub enum Contents {
 }
 
 pub fn read_file(path: &Path) -> Result<Contents, ReadError> {
+    read(path, &CsvSettings::default())
+}
+
+/// `csv` : voir [`CsvSettings`]. Sans effet sur les autres formats.
+fn read(path: &Path, csv: &CsvSettings) -> Result<Contents, ReadError> {
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     match extension.to_ascii_lowercase().as_str() {
         "geojson" | "json" => geojson::read(path).map(Contents::Layer),
@@ -110,6 +137,10 @@ pub fn read_file(path: &Path) -> Result<Contents, ReadError> {
                 [table] => geopackage::read(path, &table.name).map(Contents::Layer),
                 _ => Ok(Contents::Tables(tables)),
             }
+        }
+        "csv" | "tsv" | "txt" => {
+            let csv = Csv::open(path, csv)?;
+            Ok(Contents::Layer(csv.into()))
         }
         _ => Err(ReadError::Format),
     }
@@ -122,11 +153,15 @@ pub fn read_table(path: &Path, table: &Table) -> Result<Dataset, ReadError> {
 
 /// Relit une couche déjà ouverte une fois. `table` : voir [`Dataset::table`]. Ce nom ne sert plus
 /// si le fichier a été remplacé par un autre, d'un format à une seule couche.
-pub fn read_again(path: &Path, table: Option<&str>) -> Result<Dataset, ReadError> {
+pub fn read_again(
+    path: &Path,
+    table: Option<&str>,
+    csv: &CsvSettings,
+) -> Result<Dataset, ReadError> {
     let extension = path.extension().unwrap_or_default();
     match table {
         Some(table) if extension.eq_ignore_ascii_case("gpkg") => geopackage::read(path, table),
-        _ => match read_file(path)? {
+        _ => match read(path, csv)? {
             Contents::Layer(dataset) => Ok(dataset),
             Contents::Tables(_) => Err(ReadError::Content),
         },

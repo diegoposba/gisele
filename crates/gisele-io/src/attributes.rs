@@ -11,13 +11,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::column::{Builder, ColumnValues};
+use crate::csv::Csv;
 use crate::dbf::Dbf;
 use crate::geopackage::Rows;
 use crate::vector::ReadError;
 
 /// Au-delà, un nombre à virgule ne distingue plus deux entiers voisins : un long numéro
 /// d'identification changerait à l'affichage.
-const EXACT: u64 = 1 << 53;
+pub(crate) const EXACT: u64 = 1 << 53;
 
 /// Champ d'une entité.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,6 +90,7 @@ pub enum Attributes {
     Stored(Stored),
     Dbf(Dbf),
     Rows(Rows),
+    Csv(Csv),
 }
 
 impl Attributes {
@@ -119,6 +121,7 @@ impl Attributes {
             Self::Stored(stored) => stored.page(features),
             Self::Dbf(dbf) => dbf.page(features),
             Self::Rows(rows) => rows.page(features),
+            Self::Csv(csv) => csv.page(features),
         }
     }
 
@@ -134,6 +137,7 @@ impl Attributes {
             Self::Stored(stored) => stored.column(name, features),
             Self::Dbf(dbf) => dbf.column(name, features),
             Self::Rows(rows) => rows.column(name, features),
+            Self::Csv(csv) => csv.column(name, features),
         }
     }
 }

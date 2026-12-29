@@ -3,7 +3,9 @@
 mod attributes;
 pub mod cache;
 mod column;
+mod csv;
 mod dbf;
+mod encoding;
 pub mod fetch;
 mod filter;
 mod geojson;
@@ -17,6 +19,8 @@ mod wkb;
 pub use attributes::{Attributes, Column, Field, Page, Value};
 pub use cache::TileCache;
 pub use column::{ColumnSummary, ColumnValues, Counted};
+pub use csv::{Csv, CsvColumn, CsvSettings, Kind, Separator};
+pub use encoding::Encoding;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
 pub use filter::{Filter, Rule, keep};
 pub use loader::{TileEvent, TileLoader};
