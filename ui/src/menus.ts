@@ -65,6 +65,8 @@ export type Context = {
   /** Des fichiers sont en train d'être lus. */
   loading: boolean;
   selected: Layer | undefined;
+  /** Toutes les couches sélectionnées, dont celle-ci. */
+  chosen: Layer[];
   is3d: boolean;
   layersOpen: boolean;
   styleOpen: boolean;
@@ -310,6 +312,15 @@ function joining(layer: Layer, { layers, groups, chooseJoin }: Context): Item {
   };
 }
 
+/** Retirer une couche et, si elle fait partie d'une sélection, toute la sélection. */
+function removal(layer: Layer, { chosen }: Context): Item[] {
+  const one = { text: m.layer_remove(), run: () => removeLayers([layer.id]) };
+  if (chosen.length < 2 || !chosen.includes(layer)) return [one];
+  const count = chosen.length.toLocaleString(getLocale());
+  const all = () => removeLayers(chosen.map(({ id }) => id));
+  return [one, { text: m.layers_remove({ count }), run: all }];
+}
+
 /** Menu du clic droit sur une couche. */
 export function layerMenu(layer: Layer, context: Context): Group[] {
   const { duplicate, rename, openStyle, openTable, chooseLayerCrs } = context;
@@ -360,15 +371,8 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     },
     // Un tableau relié suit sa couche.
     ...(isJoined(layer, context.layers) ? [] : [{ items: grouping(layer, context) }]),
-    { items: [{ text: m.layer_remove(), run: () => removeLayers([layer.id]) }] },
+    { items: removal(layer, context) },
   ];
-}
-
-/** Menu du clic droit sur plusieurs couches sélectionnées. */
-export function severalMenu(layers: Layer[]): Group[] {
-  const count = layers.length.toLocaleString(getLocale());
-  const remove = () => removeLayers(layers.map(({ id }) => id));
-  return [{ items: [{ text: m.layers_remove({ count }), run: remove }] }];
 }
 
 /** Les 11 emplacements de la barre, dans l'ordre. */

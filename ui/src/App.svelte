@@ -29,15 +29,7 @@
   import { COVERED_BOTTOM, PANEL_TOP, setPanels, showLayers } from './map';
   import MapCrsDialog from './MapCrsDialog.svelte';
   import MapSurface from './MapSurface.svelte';
-  import {
-    groupMenu,
-    layerChoices,
-    layerMenu,
-    mainMenus,
-    severalMenu,
-    shortcuts,
-    type Context,
-  } from './menus';
+  import { groupMenu, layerChoices, layerMenu, mainMenus, shortcuts, type Context } from './menus';
   import MissingDialog from './MissingDialog.svelte';
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
@@ -134,6 +126,7 @@
     history: layerList.history,
     loading: layerList.loading > 0,
     selected,
+    chosen,
     is3d: stats?.is3d ?? false,
     layersOpen,
     styleOpen,
@@ -164,10 +157,6 @@
   });
   const clicked = $derived.by(() => {
     const layer = findLayer(layerClick?.id);
-    if (layer && chosen.length > 1 && chosen.includes(layer)) {
-      const count = chosen.length.toLocaleString(getLocale());
-      return { name: m.group_layers({ count }), menu: severalMenu(chosen) };
-    }
     if (layer) return { name: layer.name, menu: layerMenu(layer, context) };
     const group = layerList.groups.find(({ id }) => id === layerClick?.id);
     return group && { name: group.name, menu: groupMenu(group, context) };
@@ -231,7 +220,7 @@
 
   function openLayerMenu(id: number, x: number, y: number) {
     const layer = findLayer(id);
-    // Sur une couche déjà sélectionnée, le menu vaut pour toute la sélection.
+    // Sur une couche déjà sélectionnée, la sélection reste : le menu permet de la retirer entière.
     if (layer && !chosen.includes(layer)) select(id);
     layerClick = { id, x, y };
   }
