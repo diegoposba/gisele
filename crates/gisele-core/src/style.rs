@@ -13,6 +13,10 @@ const RING_WIDTH: RangeInclusive<f32> = 0.0..=5.0;
 /// Part de la lumière que garde un contour assorti : la couleur de la couche, assombrie.
 const OUTLINE_SHADE: f64 = 0.35;
 
+/// Contour des entités qui ont chacune leur couleur : il ne peut en suivre aucune. La même que dans
+/// `ui/src/style.ts`.
+const NEUTRAL: [u8; 3] = [0x4d, 0x49, 0x43];
+
 /// Couleurs en sRGB. Une couche de géométries mélangées se sert de tous les réglages.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +73,18 @@ impl LayerStyle {
             ..self
         }
     }
+
+    /// Le même, pour des entités qui ont chacune leur couleur.
+    pub fn for_many(self) -> Self {
+        Self {
+            outline: if self.outline_matched {
+                NEUTRAL
+            } else {
+                self.outline
+            },
+            ..self
+        }
+    }
 }
 
 /// Convertit une couleur sRGB 8 bits (celle des maquettes) en valeurs linéaires (celles du calcul).
@@ -109,6 +125,18 @@ mod tests {
         for c in 0..=255 {
             assert_eq!(linear_to_srgb(srgb_to_linear([c; 3])), [c; 3]);
         }
+    }
+
+    #[test]
+    fn an_outline_shared_by_many_colors_follows_none() {
+        let opened = LayerStyle::new(OCHRE);
+        assert_eq!(opened.for_many().outline, NEUTRAL);
+        let chosen = LayerStyle {
+            outline: [1, 2, 3],
+            outline_matched: false,
+            ..opened
+        };
+        assert_eq!(chosen.for_many(), chosen);
     }
 
     #[test]

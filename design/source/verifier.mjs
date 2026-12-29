@@ -21,7 +21,7 @@ export const PAIRES = [
   ['texte', 'selection-fond', 4.5],
   ['texte-2', 'selection-fond', 4.5],
 ];
-const ECART = { qualitative: 10, rampe: 7 };
+const ECART = { qualitative: 10, rampe: 7, reste: 7 };
 
 let echecs = 0;
 const note = (ok, texte) => {
@@ -44,7 +44,7 @@ for (const d of directions) {
     const texte = r.filter((x) => x[3] === 4.5).map((x) => x[0]);
     note(true, `${nom} : ${r.length} paires, texte au minimum à ${Math.min(...texte).toFixed(2)}`);
   }
-  const { sequentielles, divergente, qualitative } = d.carto;
+  const { sequentielles, divergente, qualitative, autresQualitatives = [], reste } = d.carto;
   for (const [n, c] of sequentielles) {
     const e = ecartMin(rampe(c, 6), true);
     note(e >= ECART.rampe, `séquentielle ${n}, 6 classes : écart ${e.toFixed(1)}`);
@@ -52,8 +52,13 @@ for (const d of directions) {
   const div = [...rampe(divergente[1], 4), ...rampe(divergente[2], 4).slice(1)];
   const e = ecartMin(div);
   note(e >= ECART.rampe, `divergente ${divergente[0]}, 7 classes : écart ${e.toFixed(1)}`);
-  const q = ecartMin(qualitative);
-  note(q >= ECART.qualitative, `qualitative, 8 classes : écart ${q.toFixed(1)}`);
+  for (const [n, c] of [['Terroir', qualitative], ...autresQualitatives]) {
+    const q = ecartMin(c);
+    note(q >= ECART.qualitative, `qualitative ${n}, 8 classes : écart ${q.toFixed(1)}`);
+    if (!reste) continue;
+    const g = ecartMin([...c, ...reste]);
+    note(g >= ECART.reste, `qualitative ${n}, avec les gris du reste : écart ${g.toFixed(1)}`);
+  }
 }
 if (echecs) {
   console.error(`\n${echecs} contrôle(s) en échec`);

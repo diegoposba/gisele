@@ -1,6 +1,7 @@
 // Pas de console derrière la fenêtre dans la version livrée sous Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod categories;
 mod csv;
 mod filters;
 mod groups;
@@ -17,13 +18,14 @@ mod table;
 
 use std::path::PathBuf;
 
+use categories::{Categories, Look};
 use csv::Preview;
 use filters::Refusal;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::{ColumnSummary, CsvSettings, Field, Points, Rule};
+use gisele_io::{ColumnSummary, CsvSettings, Field, Points, Rule, Value};
 use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
@@ -162,6 +164,58 @@ fn set_layer_opacity(id: u32, opacity: u8, app: AppHandle, layers: tauri::State<
 #[tauri::command]
 fn set_layer_style(id: u32, style: LayerStyle, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_style(&app, id, style);
+}
+
+/// Change le type de représentation d'une couche. Les réglages des autres types restent.
+#[tauri::command]
+fn set_look(id: u32, look: Look, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_look(&app, id, look);
+}
+
+/// Donne une couleur à chaque valeur d'un champ, ou un code d'erreur. Sur le même champ, refait les
+/// catégories d'après les entités que gardent les filtres.
+#[tauri::command(async)]
+fn sort_by(id: u32, field: &str, app: AppHandle) -> Result<(), &'static str> {
+    app.state::<Layers>().sort_by(&app, id, field)
+}
+
+#[tauri::command]
+fn set_categories(
+    id: u32,
+    categories: Categories,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_categories(&app, id, categories);
+}
+
+#[tauri::command]
+fn set_palette(
+    id: u32,
+    palette: String,
+    reversed: bool,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_palette(&app, id, palette, reversed);
+}
+
+/// Valeurs d'« Autres », les plus fréquentes d'abord. `search`, `skip` : voir [`column_summary`].
+#[tauri::command(async)]
+fn other_values(
+    layer: u32,
+    search: &str,
+    skip: usize,
+    layers: tauri::State<'_, Layers>,
+) -> Result<ColumnSummary, &'static str> {
+    let layer = layers.layer(layer).ok_or("content")?;
+    layers.columns.others(&layer, search, skip)
+}
+
+/// Sort une valeur d'« Autres ».
+#[tauri::command]
+fn add_category(id: u32, value: Value, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.add_category(&app, id, value);
 }
 
 /// Change une couche de place, et de groupe. `to` : rang dans l'ordre de dessin, 0 tout en bas.
@@ -692,6 +746,12 @@ fn main() {
             set_layer_visible,
             set_layer_opacity,
             set_layer_style,
+            set_look,
+            sort_by,
+            set_categories,
+            set_palette,
+            other_values,
+            add_category,
             move_layer,
             move_group,
             join_group,

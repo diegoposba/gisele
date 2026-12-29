@@ -58,6 +58,8 @@ impl PartialEq for Basis {
 pub enum Late<'a> {
     /// Les attributs de cette couche ne suivent plus ses tableaux.
     Join(&'a LayerInfo),
+    /// Ses entités ne sont pas rangées dans ses catégories.
+    Sorting(&'a LayerInfo),
     /// La table ou la carte ne suit plus ses filtres.
     Sieve(&'a LayerInfo),
 }
@@ -106,8 +108,10 @@ impl LayerList {
         let mut apart = apart.into_iter();
         let join = apart.find(|layer| layer.joins.iter().all(settled));
         join.map(Late::Join).or_else(|| {
-            let mut joined = joined.into_iter();
-            joined.find(|layer| layer.is_behind()).map(Late::Sieve)
+            let unsorted = joined.iter().find(|layer| layer.is_unsorted());
+            let behind = || joined.iter().find(|layer| layer.is_behind());
+            (unsorted.map(|layer| Late::Sorting(layer)))
+                .or_else(|| behind().map(|layer| Late::Sieve(layer)))
         })
     }
 
@@ -170,12 +174,17 @@ impl LayerList {
 }
 
 impl LayerInfo {
-    /// Retire les filtres des colonnes ajoutées qui vont disparaître.
+    /// Retire les filtres et les catégories des colonnes ajoutées qui vont disparaître.
     fn forget_columns(&mut self, gone: impl Fn(u32, &Added) -> bool) {
         let added = self.basis.added.iter();
         let gone: Vec<_> = added.filter(|(from, added)| gone(*from, added)).collect();
+        let stays = |column: &str| gone.iter().all(|(_, added)| added.name != column);
         let filters = &mut self.sieve.filters;
-        filters.retain(|filter| gone.iter().all(|(_, added)| added.name != filter.column));
+        filters.retain(|filter| stays(&filter.column));
+        let field = self.categories.as_ref().map(|c| &c.field);
+        if field.is_some_and(|field| !stays(field)) {
+            self.forget_categories();
+        }
     }
 
     /// Elle partage les attributs de l'autre, qu'elles aient ou non suivi leurs tableaux.
@@ -311,7 +320,7 @@ pub fn try_join(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::fs;
     use std::path::Path;
     use std::time::Instant;
@@ -340,7 +349,7 @@ mod tests {
     }
 
     /// Les communes, et un tableau qui en connaît deux, l'une deux fois.
-    fn desk() -> (TempDir, LayerList) {
+    pub fn desk() -> (TempDir, LayerList) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("population.csv");
         fs::write(
@@ -355,7 +364,7 @@ mod tests {
         (folder, list)
     }
 
-    fn how(columns: Option<&[&str]>) -> Junction {
+    pub fn how(columns: Option<&[&str]>) -> Junction {
         let columns = columns.map(|names| names.iter().map(|&name| name.into()).collect());
         Junction {
             field: "commune".into(),
@@ -365,7 +374,7 @@ mod tests {
     }
 
     /// Fait ce qui attend, comme le fil qui suit les tableaux et les filtres. Compte les étapes.
-    fn settle(columns: &Columns, list: &mut LayerList, lost: &mut Vec<Lost>) -> usize {
+    pub fn settle(columns: &Columns, list: &mut LayerList, lost: &mut Vec<Lost>) -> usize {
         for step in 0.. {
             assert!(step < 9, "il n'en finit pas");
             let sieved = match list.late() {
@@ -378,15 +387,24 @@ mod tests {
                     list.layers[rank].basis = basis;
                     None
                 }
+                Some(Late::Sorting(layer)) => {
+                    let categories = layer.shown_categories().unwrap();
+                    let sorting = columns.sorting(categories, &layer.attributes, layer.features);
+                    let rank = list.rank(layer.id).unwrap();
+                    list.layers[rank].sorting = Some(Arc::new(sorting.unwrap()));
+                    None
+                }
                 Some(Late::Sieve(layer)) => {
                     let (attributes, features) = (&layer.attributes, layer.features);
                     let kept = columns.sift(attributes, features, &layer.sieve, lost);
-                    Some((list.rank(layer.id).unwrap(), kept.unwrap()))
+                    let kept = kept.unwrap();
+                    let shown = columns.hide(attributes, features, &kept, layer.hidden());
+                    Some((list.rank(layer.id).unwrap(), kept, shown.unwrap()))
                 }
             };
-            if let Some((rank, kept)) = sieved {
-                list.layers[rank].kept.clone_from(&kept);
-                list.layers[rank].shown = kept;
+            if let Some((rank, kept, shown)) = sieved {
+                list.layers[rank].kept = kept;
+                list.layers[rank].shown = shown;
             }
         }
         unreachable!()

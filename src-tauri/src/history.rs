@@ -21,6 +21,7 @@ pub enum Series {
     /// Curseur ou couleur d'une couche, tant que la main bouge.
     Opacity(u32),
     Style(u32),
+    Categories(u32),
     /// Valeurs cochées l'une après l'autre dans un filtre.
     Filter(u32),
     /// Fichiers ouverts ensemble : numéro du travail qui les lit.
@@ -52,6 +53,7 @@ fn light(list: &LayerList) -> LayerList {
         index: Arc::default(),
         kept: None,
         shown: None,
+        sorting: None,
         ..layer.clone()
     });
     LayerList {
@@ -141,6 +143,8 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         group: then.group,
         sieve: then.sieve,
         joins: then.joins,
+        look: then.look,
+        categories: then.categories,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

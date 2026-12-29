@@ -21,11 +21,12 @@ use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileShapes};
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
 use gisele_render::{
-    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene,
-    TileFilter,
+    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
+
+use crate::categories::Paint;
 
 /// Identifie Gisèle auprès des serveurs, comme l'exige OpenStreetMap.
 const USER_AGENT: &str = concat!(
@@ -156,8 +157,7 @@ pub struct Focus {
 pub struct Placed {
     pub id: u32,
     pub style: LayerStyle,
-    /// Voir [`DrawnLayer::classes`].
-    pub classes: Option<Classes>,
+    pub paint: Paint,
     pub visible: bool,
     /// En pour cent.
     pub opacity: u8,
@@ -682,7 +682,11 @@ impl MapState {
                         layer.drawn = DrawnLayer {
                             id: place.id,
                             style: place.style,
-                            classes: place.classes,
+                            classes: match place.paint {
+                                Paint::Plain => None,
+                                Paint::Classes(classes) => Some(classes),
+                                Paint::Awaited => layer.drawn.classes.take(),
+                            },
                             opacity: place.opacity,
                         };
                     }
@@ -1022,7 +1026,7 @@ mod tests {
             let placed = places.map(|(id, visible, opacity)| Placed {
                 id,
                 style: LayerStyle::new([id as u8 % 2; 3]),
-                classes: None,
+                paint: Paint::Plain,
                 visible,
                 opacity,
             });
@@ -1060,7 +1064,7 @@ mod tests {
             } else {
                 layer.drawn.style
             },
-            classes: None,
+            paint: Paint::Plain,
             visible: true,
             opacity: 100,
         });
@@ -1235,7 +1239,7 @@ mod tests {
         let placed = |visible, style| Placed {
             id: 4,
             style,
-            classes: None,
+            paint: Paint::Plain,
             visible,
             opacity: 100,
         };
@@ -1377,7 +1381,7 @@ mod tests {
         let hidden = Placed {
             id: 4,
             style,
-            classes: None,
+            paint: Paint::Plain,
             visible: false,
             opacity: 100,
         };

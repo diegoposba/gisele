@@ -3,7 +3,7 @@
 //! même pour des centaines de milliers de parcelles.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -335,11 +335,7 @@ impl ColumnValues {
     /// Contenu de la colonne, pour les entités `kept` ou toutes. `search` : ce que les valeurs
     /// doivent contenir. `page` : celles à donner, parmi les valeurs trouvées.
     pub fn summary(&self, kept: Option<&[u32]>, search: &str, page: Range<usize>) -> ColumnSummary {
-        let mut counts = vec![0; self.distinct.len()];
-        match kept {
-            Some(kept) => (kept.iter()).for_each(|f| counts[self.code(*f as usize)] += 1),
-            None => (self.codes.iter()).for_each(|code| counts[*code as usize] += 1),
-        }
+        let counts = self.counts(kept);
         let mut summary = ColumnSummary {
             numeric: self.numeric,
             ..ColumnSummary::default()
@@ -360,13 +356,7 @@ impl ColumnValues {
         }
         let search = fold(search.trim());
         let wanted = |rank: &u32| {
-            let found = match &self.distinct[*rank as usize] {
-                Value::Empty => false,
-                Value::Text(text) => search.is_empty() || fold(text).contains(&search),
-                Value::Number(number) => number.to_string().contains(&search),
-                _ => search.is_empty(),
-            };
-            found && counts[*rank as usize] > 0
+            counts[*rank as usize] > 0 && found(&self.distinct[*rank as usize], &search)
         };
         let ranks = self.sorted().iter().copied();
         let mut found = ranks.filter(wanted).skip(page.start);
@@ -380,6 +370,123 @@ impl ColumnValues {
         summary.more = found.next().is_some();
         summary
     }
+}
+
+/// Rang de chaque entité parmi des valeurs choisies : le leur, puis un pour toutes les autres
+/// valeurs, puis un pour les cases vides.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ranked {
+    pub of: Vec<u32>,
+    /// Valeurs différentes qui n'ont pas été choisies.
+    pub others: usize,
+    /// Des cases sont vides.
+    pub empty: bool,
+}
+
+impl ColumnValues {
+    /// Valeurs les plus fréquentes, de la première à la dernière, parmi les entités `kept` ou
+    /// toutes. À égalité, l'ordre habituel. `most` : combien, au plus.
+    pub fn frequent(&self, kept: Option<&[u32]>, most: usize) -> Vec<Value> {
+        let page = self.rest(&[], kept, "", 0..most).values.into_iter();
+        page.map(|counted| counted.value).collect()
+    }
+
+    /// Les autres valeurs que celles déjà choisies, les plus fréquentes d'abord. `search` et `page` :
+    /// voir [`Self::summary`].
+    pub fn rest(
+        &self,
+        chosen: &[Value],
+        kept: Option<&[u32]>,
+        search: &str,
+        page: Range<usize>,
+    ) -> ColumnSummary {
+        let counts = self.counts(kept);
+        let chosen: HashSet<_> = chosen.iter().map(Key::of).collect();
+        let search = fold(search.trim());
+        let wanted = |rank: &u32| {
+            let value = &self.distinct[*rank as usize];
+            let named = !matches!(value, Value::Empty | Value::Binary { .. });
+            named
+                && counts[*rank as usize] > 0
+                && !chosen.contains(&Key::of(value))
+                && found(value, &search)
+        };
+        let mut ranks: Vec<u32> = self.sorted().iter().copied().filter(wanted).collect();
+        ranks.sort_by_key(|rank| std::cmp::Reverse(counts[*rank as usize]));
+        let more = ranks.len() > page.end;
+        let page = ranks.into_iter().skip(page.start).take(page.len());
+        ColumnSummary {
+            numeric: self.numeric,
+            values: page
+                .map(|rank| Counted {
+                    value: self.distinct[rank as usize].clone(),
+                    count: counts[rank as usize],
+                })
+                .collect(),
+            more,
+            ..ColumnSummary::default()
+        }
+    }
+
+    /// Range les entités d'après leur valeur.
+    pub fn ranked(&self, values: &[Value]) -> Ranked {
+        let places: HashMap<_, _> = values.iter().map(Key::of).zip(0..).collect();
+        let mut others = 0;
+        let ranks: Vec<u32> = (self.distinct.iter().map(Key::of))
+            .map(|key| match (places.get(&key), key) {
+                (Some(place), _) => *place,
+                (None, Key::Empty) => values.len() as u32 + 1,
+                (None, _) => {
+                    others += 1;
+                    values.len() as u32
+                }
+            })
+            .collect();
+        Ranked {
+            of: (self.codes.iter())
+                .map(|code| ranks[*code as usize])
+                .collect(),
+            others,
+            empty: self
+                .distinct
+                .iter()
+                .any(|value| Key::of(value) == Key::Empty),
+        }
+    }
+
+    /// Nombre d'entités de chaque valeur, parmi `kept` ou toutes.
+    fn counts(&self, kept: Option<&[u32]>) -> Vec<usize> {
+        let mut counts = vec![0; self.distinct.len()];
+        match kept {
+            Some(kept) => (kept.iter()).for_each(|f| counts[self.code(*f as usize)] += 1),
+            None => (self.codes.iter()).for_each(|code| counts[*code as usize] += 1),
+        }
+        counts
+    }
+}
+
+/// Une valeur contient le texte cherché, déjà passé par [`fold`]. Une case vide ne contient rien.
+fn found(value: &Value, search: &str) -> bool {
+    match value {
+        Value::Empty => false,
+        Value::Text(text) => search.is_empty() || fold(text).contains(search),
+        Value::Number(number) => number.to_string().contains(search),
+        _ => search.is_empty(),
+    }
+}
+
+/// Les deux listes ont les mêmes valeurs, sans tenir compte de l'ordre.
+pub fn same_values(a: &[Value], b: &[Value]) -> bool {
+    let [a, b] = [a, b].map(|values| values.iter().map(Key::of).collect::<HashSet<_>>());
+    a == b
+}
+
+/// Pour chaque valeur, si on la voit pour la première fois. Une case vide ne compte pas.
+pub fn firsts<'a>(values: impl IntoIterator<Item = &'a Value>) -> Vec<bool> {
+    let mut seen = HashSet::new();
+    let keys = values.into_iter().map(Key::of);
+    keys.map(|key| key != Key::Empty && seen.insert(key))
+        .collect()
 }
 
 #[cfg(test)]
@@ -420,6 +527,65 @@ pub(crate) mod tests {
         let short = builder.finish(false, 3);
         assert_eq!(short.codes, [0, 1, 1]);
         assert_eq!(short.distinct, [text("Apt"), Value::Empty]);
+    }
+
+    #[test]
+    fn the_most_frequent_values_come_first() {
+        let values = ["Eu", "Gap", "", "Gap", "Apt", "Eu", "Gap", "Dax"].map(text);
+        let towns = column(false, &values);
+        // À égalité, dans l'ordre alphabétique.
+        assert_eq!(
+            towns.frequent(None, 9),
+            ["Gap", "Eu", "Apt", "Dax"].map(text)
+        );
+        assert_eq!(towns.frequent(None, 2), ["Gap", "Eu"].map(text));
+        assert_eq!(
+            towns.frequent(Some(&[0, 2, 4, 5]), 9),
+            ["Eu", "Apt"].map(text)
+        );
+
+        let rest = |chosen: &[&str], search, page| {
+            let chosen: Vec<_> = chosen.iter().map(|value| text(value)).collect();
+            let rest = towns.rest(&chosen, None, search, page);
+            let values = rest.values.into_iter().map(|c| (c.value, c.count));
+            (values.collect::<Vec<_>>(), rest.more)
+        };
+        let one = |value, count| (text(value), count);
+        assert_eq!(rest(&["Gap"], "", 0..1), (vec![one("Eu", 2)], true));
+        assert_eq!(
+            rest(&["Gap"], "", 1..3),
+            (vec![one("Apt", 1), one("Dax", 1)], false)
+        );
+        assert_eq!(
+            rest(&[], " AP", 0..9),
+            (vec![one("Gap", 3), one("Apt", 1)], false)
+        );
+
+        let ranked = towns.ranked(&["Eu", "Lure", "Gap"].map(text));
+        assert_eq!(ranked.of, [0, 2, 4, 2, 3, 0, 2, 3]);
+        assert_eq!((ranked.others, ranked.empty), (2, true));
+        // Une image n'est pas une catégorie.
+        let images = column(false, &[Value::Binary { size: 3 }, text("Apt")]);
+        assert_eq!(images.frequent(None, 9), [text("Apt")]);
+        let ranked = images.ranked(&[text("Apt")]);
+        assert_eq!(
+            (ranked.of, ranked.others, ranked.empty),
+            (vec![1, 0], 1, false)
+        );
+    }
+
+    #[test]
+    fn values_are_compared_as_cells_are() {
+        let two = [Value::Number(0.0), text("Apt")];
+        assert!(same_values(&two, &[text("Apt"), Value::Number(-0.0)]));
+        assert!(!same_values(&two, &two[..1]));
+        // Un nombre qui n'en est pas un est égal à lui-même : sinon, on attendrait pour toujours.
+        assert!(same_values(
+            &[Value::Number(f64::NAN)],
+            &[Value::Number(f64::NAN)]
+        ));
+        let values = [text("Eu"), text(""), text("Apt"), Value::Empty, text("Eu")];
+        assert_eq!(firsts(&values), [true, false, true, false, false]);
     }
 
     #[test]

@@ -45,8 +45,11 @@ impl LayerList {
         let layers = self.layers.iter();
         let placed = layers.map(|layer| Placed {
             id: layer.id,
-            style: layer.style,
-            classes: None,
+            style: match layer.shown_categories() {
+                Some(_) => layer.style.for_many(),
+                None => layer.style,
+            },
+            paint: layer.paint(),
             visible: layer.visible && !layer.group.is_some_and(hidden),
             opacity: layer.opacity,
         });
@@ -87,8 +90,11 @@ impl LayerList {
         }
     }
 
+    /// Déplie ou replie un groupe, ou la légende d'une couche.
     pub fn set_open(&mut self, id: u32, open: bool) {
-        if let Some(group) = self.group_mut(id) {
+        if let Some(rank) = self.rank(id) {
+            self.layers[rank].open = open;
+        } else if let Some(group) = self.group_mut(id) {
             group.open = open;
         }
     }

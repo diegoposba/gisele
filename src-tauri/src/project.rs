@@ -13,6 +13,7 @@ use gisele_core::style::LayerStyle;
 use gisele_io::{CsvSettings, Filter};
 use serde::{Deserialize, Serialize};
 
+use crate::categories::{Categories, Look};
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
 use crate::joins::{Basis, Junction};
@@ -78,6 +79,13 @@ struct SavedLayer {
     csv: CsvSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     joins: Vec<SavedJoin>,
+    #[serde(default, skip_serializing_if = "Look::is_simple")]
+    look: Look,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    categories: Option<Categories>,
+    /// Sa légende est repliée.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    folded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,6 +181,9 @@ impl Project {
                     })
                 })
                 .collect(),
+            look: layer.look,
+            categories: layer.categories.clone(),
+            folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
             name: group.name.clone(),
@@ -203,6 +214,9 @@ impl Project {
         let mut content = Self::new(list, None, None);
         for group in &mut content.groups {
             group.open = true;
+        }
+        for layer in &mut content.layers {
+            layer.folded = false;
         }
         content
     }
@@ -269,6 +283,13 @@ impl Project {
                     query: layer.query,
                 },
                 joins: Vec::new(),
+                look: layer.look,
+                categories: layer.categories.map(|mut categories| {
+                    categories.settle();
+                    categories
+                }),
+                sorting: None,
+                open: !layer.folded,
                 kept: None,
                 shown: None,
                 data: Arc::default(),

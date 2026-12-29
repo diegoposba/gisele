@@ -1,4 +1,5 @@
-// Écrit design/tokens.css, les variables CSS de la direction retenue.
+// Écrit design/tokens.css, les variables CSS de la direction retenue, et design/palettes.json, les
+// palettes que l'application propose.
 // Usage : node design/source/tokens.mjs
 import { writeFileSync } from 'node:fs';
 import { directions, rampe } from './directions.mjs';
@@ -20,7 +21,7 @@ const theme = (nom) => ({
   ...Object.fromEntries(Object.entries(d.themes[nom]).map(([k, v]) => [`couleur-${k}`, oklch(v)])),
   'ombre-panneau': d.ombre[nom],
 });
-const { sequentielles, divergente, qualitative } = d.carto;
+const { sequentielles, divergente, qualitative, autresQualitatives, reste } = d.carto;
 const numerote = (nom, liste) =>
   Object.fromEntries(liste.map((c, i) => [`carto-${slug(nom)}-${i + 1}`, c]));
 
@@ -91,3 +92,13 @@ ${lignes(theme('sombre'))}
 `,
 );
 console.log('design/tokens.css');
+
+const [autres, vide] = reste;
+const categories = [['Terroir', qualitative], ...autresQualitatives].map(([nom, colors]) => ({
+  id: slug(nom),
+  colors,
+}));
+writeFileSync(
+  new URL('../palettes.json', import.meta.url),
+  `${JSON.stringify({ categories, other: autres, empty: vide }, null, 2)}\n`,
+);
