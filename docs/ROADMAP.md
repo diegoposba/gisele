@@ -54,7 +54,7 @@ Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 déc
 - [x] **M3.1** Table : tri, filtres et requêtes, qui agissent aussi sur la carte (D029)
 - [~] **M3.2** Ouvrir un CSV et le relier à une couche par un champ (avancé de M4.3)
   - [x] Première partie : ouvrir un CSV et corriger sa lecture (D030). *Test : `01004` garde son zéro ; les réglages changent l'aperçu ; le tableau se filtre comme une couche.*
-  - [ ] Deuxième partie : le relier à une couche
+  - [~] Deuxième partie : le relier à une couche (D031), à valider par Diego. *Test : clic droit, « Relier un tableau » ; le bilan est juste ; les colonnes ajoutées se filtrent et se voient dans la fiche ; F5, Annuler et le projet suivent.*
   - [ ] Troisième partie : placer des points à partir de X et Y
 - [ ] **M3.3** Choix de la représentation dans la symbologie, et catégories : une couleur par valeur. Points, lignes et polygones, avec la légende dans le panneau Couches
 - [ ] **M3.4** Choroplèthes : continue, Jenks, quantiles, intervalles égaux, moyenne et écart-type, manuelle, avec histogramme. Points, lignes et polygones

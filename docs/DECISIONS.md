@@ -350,3 +350,17 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Bibliothèque `csv` 1.4 (MIT ou Unlicense), avec `csv-core`.
 - **Mesures**, en version finale : 0,18 s pour ouvrir 690 890 lignes (50 Mo), 0,04 s pour 150 253 lignes ; 1 ms pour 100 lignes au hasard ; 0,1 s pour une colonne, 0,4 s si toutes ses valeurs diffèrent.
 - **Conséquences** : un projet qui contient un tableau passe en version 2 du format, car une Gisèle plus ancienne ne saurait pas le lire ; elle dira qu'il vient d'une version plus récente. Les autres projets restent en version 1.
+
+## D031. Relier un tableau à une couche (2026-12-29)
+- **Contexte** : les chiffres à cartographier sont souvent dans un tableau à part. Il faut les rapprocher de la couche par un champ commun, sans modifier aucun des deux fichiers.
+- **Décision** :
+  - Rien n'est recopié : chaque entité retient seulement la place de sa ligne dans le tableau (`crates/gisele-io/src/join.rs`). Les attributs de la couche se présentent avec les colonnes du tableau à la suite ; table, tri, filtres, requête, fiche, et plus tard les cartes, les lisent sans savoir d'où elles viennent.
+  - Comparaison : majuscules et espaces autour ne comptent pas, accents et zéros si. Un nombre vaut le texte qui l'écrit. Une case vide ne se relie à rien.
+  - Plusieurs lignes pour une entité : la première est gardée, comme dans QGIS, et la fenêtre dit combien d'entités sont dans ce cas. Choix de Diego. Si le tableau est filtré, seules les lignes gardées comptent.
+  - Une colonne garde son nom, précédé de celui du fichier du tableau si la couche en a déjà une du même nom. Par défaut, toutes sont ajoutées, sauf celle qui répète le champ de la couche ; une colonne ajoutée plus tard au fichier suit alors d'elle-même.
+  - Champs proposés : ceux dont les valeurs se retrouvent d'un côté à l'autre, d'après 1 000 lignes de chaque fichier cherchées dans 30 000 lignes au plus de l'autre. Les cases vides, les valeurs qui se répètent et les paires de nombres font baisser la note, un même nom la fait monter. En dessous d'un seuil, rien n'est proposé.
+  - Le lien est vivant : il se refait, à l'écart du fil principal, quand le tableau est relu, filtré ou lu autrement (`src-tauri/src/joins.rs`). Si un des deux champs disparaît, le tableau est laissé de côté avec un message, comme un filtre dont la colonne n'existe plus.
+  - Retirer le tableau, le délier ou décocher une colonne retire aussi les filtres posés sur ces colonnes. Annuler ramène tout.
+  - Pas de couche reliée à une autre couche, ni de tableau relié à un tableau.
+- **Mesures**, en version finale, sur 690 890 parcelles : champs proposés en 0,2 s, bilan et jointure avec un tableau par commune en moins de 0,1 s ; avec un tableau de 690 890 lignes, 0,35 s puis 0,15 s, et 0,5 s pour lire une colonne ajoutée.
+- **Conséquences** : le projet désigne le tableau par son rang parmi les couches.
