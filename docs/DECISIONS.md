@@ -376,3 +376,19 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Un tableau déjà relié le reste : ses points forment une couche de plus, du même nom, en haut de la liste.
 - **Mesures**, en version finale, sur 441 734 ventes (30 Mo) : bilan en 0,15 s, lecture et mise en place en 0,4 s.
 - **Conséquences** : si les colonnes disparaissent du fichier, la couche garde sa place, un message le dit, et « Position des points » relit le fichier pour en choisir d'autres. Une position écrite dans une seule colonne (« 48.85, 2.35 ») n'est pas lue pour l'instant.
+
+## D033. Une couleur par entité, et les catégories (à valider par Diego, 2026-12-30)
+- **Contexte** : toutes les entités d'une couche avaient le même aspect. M3 demande une couleur par entité, sans refaire la géométrie à chaque changement (D021 partageait les sommets, sans dire à qui ils sont).
+- **Décision, dans le moteur** :
+  - Chaque sommet porte le rang de son entité. Deux tables font le reste : de l'entité à son rang de couleur, puis de ce rang à la couleur. Changer une couleur n'envoie que la seconde. Les prochains types (choroplèthe, H3) s'en serviront tels quels.
+  - Le contour garde une seule couleur pour toute la couche, réglable. S'il est assorti, il devient un gris neutre dès que la couche a plusieurs couleurs : la limite commune à deux entités n'est dessinée qu'une fois. Vu de loin, là où il ne serait plus qu'un voile, il prend la couleur de l'entité.
+- **Décision, pour les catégories** :
+  - Les huit valeurs les plus fréquentes reçoivent une couleur ; le reste va dans « Autres », d'où l'on sort n'importe quelle valeur. Les entités sans valeur ont leur ligne. Au-delà de huit, l'œil ne distingue plus.
+  - Filtrer ne change ni les couleurs ni la légende, pour que deux cartes restent comparables. « Refaire » reprend les valeurs les plus fréquentes d'après les filtres.
+  - Cacher une catégorie la retire de la carte seulement, avec le même mécanisme qu'un filtre (D029) ; la table garde ses lignes.
+  - Rust range les entités d'après l'ensemble des valeurs choisies : changer un nom, un ordre, une couleur ou une palette ne recalcule rien.
+  - Chaque type de représentation garde ses réglages quand on en change. Le projet les retient sans changer de version : ceux d'avant s'ouvrent comme avant.
+- **Palettes** : quatre, de huit couleurs, écrites pour Gisèle, et deux gris pour « Autres » et « Sans valeur ». Une seule source, `design/palettes.json`, lue par Rust et par l'interface. Écart CIEDE2000 minimal, daltonismes compris : 11,2 (Terroir), 10,9 (Marché), 10,8 (Lavis), 12,4 (Vitrail) ; avec les gris, 7,9 au moins.
+- **Mesures**, en version finale, sur 690 890 parcelles : une image en 7,8 ms, comme avant ; changer une couleur en 7 ms, toutes les classes en 10 ms ; lire et ranger un champ en 30 ms ; cacher une catégorie en 0,7 s, le temps de refaire le dessin.
+- **Vérification** : à l'intérieur de polygones de vraies couches, la couleur de l'image a été comparée à la valeur de l'entité. Aucune erreur.
+- **Limites** : cacher une catégorie d'une très grosse couche prend le temps d'un filtre. Sans contour, de fins traits clairs se voient entre polygones voisins, de loin ; c'était déjà le cas avec une seule couleur. À revoir en M3.4.
