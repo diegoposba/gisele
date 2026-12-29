@@ -1,6 +1,7 @@
 // Contenu des menus et de la barre de raccourcis, choisi par Diego (docs/DECISIONS.md, D015).
 // Une fonction qui n'existe pas encore est grisée : on voit déjà où elle sera.
 import type { Rgb } from './color';
+import { clearFilters } from './filters';
 import { keyName, REDO_KEY, REFRESH_KEY } from './keys';
 import {
   chooseLayers,
@@ -290,6 +291,9 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
       items: [
         { text: m.layer_style(), run: () => openStyle(layer) },
         { text: m.layer_table(), run: () => openTable(layer) },
+        ...(layer.filters.length
+          ? [{ text: m.filters_clear(), run: () => clearFilters(layer.id) }]
+          : []),
         { text: m.layer_crs(), run: state === 'ready' ? () => chooseLayerCrs(layer) : undefined },
       ],
     },

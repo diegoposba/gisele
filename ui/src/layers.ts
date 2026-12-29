@@ -1,5 +1,6 @@
 // Couches ouvertes. Rust les lit et les garde : ici, seulement de quoi les présenter.
 import { invoke } from '@tauri-apps/api/core';
+import type { Filter } from './filters';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 import type { LayerStyle } from './style';
@@ -30,6 +31,9 @@ export type Layer = {
   edition: number;
   /** Rien de la couche ne tient sur la carte, dans la projection en cours. */
   offMap: boolean;
+  filters: Filter[];
+  /** Entités que gardent ses filtres. `turn` change à chaque nouveau choix. `null` : toutes. */
+  kept: { turn: number; count: number } | null;
 };
 
 /** Mêmes champs que `LayerGroup`, dans src-tauri/src/groups.rs. Ses couches se suivent toujours. */
@@ -144,8 +148,13 @@ export function formatSize(pixels: number): string {
   return `${pixels.toLocaleString(getLocale())} px`;
 }
 
-/** Sans `kind`, le fichier ne dit pas de quelles géométries il s'agit. */
-export function describeContent(kind: Layer['kind'] | null, features: number): string {
+/** Sans `kind`, le fichier ne dit pas de quelles géométries il s'agit. `kept` : ce qui remplace le
+    nombre d'entités, si des filtres en écartent. */
+export function describeContent(
+  kind: Layer['kind'] | null,
+  features: number,
+  kept: string | null = null,
+): string {
   const kinds = {
     points: m.layer_points,
     lines: m.layer_lines,
@@ -155,8 +164,15 @@ export function describeContent(kind: Layer['kind'] | null, features: number): s
   const count = features.toLocaleString(getLocale());
   // « 0 entité » en français, « 0 features » en anglais.
   const single = new Intl.PluralRules(getLocale()).select(features) === 'one';
-  const total = single ? m.layer_feature({ count }) : m.layer_features({ count });
+  const whole = single ? m.layer_feature({ count }) : m.layer_features({ count });
+  const total = kept ?? whole;
   return kind ? `${kinds[kind]()}, ${total}` : total;
+}
+
+/** « 37 488 sur 690 890 entités ». */
+export function describeKept(kept: number, features: number): string {
+  const [count, all] = [kept, features].map((n) => n.toLocaleString(getLocale()));
+  return m.layer_kept({ count, all });
 }
 
 /** Son fichier est introuvable ou illisible. */
@@ -173,11 +189,13 @@ export function describeState(state: Exclude<LayerState, 'ready'>): string {
   return states[state]();
 }
 
-export function describeLayer({ kind, features, visible, offMap, state }: Layer): string {
+export function describeLayer(layer: Layer): string {
+  const { kind, features, visible, offMap, state, kept } = layer;
   const hidden = visible ? '' : `${m.layer_hidden()}. `;
   if (state !== 'ready') return hidden + describeState(state);
   const off = visible && offMap ? `${m.layer_off_map()}. ` : '';
-  return hidden + off + describeContent(kind, features);
+  const count = kept ? describeKept(kept.count, features) : null;
+  return hidden + off + describeContent(kind, features, count);
 }
 
 export function describeGroup({ visible }: LayerGroup, layers: number): string {
@@ -192,6 +210,8 @@ export function describeError({ file, code }: FileError): string {
     format: m.error_layer_format,
     content: m.error_layer_content,
     empty: m.error_layer_empty,
+    changed: m.error_layer_changed,
+    filter_column: m.error_filter_column,
     too_large: m.error_layer_too_large,
     curves: m.error_layer_curves,
     project_file: m.error_project_file,

@@ -1,0 +1,457 @@
+<script lang="ts">
+  // Filtre d'une colonne, ouvert depuis son titre dans la table. Chaque choix s'applique aussitôt.
+  import { untrack } from 'svelte';
+  import CloseButton from './CloseButton.svelte';
+  import { describeFailure, formatValue, type Value } from './feature.svelte';
+  import { readColumn, setFilter, type ColumnSummary, type Rule } from './filters';
+  import type { Layer } from './layers';
+  import { PANEL_TOP } from './map';
+  import { readNumber } from './numbers';
+  import { m } from './paraglide/messages.js';
+  import { getLocale } from './paraglide/runtime.js';
+  import Segment from './Segment.svelte';
+
+  type Props = {
+    layer: Layer;
+    column: string;
+    /** Bouton qui l'ouvre : il décide lui-même quoi faire d'un clic. */
+    opener: HTMLElement;
+    /** Haut de la place disponible dans la fenêtre. */
+    ceiling?: number;
+    /** `refocus` : rendre le clavier au bouton. */
+    onclose: (refocus: boolean) => void;
+  };
+  let { layer, column, opener, ceiling = PANEL_TOP, onclose }: Props = $props();
+
+  const title = $props.id();
+  const WIDTH = 288;
+  const TALLEST = 420;
+  /** Vide gardé au bord de la fenêtre, et entre le panneau et le bouton. */
+  const [MARGIN, GAP] = [8, 6];
+  /** Le temps de finir d'écrire. */
+  const TYPING = 350;
+
+  /** Il s'ouvre du côté où il y a le plus de place : vers le haut quand la table est en bas. */
+  const place = untrack(() => {
+    const { left, top, bottom } = opener.getBoundingClientRect();
+    const [above, below] = [top - GAP - ceiling, window.innerHeight - MARGIN - bottom - GAP];
+    const up = above > below;
+    return {
+      left: Math.max(MARGIN, Math.min(left - MARGIN, window.innerWidth - WIDTH - MARGIN)),
+      top: up ? null : bottom + GAP,
+      bottom: up ? window.innerHeight - top + GAP : null,
+      height: Math.min(up ? above : below, TALLEST),
+    };
+  });
+
+  let box = $state<HTMLElement>();
+  /** Plus grande hauteur prise : il ne rétrécit pas pendant une recherche, sinon le champ se
+   *  déroberait sous la souris. */
+  let tallest = $state(0);
+  let summary = $state.raw<ColumnSummary | null>(null);
+  let error = $state<string | null>(null);
+  let search = $state('');
+  let ticked = $state.raw<Value[]>([]);
+  /** Écarter les valeurs cochées, au lieu de les garder. */
+  let exclude = $state(false);
+  let bounds = $state({ min: '', max: '' });
+  /** Choix pour les cases vides. `null` : gardées tant qu'il n'y a pas de limite. */
+  let empty = $state<boolean | null>(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const numbers = $derived({ min: readNumber(bounds.min), max: readNumber(bounds.max) });
+  const bounded = $derived(numbers.min !== null || numbers.max !== null);
+  const keepsEmpty = $derived(empty ?? !bounded);
+  const filters = $derived(layer.filters);
+  const applied = $derived(filters.find((filter) => filter.column === column) ?? null);
+  const others = $derived(JSON.stringify(filters.filter((filter) => filter.column !== column)));
+
+  /** Valeurs cochées absentes de la liste, trop longue ou limitée par un autre filtre. */
+  const extra = $derived.by(() => {
+    if (search.trim()) return [];
+    const listed = new Set(summary?.values.map(({ value }) => key(value)));
+    return ticked.filter((value) => value !== null && !listed.has(key(value)));
+  });
+  const entries = $derived.by(() => {
+    if (!summary) return [];
+    const blank = !search.trim() && (summary.empty > 0 || ticked.includes(null));
+    return [
+      ...(blank ? [{ value: null, count: summary.empty }] : []),
+      ...extra.map((value) => ({ value, count: null })),
+      ...summary.values,
+    ];
+  });
+
+  function key(value: Value): string {
+    return JSON.stringify(value);
+  }
+
+  /** Écriture d'une condition, la même qu'elle vienne d'ici ou de Rust. */
+  function written(rule: Rule | null): string {
+    if (rule?.kind === 'values') return JSON.stringify([rule.values, rule.exclude]);
+    return JSON.stringify(rule && [rule.min, rule.max, rule.empty]);
+  }
+
+  /** Conditions envoyées à Rust, qui les renvoie une à une. */
+  let sent: string[] = [];
+
+  function send(rule: Rule | null) {
+    const text = written(rule);
+    if (text === (sent.at(-1) ?? current)) return;
+    sent.push(text);
+    setFilter(layer.id, column, rule);
+  }
+
+  /** La couche change souvent sans que sa condition change : ce qui s'écrit ici doit alors rester. */
+  const current = $derived(written(applied));
+
+  // Un changement venu d'ailleurs, comme « Annuler », se voit ici aussi.
+  $effect(() => {
+    const echo = sent.indexOf(current);
+    sent = echo < 0 ? [] : sent.slice(echo + 1);
+    if (echo < 0) untrack(() => take(applied));
+  });
+
+  function take(rule: Rule | null) {
+    ticked = rule?.kind === 'values' ? rule.values : [];
+    if (rule?.kind === 'values') exclude = rule.exclude;
+    const { min, max } = rule?.kind === 'range' ? rule : { min: null, max: null };
+    bounds = {
+      min: min === null ? '' : formatValue(min),
+      max: max === null ? '' : formatValue(max),
+    };
+    const usual = min === null && max === null;
+    empty = rule?.kind === 'range' && rule.empty !== usual ? rule.empty : null;
+  }
+
+  $effect(() => {
+    void [layer.id, layer.edition, others];
+    const wanted = search;
+    let stale = false;
+    const delay = setTimeout(
+      () => {
+        readColumn(layer.id, column, wanted).then(
+          (found) => {
+            if (!stale) [summary, error] = [found, null];
+          },
+          (code) => {
+            if (!stale) error = String(code);
+          },
+        );
+      },
+      wanted ? 120 : 0,
+    );
+    return () => {
+      stale = true;
+      clearTimeout(delay);
+    };
+  });
+
+  // Ce qui vient d'être écrit s'applique même si le panneau se ferme aussitôt.
+  $effect(() => () => {
+    if (timer) limit();
+  });
+
+  $effect(() => {
+    if (summary) untrack(() => box?.querySelector<HTMLElement>('input')?.focus());
+  });
+
+  function sendValues() {
+    send(ticked.length ? { kind: 'values', values: ticked, exclude } : null);
+  }
+
+  function tick(value: Value, checked: boolean) {
+    const rest = ticked.filter((other) => key(other) !== key(value));
+    ticked = checked ? [...rest, value] : rest;
+    sendValues();
+  }
+
+  function limit() {
+    clearTimeout(timer);
+    timer = undefined;
+    const idle = !bounded && keepsEmpty;
+    send(idle ? null : { kind: 'range', ...numbers, empty: keepsEmpty });
+  }
+
+  function isWrong(text: string): boolean {
+    return text.trim() !== '' && readNumber(text) === null;
+  }
+
+  function type() {
+    clearTimeout(timer);
+    timer = setTimeout(limit, TYPING);
+  }
+
+  function clear() {
+    clearTimeout(timer);
+    timer = undefined;
+    search = '';
+    exclude = false;
+    take(null);
+    send(null);
+  }
+
+  /** Échap ferme ce panneau, et lui seul. */
+  function escape(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onclose(true);
+  }
+
+  function pointerdown({ target }: PointerEvent) {
+    if (!box?.contains(target as Node) && !opener.contains(target as Node)) onclose(false);
+  }
+</script>
+
+<svelte:window
+  onkeydowncapture={escape}
+  onpointerdowncapture={pointerdown}
+  onresize={() => onclose(false)}
+/>
+
+<section
+  class="panel"
+  aria-labelledby={title}
+  bind:this={box}
+  bind:offsetHeight={null, (height) => (tallest = Math.max(tallest, height ?? 0))}
+  style:width="{WIDTH}px"
+  style:left="{place.left}px"
+  style:top={place.top === null ? null : `${place.top}px`}
+  style:bottom={place.bottom === null ? null : `${place.bottom}px`}
+  style:min-height="{tallest}px"
+  style:max-height="{place.height}px"
+>
+  <header>
+    <h3 id={title} title={column}>{column}</h3>
+    <CloseButton onclose={() => onclose(true)} />
+  </header>
+  {#if error}
+    <p>{describeFailure(error)}</p>
+  {:else if !summary}
+    <p class="detail">{m.filter_reading()}</p>
+  {:else if summary.numeric}
+    <div class="bounds">
+      {#each ['min', 'max'] as const as side, i (side)}
+        <label>
+          {side === 'min' ? m.filter_min() : m.filter_max()}
+          <input
+            class="mono"
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder={summary.range ? formatValue(summary.range[i]) : ''}
+            aria-invalid={isWrong(bounds[side])}
+            bind:value={bounds[side]}
+            oninput={type}
+            onchange={limit}
+          />
+        </label>
+      {/each}
+    </div>
+    {#if summary.empty || !keepsEmpty}
+      <label class="entry alone">
+        <input
+          type="checkbox"
+          checked={keepsEmpty}
+          onchange={({ currentTarget: { checked } }) => {
+            empty = checked === !bounded ? null : checked;
+            limit();
+          }}
+        />
+        <span>{m.filter_keep_empty()}</span>
+        <span class="mono count">{summary.empty.toLocaleString(getLocale())}</span>
+      </label>
+    {/if}
+  {:else}
+    <div class="tools">
+      <Segment
+        label={m.filter_mode()}
+        options={[
+          { value: 'keep', text: m.filter_keep() },
+          { value: 'exclude', text: m.filter_exclude() },
+        ]}
+        value={exclude ? 'exclude' : 'keep'}
+        hint={m.filter_mode_hint()}
+        onchoose={(mode) => {
+          exclude = mode === 'exclude';
+          sendValues();
+        }}
+      />
+      <input
+        class="search"
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder={m.filter_search()}
+        aria-label={m.filter_search()}
+        bind:value={search}
+      />
+    </div>
+    <ul aria-label={column} hidden={!entries.length}>
+      {#each entries as { value, count } (key(value))}
+        <li>
+          <label class="entry">
+            <input
+              type="checkbox"
+              checked={ticked.some((other) => key(other) === key(value))}
+              onchange={({ currentTarget: { checked } }) => tick(value, checked)}
+            />
+            {#if value === null}
+              <span class="blank">{m.filter_empty()}</span>
+            {:else}
+              <span title={formatValue(value)}>{formatValue(value)}</span>
+            {/if}
+            {#if count !== null}
+              <span class="mono count">{count.toLocaleString(getLocale())}</span>
+            {/if}
+          </label>
+        </li>
+      {/each}
+    </ul>
+    {#if !entries.length}
+      <p class="detail" role="status">{m.filter_none()}</p>
+    {:else if summary.more}
+      <p class="detail">{m.filter_more({ count: summary.more.toLocaleString(getLocale()) })}</p>
+    {/if}
+  {/if}
+  <footer>
+    <button class="button" disabled={!applied} onclick={clear}>{m.filter_clear()}</button>
+  </footer>
+</section>
+
+<style>
+  section {
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  header {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 8px 6px 14px;
+  }
+
+  h3 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  p {
+    padding: 4px 14px 8px;
+  }
+
+  .bounds {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 2px 14px 10px;
+  }
+
+  .bounds label {
+    display: grid;
+    gap: 3px;
+    color: var(--couleur-texte-2);
+  }
+
+  .bounds input,
+  .search {
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid var(--couleur-filet-fort);
+    background: var(--couleur-surface);
+    color: var(--couleur-texte);
+    font-size: 13px;
+    line-height: 18px;
+    user-select: text;
+  }
+
+  .bounds input {
+    width: 100%;
+    font-family: var(--police-mono);
+  }
+
+  .bounds input[aria-invalid='true'] {
+    border-color: var(--couleur-erreur);
+  }
+
+  .search {
+    font-family: var(--police-texte);
+  }
+
+  input::placeholder {
+    color: var(--couleur-texte-2);
+  }
+
+  .tools {
+    display: grid;
+    flex: none;
+    gap: 8px;
+    justify-items: start;
+    padding: 2px 14px 8px;
+  }
+
+  .search {
+    width: 100%;
+  }
+
+  ul {
+    flex: 1 1 auto;
+    min-height: 56px;
+    overflow: auto;
+    border-top: 1px solid var(--couleur-filet);
+    scrollbar-width: thin;
+  }
+
+  li {
+    border-bottom: 1px solid var(--couleur-filet);
+  }
+
+  .entry {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    padding: 5px 14px;
+    cursor: pointer;
+  }
+
+  .entry:hover {
+    background: var(--couleur-retrait);
+  }
+
+  .alone {
+    border-top: 1px solid var(--couleur-filet);
+  }
+
+  .entry > span:not(.count) {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .blank,
+  .count {
+    color: var(--couleur-texte-2);
+  }
+
+  p.detail {
+    padding-top: 8px;
+  }
+
+  footer {
+    flex: none;
+    margin-top: auto;
+    padding: 10px 14px 14px;
+    border-top: 1px solid var(--couleur-filet);
+  }
+</style>

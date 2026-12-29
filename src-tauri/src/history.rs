@@ -20,6 +20,8 @@ pub enum Series {
     /// Curseur ou couleur d'une couche, tant que la main bouge.
     Opacity(u32),
     Style(u32),
+    /// Valeurs cochées l'une après l'autre dans un filtre.
+    Filter(u32),
     /// Fichiers ouverts ensemble : numéro du travail qui les lit.
     Opening(u32),
 }
@@ -45,6 +47,8 @@ fn light(list: &LayerList) -> LayerList {
         data: Arc::default(),
         attributes: Arc::default(),
         index: Arc::default(),
+        kept: None,
+        shown: None,
         ..layer.clone()
     });
     LayerList {
@@ -131,6 +135,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         visible: then.visible,
         opacity: then.opacity,
         group: then.group,
+        filters: then.filters,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()
@@ -193,8 +198,10 @@ mod tests {
     use gisele_core::layer::VectorData;
     use gisele_core::projection::Projection;
     use gisele_core::style::LayerStyle;
+    use gisele_io::Rule;
 
     use super::*;
+    use crate::filters::tests::towns;
     use crate::layers::tests::list;
     use crate::map_view::Basemap;
 
@@ -383,6 +390,37 @@ mod tests {
         desk.go(true);
         let layer = &desk.list.layers[0];
         assert_eq!((layer.crs, layer.state), (4326, LayerState::Ready));
+    }
+
+    #[test]
+    fn filters_are_undone() {
+        let mut desk = Desk::new(&["a"]);
+        desk.list = towns();
+        let rule = |max| Rule::Range {
+            min: None,
+            max: Some(max),
+            empty: false,
+        };
+        let filter = |desk: &mut Desk, wait, max| {
+            desk.act(wait, Some(Series::Filter(0)), |list| {
+                list.set_filter(0, "surface", Some(rule(max)));
+            });
+        };
+        filter(&mut desk, 0, 100.0);
+        filter(&mut desk, 2000, 50.0);
+        filter(&mut desk, 200, 10.0);
+        assert!(desk.list.layers[0].is_behind());
+        desk.go(true);
+        assert_eq!(desk.list.layers[0].filters[0].rule, rule(100.0));
+        desk.go(true);
+        let layer = &desk.list.layers[0];
+        assert!(layer.filters.is_empty() && !layer.is_behind());
+        desk.go(false);
+        assert_eq!(desk.list.layers[0].filters[0].rule, rule(100.0));
+        // Une couche retirée revient avec ses filtres.
+        desk.act(0, None, |list| assert_eq!(list.remove(0), [0]));
+        desk.go(true);
+        assert_eq!(desk.list.layers[0].filters[0].rule, rule(100.0));
     }
 
     #[test]

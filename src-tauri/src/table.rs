@@ -1,5 +1,5 @@
-//! Table d'attributs d'une couche. L'interface demande seulement les rangées qu'elle montre ; la
-//! liste des entités visibles à l'écran reste ici.
+//! Table d'attributs d'une couche. L'interface demande seulement les rangées qu'elle montre ;
+//! l'ordre des rangées, et la liste de celles qui restent après un filtre, restent ici.
 
 use std::sync::{Arc, Mutex};
 
@@ -7,8 +7,9 @@ use gisele_core::camera::{Camera, Viewport};
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::seen::Sight;
 use gisele_io::{Column, Value};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::filters::{Columns, features};
 use crate::layers::{LayerInfo, LayerList, guard};
 
 /// Rangées envoyées à la fois, au plus.
@@ -31,12 +32,58 @@ pub struct Rows {
     pub rows: Vec<Row>,
 }
 
-/// Relevé des entités visibles.
+/// Relevé des rangées de la table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Survey {
-    /// Numéro du relevé, à rendre pour lire ses rangées.
-    pub turn: u32,
+    /// Numéro du relevé, à rendre pour lire ses rangées. `None` : toute la couche, dans l'ordre du
+    /// fichier.
+    pub turn: Option<u32>,
     pub count: usize,
+}
+
+/// Colonne qui range la table.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Sort {
+    pub column: String,
+    pub descending: bool,
+}
+
+/// Entités de la table, dans l'ordre où elle les montre. `seen` : celles qui se voient, si elle se
+/// limite à elles. `None` : toute la couche, dans l'ordre du fichier.
+pub fn arrange(
+    columns: &Columns,
+    layer: &LayerInfo,
+    seen: Option<Vec<u32>>,
+    sort: Option<&Sort>,
+) -> Result<Option<Vec<u32>>, &'static str> {
+    let whole = layer.data.features;
+    let mask = |ranks: &[u32]| {
+        let mut mask = vec![false; whole];
+        ranks.iter().for_each(|rank| mask[*rank as usize] = true);
+        mask
+    };
+    let chosen = match (seen, features(&layer.kept)) {
+        (Some(mut seen), Some(kept)) => {
+            // La carte met plus de temps que la table à suivre un filtre.
+            let kept = mask(kept);
+            seen.retain(|rank| kept[*rank as usize]);
+            Some(seen)
+        }
+        (seen, kept) => seen.or(kept.map(<[u32]>::to_vec)),
+    };
+    let Some(sort) = sort else {
+        return Ok(chosen);
+    };
+    // Une colonne disparue du fichier ne range plus rien.
+    let Some(column) = columns.get(&layer.attributes, whole, &sort.column)? else {
+        return Ok(chosen);
+    };
+    let mut order = column.order(sort.descending);
+    if let Some(chosen) = chosen {
+        let chosen = mask(&chosen);
+        order.retain(|rank| chosen[*rank as usize]);
+    }
+    Ok(Some(order))
 }
 
 /// Dernier relevé. Les rangées d'un relevé plus ancien ne se lisent plus.
@@ -49,7 +96,7 @@ impl Seen {
         let count = features.len();
         *last = (last.0.wrapping_add(1), Arc::new(features));
         Survey {
-            turn: last.0,
+            turn: Some(last.0),
             count,
         }
     }
@@ -62,11 +109,10 @@ impl Seen {
     /// Place d'une entité dans un relevé.
     pub fn position(&self, turn: u32, feature: usize) -> Option<usize> {
         let feature = u32::try_from(feature).ok()?;
-        self.get(turn)?.binary_search(&feature).ok()
+        self.get(turn)?.iter().position(|rank| *rank == feature)
     }
 
-    /// Rangées à partir de la place `start`. `turn` : relevé des entités visibles, ou toute la
-    /// couche.
+    /// Rangées à partir de la place `start`. `turn` : voir [`Survey::turn`].
     pub fn rows(
         &self,
         layer: &LayerInfo,
@@ -128,9 +174,11 @@ impl LayerList {
 mod tests {
     use gisele_core::layer::VectorData;
     use gisele_core::projection::Projection;
+    use gisele_io::Rule;
     use gisele_render::LayerMesh;
 
     use super::*;
+    use crate::filters::tests::towns;
     use crate::layers::tests::list;
 
     const VIEW: Viewport = Viewport {
@@ -147,7 +195,7 @@ mod tests {
             data.close_feature();
         }
         let map = Projection::WebMercator;
-        let mesh = LayerMesh::new(&data, &Placer::new(Crs::WGS_84, map)).unwrap();
+        let mesh = LayerMesh::new(&data, None, &Placer::new(Crs::WGS_84, map)).unwrap();
         let mut layers = list(&["arbres"]);
         let layer = &mut layers.layers[0];
         layer.crs = 4326;
@@ -176,23 +224,61 @@ mod tests {
             let rows = seen.rows(layer, turn, start, count);
             rows.map(|rows| rows.rows.iter().map(|row| row.feature).collect::<Vec<_>>())
         };
-        let turn = Some(first.turn);
+        let turn = first.turn;
         assert_eq!(features(turn, 0, 10).unwrap(), [1, 2]);
         assert_eq!(features(turn, 1, 1).unwrap(), [2]);
         assert_eq!(features(None, 0, 10).unwrap(), [0, 1, 2]);
         assert_eq!(features(None, 2, 10).unwrap(), [2]);
         assert!(features(None, 9, 10).unwrap().is_empty());
-        assert_eq!(seen.position(first.turn, 2), Some(1));
-        assert_eq!(seen.position(first.turn, 0), None);
+        assert_eq!(seen.position(turn.unwrap(), 2), Some(1));
+        assert_eq!(seen.position(turn.unwrap(), 0), None);
         // La carte a bougé : l'ancien relevé ne correspond plus à la table.
         let next = seen.keep(vec![0]);
         assert_eq!(features(turn, 0, 10), Err("outdated"));
-        assert_eq!(seen.position(first.turn, 2), None);
-        assert_eq!(features(Some(next.turn), 0, 10).unwrap(), [0]);
+        assert_eq!(seen.position(turn.unwrap(), 2), None);
+        assert_eq!(features(next.turn, 0, 10).unwrap(), [0]);
 
         layers.set_visible(0, false);
         assert!(layers.seen(0, &camera, VIEW, &screen).is_empty());
         assert!(layers.seen(7, &camera, VIEW, &screen).is_empty());
+    }
+
+    #[test]
+    fn rows_are_sorted_among_those_that_stay() {
+        let mut list = towns();
+        let columns = Columns::default();
+        let sort = |column: &str, descending| Sort {
+            column: column.into(),
+            descending,
+        };
+        let (up, down) = (sort("surface", false), sort("surface", true));
+        let order = |list: &LayerList, seen: Option<&[u32]>, sort: Option<&Sort>| {
+            let seen = seen.map(<[u32]>::to_vec);
+            arrange(&columns, &list.layers[0], seen, sort).unwrap()
+        };
+        assert_eq!(order(&list, None, None), None);
+        // 500, 20, vide, 7 et 90.
+        assert_eq!(order(&list, None, Some(&up)), Some(vec![3, 1, 4, 0, 2]));
+        assert_eq!(order(&list, None, Some(&down)), Some(vec![0, 4, 1, 3, 2]));
+        assert_eq!(order(&list, Some(&[1, 3]), Some(&down)), Some(vec![1, 3]));
+        assert_eq!(order(&list, None, Some(&sort("absente", true))), None);
+
+        let bourges = Rule::Values {
+            values: vec![Value::Text("Bourges".into())],
+            exclude: false,
+        };
+        list.set_filter(0, "commune", Some(bourges));
+        let layer = &mut list.layers[0];
+        let (filters, features) = (&layer.filters, layer.features);
+        let kept = columns.sift(&layer.attributes, features, filters, &mut Vec::new());
+        layer.kept = kept.unwrap();
+        assert_eq!(order(&list, None, None), Some(vec![0, 2, 4]));
+        assert_eq!(order(&list, None, Some(&up)), Some(vec![4, 0, 2]));
+        assert_eq!(order(&list, Some(&[1, 2, 4]), None), Some(vec![2, 4]));
+
+        let seen = Seen::default();
+        let turn = seen.keep(vec![4, 0, 2]).turn.unwrap();
+        assert_eq!(seen.position(turn, 2), Some(2), "sans ordre croissant");
     }
 
     #[test]
@@ -221,7 +307,10 @@ mod tests {
         };
         let expected = r#"{"columns":[{"name":"nom","numeric":false}],"rows":[{"feature":12,"values":["Apt"]}]}"#;
         assert_eq!(serde_json::to_string(&rows).unwrap(), expected);
-        let survey = Survey { turn: 3, count: 42 };
+        let survey = Survey {
+            turn: Some(3),
+            count: 42,
+        };
         let expected = r#"{"turn":3,"count":42}"#;
         assert_eq!(serde_json::to_string(&survey).unwrap(), expected);
     }

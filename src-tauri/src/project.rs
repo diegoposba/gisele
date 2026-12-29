@@ -10,6 +10,7 @@ use gisele_core::camera::View;
 use gisele_core::layer::GeometryKind;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
+use gisele_io::Filter;
 use serde::{Deserialize, Serialize};
 
 use crate::groups::LayerGroup;
@@ -65,6 +66,8 @@ struct SavedLayer {
     style: LayerStyle,
     /// Couleur à l'ouverture du fichier, pour y revenir.
     first_color: [u8; 3],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    filters: Vec<Filter>,
 }
 
 /// Emplacement d'un fichier. Le premier suit un projet déplacé avec ses données, le second un
@@ -141,6 +144,7 @@ impl Project {
             opacity: layer.opacity,
             style: layer.style,
             first_color: layer.first_style.color,
+            filters: layer.filters.clone(),
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
             name: group.name.clone(),
@@ -223,6 +227,9 @@ impl Project {
                 declared: None,
                 edition: 0,
                 off_map: true,
+                filters: layer.filters,
+                kept: None,
+                shown: None,
                 data: Arc::default(),
                 attributes: Arc::default(),
                 index: Arc::default(),
@@ -288,6 +295,8 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use gisele_io::Rule;
+
     use super::*;
     use crate::layers::tests::list;
 
@@ -338,6 +347,12 @@ mod tests {
         before.set_opacity(3, 35);
         before.set_style(0, LayerStyle::new([9, 8, 7]));
         before.layers[2].source.table = Some("rues".into());
+        let rule = Rule::Range {
+            min: Some(500.0),
+            max: None,
+            empty: false,
+        };
+        before.set_filter(3, "contenance", Some(rule));
         before.basemap = Some(Basemap::None);
         before.wanted = Projection::Lambert93;
         let view = View {
@@ -381,6 +396,7 @@ mod tests {
         assert_eq!(list.basemap, Some(Basemap::Osm));
         assert_eq!(list.groups[0].name, "Cadastre");
         assert_eq!(layer.state, LayerState::Missing);
+        assert!(layer.filters.is_empty());
         let expected = folder.path().join("données").join("communes.gpkg");
         assert_eq!(layer.source.path, expected, "là où il devrait être");
     }

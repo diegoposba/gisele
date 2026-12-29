@@ -1,5 +1,6 @@
 // Table d'attributs : ce qui reste quand elle se ferme, ou quand la langue change.
 import { COVERED_BOTTOM, PANEL_TOP, type Zone } from './map';
+import type { Sort } from './rows.svelte';
 
 const HEIGHT_KEY = 'gisele.table';
 /** Bas de la table : au-dessus de la mention d'OpenStreetMap, comme les boutons de zoom. */
@@ -16,8 +17,18 @@ export const table = $state({
   enlarged: false,
   /** Seulement les entités qui se voient sur la carte. */
   onlySeen: false,
+  /** Colonne qui range chaque couche. Le projet ne la garde pas. */
+  sorts: {} as Record<number, Sort | undefined>,
   height: Number(localStorage.getItem(HEIGHT_KEY)) || Math.round(window.innerHeight * 0.34),
 });
+
+/** Clic sur un titre : croissant, puis décroissant, puis l'ordre du fichier. */
+export function sortBy(layer: number, column: string) {
+  const now = table.sorts[layer];
+  const same = now?.column === column;
+  table.sorts[layer] =
+    same && now.descending ? undefined : { column, descending: same && !now.descending };
+}
 
 /** Hauteurs possibles dans la fenêtre. */
 export function heightLimits(windowHeight: number): [number, number] {

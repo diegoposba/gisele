@@ -1,6 +1,7 @@
 // Pas de console derrière la fenêtre dans la version livrée sous Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod filters;
 mod groups;
 mod history;
 mod layers;
@@ -17,14 +18,14 @@ use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::Field;
+use gisele_io::{ColumnSummary, Field, Rule};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use selection::{Hit, Picked};
 use serde::Serialize;
 use session::{ProjectInfo, SavePrompt, Session};
-use table::{Rows, Seen, Survey};
+use table::{Rows, Seen, Sort, Survey};
 use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent, Wry};
 
@@ -255,21 +256,63 @@ fn select_row(
     layers.select_row(&view, Hit { layer, feature }, area, zoom)
 }
 
-/// Relève les entités d'une couche visibles dans des zones de l'écran (gauche, haut, droite, bas).
+/// Relève les rangées de la table d'une couche, ou renvoie un code d'erreur. `zones` : pour se
+/// limiter aux entités visibles dans des zones de l'écran (gauche, haut, droite, bas).
 #[tauri::command(async)]
 fn survey_features(
     layer: u32,
-    zones: Vec<[f64; 4]>,
+    zones: Option<Vec<[f64; 4]>>,
+    sort: Option<Sort>,
     layers: tauri::State<'_, Layers>,
     view: tauri::State<'_, MapView>,
     seen: tauri::State<'_, Seen>,
-) -> Option<Survey> {
-    let (camera, viewport) = view.camera()?;
-    Some(seen.keep(layers.list().seen(layer, &camera, viewport, &zones)))
+) -> Result<Survey, &'static str> {
+    let list = layers.list();
+    let visible = match zones {
+        Some(zones) => {
+            let (camera, viewport) = view.camera().ok_or("content")?;
+            Some(list.seen(layer, &camera, viewport, &zones))
+        }
+        None => None,
+    };
+    let mut layers_of = list.layers.iter();
+    let layer = layers_of.find(|l| l.id == layer).ok_or("content")?;
+    let order = table::arrange(&layers.columns, layer, visible, sort.as_ref())?;
+    Ok(match order {
+        Some(order) => seen.keep(order),
+        None => Survey {
+            turn: None,
+            count: layer.data.features,
+        },
+    })
 }
 
-/// Rangées de la table d'une couche, ou un code d'erreur. `turn` : relevé des entités visibles ;
-/// sans lui, toute la couche.
+/// Pose, change ou retire le filtre d'une colonne.
+#[tauri::command]
+fn set_filter(id: u32, column: String, rule: Option<Rule>, app: AppHandle) {
+    app.state::<Layers>().set_filter(&app, id, &column, rule);
+}
+
+/// Retire tous les filtres d'une couche.
+#[tauri::command]
+fn clear_filters(id: u32, app: AppHandle) {
+    app.state::<Layers>().clear_filters(&app, id);
+}
+
+/// Ce qu'une colonne propose de filtrer, ou un code d'erreur. `search` : texte cherché dans ses
+/// valeurs.
+#[tauri::command(async)]
+fn column_summary(
+    layer: u32,
+    column: &str,
+    search: &str,
+    layers: tauri::State<'_, Layers>,
+) -> Result<ColumnSummary, &'static str> {
+    let layer = layers.layer(layer).ok_or("content")?;
+    layers.columns.summary(&layer, column, search)
+}
+
+/// Rangées de la table d'une couche, ou un code d'erreur. `turn` : voir [`Survey::turn`].
 #[tauri::command(async)]
 fn table_rows(
     layer: u32,
@@ -573,6 +616,9 @@ fn main() {
             select_feature,
             select_row,
             survey_features,
+            set_filter,
+            clear_filters,
+            column_summary,
             table_rows,
             table_position,
             unselect_feature,

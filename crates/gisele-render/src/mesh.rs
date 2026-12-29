@@ -88,10 +88,11 @@ impl Mesh {
 }
 
 impl LayerMesh {
-    /// Travaille sur tous les cœurs sauf un, laissé à l'affichage.
+    /// Travaille sur tous les cœurs sauf un, laissé à l'affichage. `kept` : rangs des entités à
+    /// montrer, si ce n'est pas toute la couche.
     /// `None` si la couche demande trop de mémoire à la carte graphique.
-    pub fn new(data: &VectorData, placer: &Placer) -> Option<Self> {
-        let groups = split_layer(data);
+    pub fn new(data: &VectorData, kept: Option<&[u32]>, placer: &Placer) -> Option<Self> {
+        let groups = split_layer(data, kept);
         let cores = thread::available_parallelism().map_or(1, |cores| cores.get() - 1);
         let next = AtomicUsize::new(0);
         let mut prepared: Vec<Option<Group>> = groups.iter().map(|_| None).collect();
@@ -202,19 +203,28 @@ impl Item {
 }
 
 /// Groupes d'entités voisines, avec leurs rangs dans la couche.
-fn split_layer(data: &VectorData) -> Vec<(Shape, Vec<u32>)> {
-    let polygons = data
-        .polygons
-        .iter()
-        .enumerate()
+fn split_layer(data: &VectorData, kept: Option<&[u32]>) -> Vec<(Shape, Vec<u32>)> {
+    let kept = kept.map(|kept| {
+        let mut wanted = vec![false; data.features];
+        kept.iter().for_each(|rank| wanted[*rank as usize] = true);
+        wanted
+    });
+    let wanted = |shape, rank| {
+        let owner = || data.owner(shape, rank);
+        (kept.as_ref()).is_none_or(|kept| owner().is_some_and(|owner| kept[owner]))
+    };
+    let polygons = (data.polygons.iter().enumerate())
+        .filter(|(rank, _)| wanted(Shape::Polygons, *rank))
         .filter_map(|(rank, rings)| {
             let positions = rings.iter().map(Vec::len).sum();
             Item::new(rank, positions, rings.iter().flatten().next())
         });
-    let lines = data.lines.iter().enumerate();
-    let lines = lines.filter_map(|(rank, line)| Item::new(rank, line.len(), line.first()));
-    let points = data.points.iter().enumerate();
-    let points = points.filter_map(|(rank, point)| Item::new(rank, 1, Some(point)));
+    let lines = (data.lines.iter().enumerate())
+        .filter(|(rank, _)| wanted(Shape::Lines, *rank))
+        .filter_map(|(rank, line)| Item::new(rank, line.len(), line.first()));
+    let points = (data.points.iter().enumerate())
+        .filter(|(rank, _)| wanted(Shape::Points, *rank))
+        .filter_map(|(rank, point)| Item::new(rank, 1, Some(point)));
     let mut groups = Vec::new();
     for (kind, mut items) in [
         (Shape::Polygons, polygons.collect::<Vec<_>>()),
@@ -641,7 +651,12 @@ mod tests {
     use super::*;
 
     fn mesh(data: &VectorData) -> LayerMesh {
-        LayerMesh::new(data, &Placer::new(Crs::WGS_84, Projection::WebMercator)).unwrap()
+        LayerMesh::new(
+            data,
+            None,
+            &Placer::new(Crs::WGS_84, Projection::WebMercator),
+        )
+        .unwrap()
     }
 
     fn polygons(polygons: Vec<Vec<Vec<Position>>>) -> VectorData {
@@ -697,7 +712,7 @@ mod tests {
             .map(|i| [(i % 360) as f64, (i % 90) as f64])
             .collect();
         data.lines = vec![vec![[0.0, 0.0]; GROUP * 3], vec![], vec![[1.0, 1.0]; 2]];
-        let groups = split_layer(&data);
+        let groups = split_layer(&data, None);
         for (kind, expected) in [
             (Shape::Polygons, (0..40_000).collect::<Vec<u32>>()),
             (Shape::Lines, vec![0, 2]),
@@ -711,6 +726,33 @@ mod tests {
             all.sort_unstable();
             assert_eq!(all, expected, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn only_the_features_kept_are_drawn() {
+        let whole = parcels(3);
+        // Deux entités, dont la première a deux points et la dernière une ligne en plus.
+        let mut data = VectorData {
+            points: vec![[1.0, 1.0], [2.0, 2.0]],
+            ..VectorData::default()
+        };
+        data.close_feature();
+        data.points.push([3.0, 3.0]);
+        data.lines.push(vec![[3.0, 3.0], [4.0, 4.0]]);
+        data.close_feature();
+        for polygon in whole.polygons {
+            data.polygons.push(polygon);
+            data.close_feature();
+        }
+        let groups = |kept: &[u32]| split_layer(&data, Some(kept));
+        assert_eq!(groups(&[0]), [(Shape::Points, vec![0, 1])]);
+        let second = [(Shape::Lines, vec![0]), (Shape::Points, vec![2])];
+        assert_eq!(groups(&[1]), second);
+        // Les rangs restent ceux de la couche entière.
+        assert_eq!(groups(&[2, 9]), [(Shape::Polygons, vec![0, 7])]);
+        let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
+        let nothing = LayerMesh::new(&data, Some(&[]), &placer).unwrap();
+        assert!(nothing.groups.is_empty() && nothing.bounds.is_none());
     }
 
     #[test]

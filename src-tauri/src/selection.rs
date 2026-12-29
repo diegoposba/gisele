@@ -94,7 +94,7 @@ impl Layers {
         let layer = self.layer(hit.layer).ok_or("content")?;
         let crs = Crs::from_code(layer.crs).ok_or("content")?;
         let shape = layer.data.feature(hit.feature);
-        let mesh = prepare(&shape, crs, layer.index.projection)?;
+        let mesh = prepare(&shape, None, crs, layer.index.projection)?;
         Ok(Shown {
             layer,
             crs,
@@ -167,7 +167,7 @@ mod tests {
             data.close_feature();
         }
         let map = Projection::WebMercator;
-        let mesh = LayerMesh::new(&data, &Placer::new(Crs::WGS_84, map)).unwrap();
+        let mesh = LayerMesh::new(&data, None, &Placer::new(Crs::WGS_84, map)).unwrap();
         let mut layers = list(&["bas", "milieu", "haut"]);
         let data = Arc::new(data);
         for layer in &mut layers.layers {
