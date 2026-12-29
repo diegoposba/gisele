@@ -1,15 +1,20 @@
 //! Attributs d'un Shapefile : le `.dbf`, une table de lignes de même longueur.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::attributes::{self, Page, Value};
+use crate::column::{Builder, ColumnValues};
 use crate::vector::ReadError;
 
 /// Au-delà, un nombre à virgule perdrait des chiffres.
 const DIGITS: usize = 15;
+
+/// Taille des morceaux lus à la suite, pour parcourir toute la table.
+const PIECE: usize = 1 << 20;
 
 /// Table ouverte avec son Shapefile. Seule sa description reste en mémoire.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +49,12 @@ struct Column {
     kind: u8,
     start: usize,
     length: usize,
+}
+
+impl Column {
+    fn is_numeric(&self) -> bool {
+        matches!(self.kind, b'N' | b'F')
+    }
 }
 
 impl Header {
@@ -129,7 +140,8 @@ impl Dbf {
         self.kept.get(feature).copied()
     }
 
-    pub fn page(&self, features: &[usize]) -> Result<Page, ReadError> {
+    /// Ouvre la table pour la relire, si rien n'a bougé depuis son ouverture.
+    fn reopen(&self) -> Result<File, ReadError> {
         let open = |path: &Path| File::open(path).map_err(|_| ReadError::File);
         let mut file = open(&self.path.with_extension("dbf"))?;
         open(&self.path)?;
@@ -139,6 +151,12 @@ impl Dbf {
         if header != self.header || modified(&self.path) != self.modified {
             return Err(ReadError::Changed);
         }
+        Ok(file)
+    }
+
+    pub fn page(&self, features: &[usize]) -> Result<Page, ReadError> {
+        let mut file = self.reopen()?;
+        let header = &self.header;
         let mut line = vec![0; header.length];
         let mut rows = Vec::with_capacity(features.len());
         for feature in features {
@@ -159,12 +177,48 @@ impl Dbf {
         }
         let column = |column: &Column| attributes::Column {
             name: self.encoding.decode(&column.name),
-            numeric: matches!(column.kind, b'N' | b'F'),
+            numeric: column.is_numeric(),
         };
         Ok(Page {
             columns: header.columns.iter().map(column).collect(),
             rows,
         })
+    }
+
+    /// Une colonne entière, en lisant la table d'un trait.
+    pub fn column(&self, name: &str, features: usize) -> Result<Option<ColumnValues>, ReadError> {
+        let mut file = self.reopen()?;
+        let mut columns = self.header.columns.iter();
+        let Some(column) = columns.find(|c| self.encoding.decode(&c.name) == name) else {
+            return Ok(None);
+        };
+        file.seek(SeekFrom::Start(self.header.start))
+            .map_err(|_| ReadError::File)?;
+        let mut file = BufReader::with_capacity(PIECE, file);
+        let mut line = vec![0; self.header.length];
+        let mut builder = Builder::default();
+        // La même écriture revient souvent : elle n'est décodée qu'une fois.
+        let mut met: HashMap<Vec<u8>, u32> = HashMap::new();
+        for row in 0..self.header.count {
+            // Un `.dbf` coupé : la fin de la colonne est vide.
+            if file.read_exact(&mut line).is_err() {
+                break;
+            }
+            if self.deleted.get(row) == Some(&true) {
+                continue;
+            }
+            let bytes = &line[column.start..column.start + column.length];
+            let code = match met.get(bytes) {
+                Some(code) => *code,
+                None => {
+                    let code = builder.code(&self.value(column.kind, bytes));
+                    met.insert(bytes.to_vec(), code);
+                    code
+                }
+            };
+            builder.push(code);
+        }
+        Ok(Some(builder.finish(column.is_numeric(), features)))
     }
 
     fn value(&self, kind: u8, bytes: &[u8]) -> Value {
@@ -184,6 +238,8 @@ impl Dbf {
             }
             // Des étoiles : le nombre était trop long pour sa colonne.
             (b'N' | b'F', number) if number.contains('*') => Value::Empty,
+            // Un point tout seul : aucune valeur, comme dans les parcelles du cadastre.
+            (b'N' | b'F', ".") => Value::Empty,
             (b'N' | b'F', number) => {
                 let digits = number.bytes().filter(u8::is_ascii_digit).count();
                 let value = number.parse().ok().filter(|value: &f64| value.is_finite());
@@ -312,7 +368,7 @@ mod tests {
         ];
         let rows: [&[u8; 40]; 3] = [
             b" Apt   11500T20241231   21840003400012  ",
-            b"            ?00000000                   ",
+            b"         .  ?00000000                   ",
             b"  a b  -12.5n        12345678901234567ab",
         ];
         let rows = rows.map(|row| row.as_slice());
@@ -335,6 +391,14 @@ mod tests {
             ]
         );
         assert_eq!(page.rows, [values(&dbf, 2), values(&dbf, 0)]);
+        // Une colonne entière dit la même chose. La dernière entité n'a pas de ligne.
+        for (rank, (name, numeric)) in columns.iter().enumerate() {
+            let column = dbf.column(name, 4).unwrap().unwrap();
+            assert_eq!(column.numeric, *numeric);
+            assert!((0..3).all(|f| *column.value(f) == values(&dbf, f)[rank]));
+            assert_eq!(column.value(3), &Value::Empty);
+        }
+        assert_eq!(dbf.column("nom", 4), Ok(None));
         let text = |text: &str| Value::Text(text.into());
         let other = Value::Binary { size: 2 };
         assert_eq!(
@@ -408,6 +472,13 @@ mod tests {
         assert_eq!(dbf.deleted(), [false, true, false, false]);
         assert_eq!(values(&dbf, 1), [Value::Number(2.0)]);
         assert_eq!(values(&dbf, 2), [Value::Number(3.0)]);
+        let column = dbf.column("N", 3).unwrap().unwrap();
+        assert!(
+            [0.0, 2.0, 3.0]
+                .map(Value::Number)
+                .iter()
+                .eq((0..3).map(|f| column.value(f)))
+        );
         // Le lecteur du Shapefile compte les entités de la même façon.
         let layer = crate::shapefile::read(&path).unwrap();
         assert_eq!(layer.data.features, 3);
@@ -428,6 +499,7 @@ mod tests {
         assert_eq!(values(&dbf, 1), [Value::Number(7.0)]);
         fs::write(&table_path, table(&columns, &[b" 7"])).unwrap();
         assert_eq!(dbf.page(&[0]), Err(ReadError::Changed), "ligne en moins");
+        assert_eq!(dbf.column("N", 2), Err(ReadError::Changed));
         fs::write(&table_path, table(&columns, &[b" 0", b" 7"])).unwrap();
         assert!(dbf.page(&[0]).is_ok());
         let later = SystemTime::now() + std::time::Duration::from_secs(5);
