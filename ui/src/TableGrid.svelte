@@ -127,6 +127,15 @@
     if (position !== null) untrack(() => reveal(position));
   });
 
+  /** `bind:clientWidth` ne voit pas une barre de défilement apparaître : la feuille dépasserait. */
+  function measure(element: HTMLElement) {
+    const read = () => ([width, height] = [element.clientWidth, element.clientHeight]);
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    read();
+    return () => observer.disconnect();
+  }
+
   function formatRank(rank: number): string {
     return rank.toLocaleString(getLocale());
   }
@@ -197,8 +206,7 @@
     ? `${id}-${found.position}`
     : undefined}
   bind:this={scroller}
-  bind:clientWidth={width}
-  bind:clientHeight={height}
+  {@attach measure}
   onscroll={() => {
     if (scroller) [left, top] = [scroller.scrollLeft, scroller.scrollTop];
   }}
@@ -306,7 +314,8 @@
 </div>
 
 {#if !rows.count}
-  <p class="empty">{empty}</p>
+  <!-- Au milieu des rangées, quelle que soit la hauteur de ce qui précède la grille. -->
+  <p class="empty" style:bottom="calc({room / 2}px - 9px)">{empty}</p>
 {/if}
 
 <style>
@@ -498,9 +507,10 @@
 
   .empty {
     position: absolute;
-    inset: auto 16px 50%;
+    inset-inline: 16px;
     color: var(--couleur-texte-2);
     font-size: 13px;
+    line-height: 18px;
     text-align: center;
     pointer-events: none;
   }
