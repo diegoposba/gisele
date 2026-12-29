@@ -51,10 +51,12 @@ impl Rule {
                 let within = |value: f64| {
                     min.is_none_or(|min| value >= min) && max.is_none_or(|max| value <= max)
                 };
+                let unlimited = min.is_none() && max.is_none();
                 distinct
                     .map(|value| match value {
                         Value::Empty => *empty,
-                        value => number(value).is_some_and(within),
+                        // Sans limite, ce qui n'est pas un nombre reste aussi.
+                        value => number(value).map_or(unlimited, within),
                     })
                     .collect()
             }
@@ -120,6 +122,11 @@ mod tests {
         assert_eq!(area(&range(Some(21.0), None, true)), [0, 2, 3]);
         assert_eq!(area(&range(None, None, false)), [0, 1, 3]);
         assert_eq!(keep([(&bourges, &towns), (&some, &areas)], 4), [0]);
+        // Ni un nombre, ni une case vide.
+        let areas = column(true, &[text("."), Value::Empty, Value::Number(1.0)]);
+        let area = |rule: &Rule| keep([(rule, &areas)], 3);
+        assert_eq!(area(&range(None, None, false)), [0, 2]);
+        assert_eq!(area(&range(Some(0.0), None, false)), [2]);
         assert_eq!(keep([], 3), [0, 1, 2]);
     }
 

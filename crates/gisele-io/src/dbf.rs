@@ -238,8 +238,6 @@ impl Dbf {
             }
             // Des étoiles : le nombre était trop long pour sa colonne.
             (b'N' | b'F', number) if number.contains('*') => Value::Empty,
-            // Un point tout seul : aucune valeur, comme dans les parcelles du cadastre.
-            (b'N' | b'F', ".") => Value::Empty,
             (b'N' | b'F', number) => {
                 let digits = number.bytes().filter(u8::is_ascii_digit).count();
                 let value = number.parse().ok().filter(|value: &f64| value.is_finite());
@@ -366,10 +364,11 @@ mod tests {
             (b"SIRET", b'N', 17),
             (b"DIVERS", b'0', 2),
         ];
-        let rows: [&[u8; 40]; 3] = [
+        let rows: [&[u8; 40]; 4] = [
             b" Apt   11500T20241231   21840003400012  ",
-            b"         .  ?00000000                   ",
+            b"            ?00000000                   ",
             b"  a b  -12.5n        12345678901234567ab",
+            b"          .                             ",
         ];
         let rows = rows.map(|row| row.as_slice());
         let (_folder, path) = layer(&columns, &rows);
@@ -391,12 +390,12 @@ mod tests {
             ]
         );
         assert_eq!(page.rows, [values(&dbf, 2), values(&dbf, 0)]);
-        // Une colonne entière dit la même chose. La dernière entité n'a pas de ligne.
+        // Une colonne entière dit la même chose. La cinquième entité n'a pas de ligne.
         for (rank, (name, numeric)) in columns.iter().enumerate() {
-            let column = dbf.column(name, 4).unwrap().unwrap();
+            let column = dbf.column(name, 5).unwrap().unwrap();
             assert_eq!(column.numeric, *numeric);
-            assert!((0..3).all(|f| *column.value(f) == values(&dbf, f)[rank]));
-            assert_eq!(column.value(3), &Value::Empty);
+            assert!((0..4).all(|f| *column.value(f) == values(&dbf, f)[rank]));
+            assert_eq!(column.value(4), &Value::Empty);
         }
         assert_eq!(dbf.column("nom", 4), Ok(None));
         let text = |text: &str| Value::Text(text.into());
@@ -412,6 +411,8 @@ mod tests {
                 other.clone(),
             ]
         );
+        // Ce qui n'est pas un nombre se montre comme il est écrit : à chacun de le corriger.
+        assert_eq!(values(&dbf, 3)[1], text("."));
         let empty = [const { Value::Empty }; 5];
         assert_eq!(
             values(&dbf, 1),
