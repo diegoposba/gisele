@@ -21,8 +21,10 @@ const BLOCK = 100;
 const KEPT = 40;
 /** Marges d'une cellule, et largeurs possibles d'une colonne, en pixels. */
 export const PADDING = 22;
+/** En plus, à droite des nombres : leur titre laisse là une place au bouton du filtre. */
+export const GUTTER = 18;
 /** Place prise dans un titre par le bouton du filtre et la flèche du tri. */
-const TOOLS = 30;
+const TOOLS = 36;
 export const NARROWEST = 52;
 export const WIDEST = 900;
 
@@ -91,7 +93,10 @@ export class Rows {
       if (text.length > longest.length) longest = text;
     }
     const head = textWidth(name, 'head') + TOOLS;
-    const wanted = Math.max(head, textWidth(longest, numeric ? 'mono' : 'text'));
+    const wanted = Math.max(
+      head,
+      numeric ? textWidth(longest, 'mono') + GUTTER : textWidth(longest, 'text'),
+    );
     // Un autre texte aussi long peut avoir des lettres un peu plus larges.
     return Math.round(Math.max(NARROWEST, Math.min(wanted * 1.04 + PADDING, WIDEST)));
   }

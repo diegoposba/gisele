@@ -6,7 +6,15 @@
   import Icon from './Icon.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
-  import { NARROWEST, PADDING, textWidth, WIDEST, type Rows, type Sort } from './rows.svelte';
+  import {
+    GUTTER,
+    NARROWEST,
+    PADDING,
+    textWidth,
+    WIDEST,
+    type Rows,
+    type Sort,
+  } from './rows.svelte';
 
   type Props = {
     label: string;
@@ -205,6 +213,7 @@
       style:width="{width}px"
       style:height="{height}px"
       style:--number="{numberWidth}px"
+      style:--gutter="{GUTTER}px"
       style:--left="{(seen[0]?.start ?? 0) - left}px"
     >
       <div class="row head" role="row" aria-rowindex={1}>
@@ -275,12 +284,13 @@
                   {#each seen as { numeric, rank, size } (rank)}
                     {const value = $derived(row?.values[rank] ?? null)}
                     {const text = $derived(value === null ? '' : formatValue(value))}
+                    {const inside = $derived(size - PADDING - (numeric ? GUTTER : 0))}
                     <span
                       class={['cell', { numeric, mono: numeric }]}
                       role="gridcell"
                       aria-colindex={rank + 2}
                       style:width="{size}px"
-                      title={text.length > (size - PADDING) / LETTER ? text : undefined}
+                      title={text.length > inside / LETTER ? text : undefined}
                     >
                       <span>{text}</span>
                     </span>
@@ -389,17 +399,15 @@
     text-align: right;
   }
 
+  .numeric:not(.title) {
+    padding-right: calc(11px + var(--gutter));
+  }
+
   .title {
     display: flex;
     align-items: center;
     height: 29px;
     padding: 0 5px 0 0;
-  }
-
-  /* Le nom d'une colonne de nombres reste au-dessus de leurs derniers chiffres. */
-  .title.numeric {
-    flex-direction: row-reverse;
-    padding: 0 0 0 5px;
   }
 
   .sort {
@@ -412,9 +420,10 @@
     padding: 0 0 0 11px;
   }
 
+  /* Le nom d'une colonne de nombres reste au-dessus de leurs derniers chiffres. */
   .numeric .sort {
-    flex-direction: row-reverse;
-    padding: 0 11px 0 0;
+    justify-content: flex-end;
+    padding-right: 4px;
   }
 
   .sort > span {
@@ -438,10 +447,12 @@
     width: 20px;
     height: 20px;
     color: var(--couleur-texte-2);
-    opacity: 0.6;
+    opacity: 0;
   }
 
-  .filter:is(:hover, :focus-visible, .active, [aria-expanded='true']) {
+  /* Il se montre sous la souris, au clavier, et tant que la colonne est filtrée. */
+  .title:hover .filter,
+  .filter:is(:focus-visible, .active, [aria-expanded='true']) {
     opacity: 1;
   }
 
