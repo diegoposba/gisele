@@ -4,6 +4,7 @@
   import { untrack } from 'svelte';
   import { describeFailure } from './feature.svelte';
   import { readColumn, type ColumnSummary } from './filters';
+  import Icon from './Icon.svelte';
   import type { Layer } from './layers';
   import { m } from './paraglide/messages.js';
   import {
@@ -16,6 +17,7 @@
     type Proposal,
     type QueryError,
   } from './query';
+  import QueryHelp from './QueryHelp.svelte';
   import type { Column } from './rows.svelte';
 
   type Props = {
@@ -43,6 +45,8 @@
   let error = $state.raw<QueryError | string | null>(null);
   /** La liste se montre pendant que l'on écrit, jusqu'à Échap ou Entrée. */
   let helping = $state(false);
+  /** La fenêtre des opérateurs est ouverte. */
+  let explaining = $state(false);
   /** Proposition choisie avec les flèches. */
   let chosen = $state<number | null>(null);
   /** Ce que contient la dernière colonne lue. */
@@ -227,6 +231,17 @@
 </script>
 
 <div class="bar" bind:this={bar}>
+  <!-- Un clic laisse le clavier dans le champ : il y revient quand la fenêtre se ferme. -->
+  <button
+    class="help"
+    aria-label={m.query_help()}
+    aria-haspopup="dialog"
+    onpointerdown={(event) => event.preventDefault()}
+    onclick={() => (explaining = true)}
+  >
+    <Icon name="information" />
+    <span class="tip" aria-hidden="true">{m.query_help()}</span>
+  </button>
   <div class="field">
     <div class="sheet">
       <div class="mirror mono" aria-hidden="true" bind:this={mirror}>
@@ -247,7 +262,7 @@
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
-        placeholder={m.query_example()}
+        placeholder={m.query_placeholder()}
         aria-label={m.query()}
         aria-invalid={error !== null}
         aria-autocomplete="list"
@@ -313,6 +328,10 @@
   {/if}
 </div>
 
+{#if explaining}
+  <QueryHelp onclose={() => (explaining = false)} />
+{/if}
+
 <style>
   .bar {
     position: relative;
@@ -326,6 +345,27 @@
     border-bottom: 1px solid var(--couleur-filet);
     font-size: 13px;
     line-height: 18px;
+  }
+
+  .help {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    margin: 0 -4px 0 -5px;
+    color: var(--couleur-texte-2);
+  }
+
+  .help:hover {
+    background: var(--couleur-retrait);
+    color: var(--couleur-texte);
+  }
+
+  .help .tip {
+    top: calc(100% + 4px);
+    left: 0;
   }
 
   .field {
@@ -373,6 +413,7 @@
 
   textarea::placeholder {
     color: var(--couleur-texte-2);
+    font: 400 var(--texte-interface) var(--police-texte);
   }
 
   .column {
@@ -405,7 +446,7 @@
   }
 
   ul {
-    min-width: 220px;
+    min-width: 140px;
     overflow: auto;
     scrollbar-width: thin;
   }

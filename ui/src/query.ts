@@ -258,8 +258,8 @@ function search<T>(list: T[], typed: string, name: (item: T) => string): T[] {
   ].map(({ item }) => item);
 }
 
-function command(text: string, detail: string, insert = `${text} `): Proposal {
-  return { text, detail, insert, kind: 'command' };
+function command(text: string, insert = `${text} `): Proposal {
+  return { text, insert, kind: 'command' };
 }
 
 function commands(list: Proposal[], typed: string): Proposal[] {
@@ -269,23 +269,17 @@ function commands(list: Proposal[], typed: string): Proposal[] {
 }
 
 function operators(numeric: boolean): Proposal[] {
-  const order = [
-    command('<', m.query_less()),
-    command('<=', m.query_less_equal()),
-    command('>', m.query_more()),
-    command('>=', m.query_more_equal()),
-    command('between', m.query_between()),
-  ];
+  const order = [command('<'), command('<='), command('>'), command('>='), command('between')];
   return [
-    command('=', m.query_equal()),
-    command('<>', m.query_different()),
+    command('='),
+    command('<>'),
     ...(numeric ? order : []),
-    command('in', m.query_in(), 'in ('),
-    command('not in', m.query_not_in(), 'not in ('),
-    command('like', m.query_like()),
-    command('not like', m.query_not_like()),
-    command('is null', m.query_null()),
-    command('is not null', m.query_not_null()),
+    command('in', 'in ('),
+    command('not in', 'not in ('),
+    command('like'),
+    command('not like'),
+    command('is null'),
+    command('is not null'),
     ...(numeric ? [] : order),
   ];
 }
@@ -321,13 +315,13 @@ function written(value: Exclude<Value, null>, quote: string, columns: Column[]):
 export function propose(spot: Spot, columns: Column[], summary?: ColumnSummary | null): Proposal[] {
   const { expects, typed, quote, begun, grouped } = spot;
   if (expects !== 'value' && expects !== 'column' && quote && expects !== 'model') return [];
-  const close = command(')', m.query_close(), ') ');
+  const close = command(')', ') ');
   if (expects === 'operator') return commands(operators(!!spot.column?.numeric), typed);
-  if (expects === 'open') return commands([command('(', m.query_open(), '(')], typed);
-  if (expects === 'bound') return commands([command('and', m.query_bound())], typed);
-  if (expects === 'list') return commands([command(',', m.query_next(), ', '), close], typed);
+  if (expects === 'open') return commands([command('(', '(')], typed);
+  if (expects === 'bound') return commands([command('and')], typed);
+  if (expects === 'list') return commands([command(',', ', '), close], typed);
   if (expects === 'join') {
-    const all = [command('and', m.query_and()), command('or', m.query_or())];
+    const all = [command('and'), command('or')];
     return commands(grouped ? [...all, close] : all, typed);
   }
   if (expects === 'model') {
@@ -346,7 +340,7 @@ export function propose(spot: Spot, columns: Column[], summary?: ColumnSummary |
     ];
   }
   if (expects === 'column') {
-    const not = begun && !quote ? [command('not', m.query_not())] : [];
+    const not = begun && !quote ? [command('not')] : [];
     return [...columnNames(columns, typed), ...commands(not, typed)];
   }
   // Un oui ou un non s'écrit `true` ou `false` : on le trouve aussi comme la table le montre.
