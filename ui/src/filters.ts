@@ -15,8 +15,8 @@ export type ColumnSummary = {
   empty: number;
   range: [number, number] | null;
   values: { value: Value; count: number }[];
-  /** Valeurs trouvées, mais trop nombreuses pour être données. */
-  more: number;
+  /** D'autres valeurs viennent après celles-là. */
+  more: boolean;
 };
 
 /** Une condition qui garde tout, ou rien, retire le filtre. */
@@ -28,7 +28,12 @@ export function clearFilters(id: number) {
   void invoke('clear_filters', { id });
 }
 
-/** `search` : ce que les valeurs doivent contenir. */
-export function readColumn(layer: number, column: string, search: string): Promise<ColumnSummary> {
-  return invoke('column_summary', { layer, column, search });
+/** `search` : ce que les valeurs doivent contenir. `skip` : nombre de valeurs déjà lues. */
+export function readColumn(
+  layer: number,
+  column: string,
+  search: string,
+  skip = 0,
+): Promise<ColumnSummary> {
+  return invoke('column_summary', { layer, column, search, skip });
 }

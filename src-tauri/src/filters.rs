@@ -139,11 +139,13 @@ impl Columns {
     }
 
     /// Ce qu'une colonne propose de filtrer, parmi les entités que gardent les autres filtres.
+    /// `skip` : nombre de valeurs que l'interface a déjà.
     pub fn summary(
         &self,
         layer: &LayerInfo,
         column: &str,
         search: &str,
+        skip: usize,
     ) -> Result<ColumnSummary, &'static str> {
         let (attributes, features) = (&layer.attributes, layer.data.features);
         let values = self.get(attributes, features, column)?.ok_or("content")?;
@@ -151,7 +153,8 @@ impl Columns {
         others.retain(|filter| filter.column != column);
         let kept = self.sift(attributes, features, &others, &mut Vec::new())?;
         let kept = kept.as_ref().map(|kept| kept.features.as_slice());
-        Ok(values.summary(kept, search, VALUES))
+        let page = skip..skip.saturating_add(VALUES);
+        Ok(values.summary(kept, search, page))
     }
 }
 
@@ -269,7 +272,7 @@ pub mod tests {
 
         // Le choix proposé pour une colonne tient compte des autres filtres, pas du sien.
         let summary = |list: &LayerList, column| {
-            let summary = columns.summary(&list.layers[0], column, "").unwrap();
+            let summary = columns.summary(&list.layers[0], column, "", 0).unwrap();
             (summary.range, summary.empty, summary.values.len())
         };
         assert_eq!(summary(&list, "surface"), (Some([90.0, 500.0]), 1, 0));

@@ -30,6 +30,12 @@
   const [MARGIN, GAP] = [8, 6];
   /** Le temps de finir d'écrire. */
   const TYPING = 350;
+  /** Hauteur d'une ligne de la liste, filet compris. */
+  const ROW = 29;
+  /** Lignes dessinées de part et d'autre de ce qui se voit. */
+  const SPARE = 8;
+  /** La suite de la liste se lit quand il en reste moins que cela à voir, en lignes. */
+  const AHEAD = 100;
 
   /** Il s'ouvre du côté où il y a le plus de place : vers le haut quand la table est en bas. */
   const place = untrack(() => {
@@ -45,6 +51,9 @@
   });
 
   let box = $state<HTMLElement>();
+  let list = $state<HTMLElement>();
+  /** Partie visible de la liste : seules ces lignes sont dessinées. */
+  let view = $state({ top: 0, height: 0 });
   /** Plus grande hauteur prise : il ne rétrécit pas pendant une recherche, sinon le champ se
    *  déroberait sous la souris. */
   let tallest = $state(0);
@@ -58,17 +67,24 @@
   /** Choix pour les cases vides. `null` : gardées tant qu'il n'y a pas de limite. */
   let empty = $state<boolean | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Recherche dont vient la liste. */
+  let searched = '';
+  /** La suite de la liste est demandée. */
+  let continuing = false;
 
   const numbers = $derived({ min: readNumber(bounds.min), max: readNumber(bounds.max) });
   const bounded = $derived(numbers.min !== null || numbers.max !== null);
   const keepsEmpty = $derived(empty ?? !bounded);
   const filters = $derived(layer.filters);
   const applied = $derived(filters.find((filter) => filter.column === column) ?? null);
-  const others = $derived(JSON.stringify(filters.filter((filter) => filter.column !== column)));
+  /** Ce dont dépend la liste. Une case cochée ici n'y change rien : elle ne se relit pas. */
+  const source = $derived(
+    JSON.stringify([layer.id, layer.edition, filters.filter((filter) => filter.column !== column)]),
+  );
 
   /** Valeurs cochées absentes de la liste, trop longue ou limitée par un autre filtre. */
   const extra = $derived.by(() => {
-    if (search.trim()) return [];
+    if (search.trim() || !ticked.length) return [];
     const listed = new Set(summary?.values.map(({ value }) => key(value)));
     return ticked.filter((value) => value !== null && !listed.has(key(value)));
   });
@@ -81,6 +97,9 @@
       ...summary.values,
     ];
   });
+
+  const first = $derived(Math.max(0, Math.floor(view.top / ROW) - SPARE));
+  const drawn = $derived(entries.slice(first, Math.ceil((view.top + view.height) / ROW) + SPARE));
 
   function key(value: Value): string {
     return JSON.stringify(value);
@@ -125,14 +144,14 @@
   }
 
   $effect(() => {
-    void [layer.id, layer.edition, others];
+    void source;
     const wanted = search;
     let stale = false;
     const delay = setTimeout(
       () => {
         readColumn(layer.id, column, wanted).then(
           (found) => {
-            if (!stale) [summary, error] = [found, null];
+            if (!stale) [summary, error, searched] = [found, null, wanted];
           },
           (code) => {
             if (!stale) error = String(code);
@@ -147,13 +166,38 @@
     };
   });
 
+  /** Ajoute la suite de la liste quand son bout approche. */
+  async function follow() {
+    const start = summary;
+    const left = entries.length - (view.top + view.height) / ROW;
+    if (continuing || !start?.more || left > AHEAD) return;
+    continuing = true;
+    try {
+      const next = await readColumn(layer.id, column, searched, start.values.length);
+      // Une autre liste a pu arriver entre-temps.
+      if (summary === start) summary = { ...next, values: [...start.values, ...next.values] };
+    } catch (code) {
+      error = String(code);
+    }
+    continuing = false;
+  }
+
+  const nothing = $derived(!entries.length);
+  // Une nouvelle recherche, ou une liste qui revient, se lit depuis le début.
+  $effect(() => {
+    void [search, nothing];
+    list?.scrollTo(0, 0);
+    view.top = 0;
+  });
+
   // Ce qui vient d'être écrit s'applique même si le panneau se ferme aussitôt.
   $effect(() => () => {
     if (timer) limit();
   });
 
+  const ready = $derived(summary !== null);
   $effect(() => {
-    if (summary) untrack(() => box?.querySelector<HTMLElement>('input')?.focus());
+    if (ready) untrack(() => box?.querySelector<HTMLElement>('input')?.focus());
   });
 
   function sendValues() {
@@ -276,27 +320,46 @@
         bind:value={search}
       />
     </div>
-    <ul aria-label={column} hidden={!entries.length}>
-      {#each entries as { value, count } (key(value))}
-        <li>
-          <label class="entry">
-            <input
-              type="checkbox"
-              checked={ticked.some((other) => key(other) === key(value))}
-              onchange={({ currentTarget: { checked } }) => tick(value, checked)}
-            />
-            {#if value === null}
-              <span class="blank">{m.filter_empty()}</span>
-            {:else}
-              <span title={formatValue(value)}>{formatValue(value)}</span>
-            {/if}
-            {#if count !== null}
-              <span class="mono count">{count.toLocaleString(getLocale())}</span>
-            {/if}
-          </label>
-        </li>
-      {/each}
-    </ul>
+    <div
+      class="list"
+      hidden={!entries.length}
+      bind:this={list}
+      bind:clientHeight={view.height}
+      onscroll={({ currentTarget }) => {
+        view.top = currentTarget.scrollTop;
+        void follow();
+      }}
+    >
+      <ul
+        aria-label={column}
+        style:height="{entries.length * ROW}px"
+        style:padding-top="{first * ROW}px"
+      >
+        {#each drawn as { value, count }, i (key(value))}
+          <li
+            aria-posinset={first + i + 1}
+            aria-setsize={summary.more ? -1 : entries.length}
+            style:height="{ROW}px"
+          >
+            <label class="entry">
+              <input
+                type="checkbox"
+                checked={ticked.some((other) => key(other) === key(value))}
+                onchange={({ currentTarget: { checked } }) => tick(value, checked)}
+              />
+              {#if value === null}
+                <span class="blank">{m.filter_empty()}</span>
+              {:else}
+                <span title={formatValue(value)}>{formatValue(value)}</span>
+              {/if}
+              {#if count !== null}
+                <span class="mono count">{count.toLocaleString(getLocale())}</span>
+              {/if}
+            </label>
+          </li>
+        {/each}
+      </ul>
+    </div>
     {#if !entries.length}
       <p class="detail" role="status">{m.filter_none()}</p>
     {/if}
@@ -401,7 +464,7 @@
     width: 100%;
   }
 
-  ul {
+  .list {
     flex: 1 1 auto;
     min-height: 56px;
     overflow: auto;

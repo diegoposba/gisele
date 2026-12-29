@@ -300,16 +300,17 @@ fn clear_filters(id: u32, app: AppHandle) {
 }
 
 /// Ce qu'une colonne propose de filtrer, ou un code d'erreur. `search` : texte cherché dans ses
-/// valeurs.
+/// valeurs. `skip` : nombre de valeurs que l'interface a déjà.
 #[tauri::command(async)]
 fn column_summary(
     layer: u32,
     column: &str,
     search: &str,
+    skip: usize,
     layers: tauri::State<'_, Layers>,
 ) -> Result<ColumnSummary, &'static str> {
     let layer = layers.layer(layer).ok_or("content")?;
-    layers.columns.summary(&layer, column, search)
+    layers.columns.summary(&layer, column, search, skip)
 }
 
 /// Rangées de la table d'une couche, ou un code d'erreur. `turn` : voir [`Survey::turn`].

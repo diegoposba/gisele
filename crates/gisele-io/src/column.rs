@@ -4,6 +4,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use serde::Serialize;
@@ -193,8 +194,8 @@ pub struct ColumnSummary {
     pub range: Option<[f64; 2]>,
     /// Valeurs trouvées, dans l'ordre. Aucune pour une colonne de nombres.
     pub values: Vec<Counted>,
-    /// Valeurs trouvées, mais trop nombreuses pour être données.
-    pub more: usize,
+    /// D'autres valeurs viennent après celles-là.
+    pub more: bool,
 }
 
 impl ColumnValues {
@@ -292,8 +293,8 @@ impl ColumnValues {
     }
 
     /// Contenu de la colonne, pour les entités `kept` ou toutes. `search` : ce que les valeurs
-    /// doivent contenir. `most` : nombre de valeurs à donner.
-    pub fn summary(&self, kept: Option<&[u32]>, search: &str, most: usize) -> ColumnSummary {
+    /// doivent contenir. `page` : celles à donner, parmi les valeurs trouvées.
+    pub fn summary(&self, kept: Option<&[u32]>, search: &str, page: Range<usize>) -> ColumnSummary {
         let mut counts = vec![0; self.distinct.len()];
         match kept {
             Some(kept) => (kept.iter()).for_each(|f| counts[self.code(*f as usize)] += 1),
@@ -328,15 +329,15 @@ impl ColumnValues {
             found && counts[*rank as usize] > 0
         };
         let ranks = self.sorted().iter().copied();
-        let found: Vec<u32> = ranks.filter(wanted).collect();
-        summary.more = found.len().saturating_sub(most);
-        let found = found.into_iter().take(most);
-        summary.values = found
+        let mut found = ranks.filter(wanted).skip(page.start);
+        summary.values = (found.by_ref().take(page.len()))
             .map(|rank| Counted {
                 value: self.distinct[rank as usize].clone(),
                 count: counts[rank as usize],
             })
             .collect();
+        // Une seule suffit à le savoir : chercher parmi toutes les autres serait long.
+        summary.more = found.next().is_some();
         summary
     }
 }
@@ -405,10 +406,10 @@ pub(crate) mod tests {
         let numbers = column(true, &values);
         assert_eq!(numbers.order(false), [2, 4, 1, 0, 3]);
         assert_eq!(numbers.order(true), [1, 4, 2, 0, 3]);
-        let summary = numbers.summary(None, "", 9);
+        let summary = numbers.summary(None, "", 0..9);
         assert_eq!(summary.range, Some([7.0, 9_223_372_036_854_775_807.0]));
         // Les mêmes dans une colonne de textes : ce sont des textes.
-        assert_eq!(column(false, &values).summary(None, "", 9).range, None);
+        assert_eq!(column(false, &values).summary(None, "", 0..9).range, None);
     }
 
     #[test]
@@ -454,8 +455,8 @@ pub(crate) mod tests {
     fn a_summary_says_what_can_be_filtered() {
         let values = ["Bourges", "Épernay", "Bourges", "Eu", "", "Bourg"].map(text);
         let towns = column(false, &values);
-        let found = |kept: Option<&[u32]>, search: &str, most: usize| {
-            let summary = towns.summary(kept, search, most);
+        let found = |kept: Option<&[u32]>, search: &str, page: Range<usize>| {
+            let summary = towns.summary(kept, search, page);
             let values = summary.values.into_iter();
             let values = values.map(|v| match v.value {
                 Value::Text(text) => (text, v.count),
@@ -468,26 +469,32 @@ pub(crate) mod tests {
             values.map(|(t, n)| (t.to_string(), *n)).collect::<Vec<_>>()
         };
         let all = [("Bourg", 1), ("Bourges", 2), ("Épernay", 1), ("Eu", 1)];
-        assert_eq!(found(None, "", 9), (list(&all), 1, 0));
-        assert_eq!(found(None, "", 1), (list(&all[..1]), 1, 3));
-        assert_eq!(found(None, " EP ", 9), (list(&all[2..3]), 1, 0));
+        assert_eq!(found(None, "", 0..9), (list(&all), 1, false));
+        assert_eq!(found(None, " EP ", 0..9), (list(&all[2..3]), 1, false));
+        // Une page après l'autre, sans rien oublier ni répéter.
+        assert_eq!(found(None, "", 0..3), (list(&all[..3]), 1, true));
+        assert_eq!(found(None, "", 3..6), (list(&all[3..]), 1, false));
+        assert_eq!(found(None, "", 0..4), (list(&all), 1, false));
+        assert_eq!(found(None, "", 9..12), (list(&[]), 1, false));
+        assert_eq!(found(None, "bourg", 0..1), (list(&all[..1]), 1, true));
+        assert_eq!(found(None, "bourg", 1..2), (list(&all[1..2]), 1, false));
         // Ce qu'un autre filtre écarte ne compte pas.
         let kept = [("Bourges", 1), ("Eu", 1)];
-        assert_eq!(found(Some(&[2, 3]), "", 9), (list(&kept), 0, 0));
+        assert_eq!(found(Some(&[2, 3]), "", 0..9), (list(&kept), 0, false));
 
         let numbers = [Value::Number(12.0), Value::Empty, Value::Number(-3.5)];
         let numbers = column(true, &numbers);
-        let summary = numbers.summary(None, "", 9);
+        let summary = numbers.summary(None, "", 0..9);
         assert_eq!((summary.range, summary.empty), (Some([-3.5, 12.0]), 1));
         assert!(summary.values.is_empty());
-        assert_eq!(numbers.summary(Some(&[1]), "", 9).range, None);
+        assert_eq!(numbers.summary(Some(&[1]), "", 0..9).range, None);
     }
 
     /// L'interface lit ces champs par leur nom : ce test fige le contrat.
     #[test]
     fn a_summary_matches_what_the_interface_reads() {
-        let summary = column(false, &[text("Apt"), Value::Empty]).summary(None, "", 9);
-        let expected = r#"{"numeric":false,"empty":1,"range":null,"values":[{"value":"Apt","count":1}],"more":0}"#;
+        let summary = column(false, &[text("Apt"), Value::Empty]).summary(None, "", 0..9);
+        let expected = r#"{"numeric":false,"empty":1,"range":null,"values":[{"value":"Apt","count":1}],"more":false}"#;
         assert_eq!(serde_json::to_string(&summary).unwrap(), expected);
     }
 }
