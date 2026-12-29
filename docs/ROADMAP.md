@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, M2.bis et logo temporaire compris, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#30](https://github.com/diegoposba/gisele/pull/30)), chaque branche étant gardée. M3.1 (`docs/M3.md`) est validé par Diego, en deux branches qui se suivent, `feat/m3-1-tri-filtres` puis `feat/m3-1-requete`, dans une demande de fusion ouverte ([#31](https://github.com/diegoposba/gisele/pull/31)). M3.2 est en cours, sur `feat/m3-2-csv`, qui part de `feat/m3-1-requete`. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, M2.bis et logo temporaire compris, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#30](https://github.com/diegoposba/gisele/pull/30)), chaque branche étant gardée. M3.1 (`docs/M3.md`) est validé par Diego, en deux branches qui se suivent, `feat/m3-1-tri-filtres` puis `feat/m3-1-requete`, dans une demande de fusion ouverte ([#31](https://github.com/diegoposba/gisele/pull/31)). M3.2 est validé aussi, sur `feat/m3-2-csv`, qui part de `feat/m3-1-requete` : sa demande de fusion passe après celle de M3.1. La suite est M3.3. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -52,10 +52,10 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 décembre 2026, revu le 28 avec les types de représentation voulus par Diego (D028). Ordre à confirmer.
 
 - [x] **M3.1** Table : tri, filtres et requêtes, qui agissent aussi sur la carte (D029)
-- [~] **M3.2** Ouvrir un CSV et le relier à une couche par un champ (avancé de M4.3)
+- [x] **M3.2** Ouvrir un CSV et le relier à une couche par un champ (avancé de M4.3)
   - [x] Première partie : ouvrir un CSV et corriger sa lecture (D030). *Test : `01004` garde son zéro ; les réglages changent l'aperçu ; le tableau se filtre comme une couche.*
   - [x] Deuxième partie : le relier à une couche (D031). *Test : clic droit, « Relier un tableau » ; le bilan est juste ; les colonnes ajoutées se filtrent et se voient dans la fiche ; F5, Annuler et le projet suivent.*
-  - [~] Troisième partie : placer ses lignes sur la carte à partir de X et Y (D032), à valider par Diego. *Test : clic droit sur un tableau, « Placer sur la carte » ; champs et système de coordonnées sont déjà choisis ; les points sont au bon endroit ; F5, Annuler et le projet suivent.*
+  - [x] Troisième partie : placer ses lignes sur la carte à partir de X et Y (D032). *Test : clic droit sur un tableau, « Placer sur la carte » ; champs et système de coordonnées sont déjà choisis ; les points sont au bon endroit ; F5, Annuler et le projet suivent.*
 - [ ] **M3.3** Choix de la représentation dans la symbologie, et catégories : une couleur par valeur. Points, lignes et polygones, avec la légende dans le panneau Couches
 - [ ] **M3.4** Choroplèthes : continue, Jenks, quantiles, intervalles égaux, moyenne et écart-type, manuelle, avec histogramme. Points, lignes et polygones
 - [ ] **M3.5** Choroplèthe bivariée, sur les polygones
