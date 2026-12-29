@@ -27,7 +27,7 @@ const numerote = (nom, liste) =>
 const communs = {
   'police-titre': `'${d.polices.titre.nom}', Georgia, serif`,
   'police-texte': `'${d.polices.texte.nom}', system-ui, sans-serif`,
-  'police-mono': `'${d.polices.mono.nom}', Consolas, monospace`,
+  'police-mono': `'Signes', '${d.polices.mono.nom}', Consolas, monospace`,
   'texte-titre-carte': '28px/34px',
   'texte-titre-panneau': '20px/26px',
   'texte-courant': '14px/21px',
@@ -55,10 +55,21 @@ const polices = Object.values(d.polices)
   )
   .join('\n');
 
+// En petit, B612 Mono brouille trois signes : le « = » se lit comme un tiret, les parenthèses comme
+// des crochets. Ceux de Reddit Mono les remplacent, élargis pour garder la même largeur.
+const signes = `@font-face {
+  font-family: 'Signes';
+  src: url('./polices/reddit-mono.woff2') format('woff2');
+  unicode-range: U+28-29, U+3D;
+  size-adjust: 115.56%;
+  font-display: block;
+}`;
+
 writeFileSync(
   new URL('../tokens.css', import.meta.url),
   `/* Généré par design/source/tokens.mjs : modifier directions.mjs, pas ce fichier. */
 ${polices}
+${signes}
 
 :root {
 ${lignes(communs)}
