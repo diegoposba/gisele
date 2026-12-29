@@ -315,3 +315,19 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Catégories et choroplèthes proposent des palettes adaptées à leur type.
   - Une choroplèthe demande le nombre de classes et la méthode : continue, Jenks, quantiles, intervalles égaux, manuelle, etc.
 - **Conséquences** : M3 passe de dix à douze étapes (`docs/M3.md`), la bivariée et H3 étant nouvelles. Des palettes sont à créer, dont des grilles pour la bivariée. H3 demandera sans doute une bibliothèque de plus.
+
+## D029. Tri, filtres et requête de la table (tri et filtres à essayer, 2026-12-29)
+- **Contexte** : les attributs d'un Shapefile ou d'un GeoPackage restent dans le fichier (D024). Trier ou filtrer demande de connaître une colonne entière, et la carte doit montrer la même chose que la table.
+- **Options** pour la carte : refaire le dessin avec les entités gardées, ou laisser la carte graphique les trier, ce qui arrive en M3.3.
+- **Décision** :
+  - Une colonne se lit en entier à la demande, et chaque valeur n'est gardée qu'une fois : les 286 communes du fichier tiennent en 286 textes et un numéro par parcelle. Les huit dernières colonnes lues restent en mémoire.
+  - Le tri ne concerne que la table et ne s'enregistre pas. Les cases vides restent à la fin dans les deux sens, comme ce qui n'est pas un nombre dans une colonne de nombres. Un point tout seul, qui remplace un nombre dans les parcelles du cadastre, est une case vide.
+  - Un filtre par colonne : des valeurs à garder ou à écarter, ou un minimum et un maximum, avec un choix pour les cases vides. Les filtres s'ajoutent. Ils s'annulent, s'enregistrent dans le projet et se réappliquent avec Rafraîchir.
+  - La carte est redessinée avec les seules entités gardées. La table change tout de suite, la carte suit, et un filtre modifié entre-temps remplace le précédent. Choix de Diego.
+  - Une entité écartée ne répond plus au clic, ne compte plus dans « Visibles », et « Zoomer sur la couche » cadre ce qui reste.
+  - Si une colonne filtrée disparaît du fichier, son filtre est laissé de côté, avec un message.
+  - La requête parlera la langue de QGIS, en mots anglais seulement ; ses règles sont dans `docs/M3.md`. Choix de Diego.
+  - Aucune bibliothèque de plus.
+- **Conséquences** :
+  - Le projet garde la version 1 : les filtres sont une rubrique facultative. Une Gisèle plus ancienne ouvre le projet sans les filtres.
+  - Une colonne où tout est différent, comme un identifiant, coûte plus cher : 1,5 s au premier tri de 690 890 parcelles, contre 0,1 s pour une contenance.
