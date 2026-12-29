@@ -105,6 +105,11 @@ impl LayerList {
         true
     }
 
+    /// Retire des couches, ou des groupes avec leurs couches. Renvoie les couches retirées.
+    pub fn remove_all(&mut self, ids: &[u32]) -> Vec<u32> {
+        ids.iter().flat_map(|id| self.remove(*id)).collect()
+    }
+
     /// Retire une couche, ou un groupe avec ses couches. Renvoie les couches retirées. Leurs
     /// tableaux restent.
     pub fn remove(&mut self, id: u32) -> Vec<u32> {

@@ -2,7 +2,7 @@
   import BasemapPicker from './BasemapPicker.svelte';
   import type { BasemapId } from './basemaps';
   import Icon from './Icon.svelte';
-  import { chooseLayers, type LayerList } from './layers';
+  import { chooseLayers, type Layer, type LayerList } from './layers';
   import LayerStack from './LayerStack.svelte';
   import { PANEL_TOP } from './map';
   import { m } from './paraglide/messages.js';
@@ -10,12 +10,17 @@
   type Props = {
     basemap: BasemapId;
     list: LayerList;
-    selected: number | null;
+    /** Couche active. */
+    active: number | null;
+    /** Couches sélectionnées, dont l'active. */
+    chosen: Layer[];
     /** Couche ou groupe dont on saisit le nom. */
     renaming: number | null;
     /** Panneau Symbologie ouvert. */
     styleOpen: boolean;
     ontogglestyle: () => void;
+    /** `more` : l'ajoute à la sélection, ou l'en retire. */
+    onselect: (id: number, more: boolean) => void;
     /** Clic sur la couleur d'une couche. */
     onstyle: (id: number) => void;
     onmenu: (id: number, x: number, y: number) => void;
@@ -23,10 +28,12 @@
   let {
     basemap,
     list,
-    selected = $bindable(),
+    active,
+    chosen,
     renaming = $bindable(),
     styleOpen,
     ontogglestyle,
+    onselect,
     onstyle,
     onmenu,
   }: Props = $props();
@@ -48,7 +55,7 @@
   </header>
   <!-- Seule cette partie défile : le fond de carte reste toujours en bas du panneau. -->
   {#if list.layers.length}
-    <LayerStack {list} bind:selected bind:renaming {onstyle} {onmenu} />
+    <LayerStack {list} {active} {chosen} bind:renaming {onselect} {onstyle} {onmenu} />
   {:else if !list.loading}
     <div class="empty">
       <p class="empty-title">{m.layers_empty_title()}</p>

@@ -14,7 +14,7 @@ import {
   moveLayer,
   redo,
   refreshLayers,
-  removeLayer,
+  removeLayers,
   showLayer,
   tablesOf,
   undo,
@@ -25,6 +25,7 @@ import {
 } from './layers';
 import { show3d, showLayers, zoomCenter } from './map';
 import { m } from './paraglide/messages.js';
+import { getLocale } from './paraglide/runtime.js';
 import {
   locateFile,
   newProject,
@@ -258,7 +259,7 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
         { text: m.group_ungroup(), run: () => ungroup(group.id) },
       ],
     },
-    { items: [{ text: m.group_remove(), run: () => removeLayer(group.id) }] },
+    { items: [{ text: m.group_remove(), run: () => removeLayers([group.id]) }] },
   ];
 }
 
@@ -359,8 +360,15 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     },
     // Un tableau relié suit sa couche.
     ...(isJoined(layer, context.layers) ? [] : [{ items: grouping(layer, context) }]),
-    { items: [{ text: m.layer_remove(), run: () => removeLayer(layer.id) }] },
+    { items: [{ text: m.layer_remove(), run: () => removeLayers([layer.id]) }] },
   ];
+}
+
+/** Menu du clic droit sur plusieurs couches sélectionnées. */
+export function severalMenu(layers: Layer[]): Group[] {
+  const count = layers.length.toLocaleString(getLocale());
+  const remove = () => removeLayers(layers.map(({ id }) => id));
+  return [{ items: [{ text: m.layers_remove({ count }), run: remove }] }];
 }
 
 /** Les 11 emplacements de la barre, dans l'ordre. */

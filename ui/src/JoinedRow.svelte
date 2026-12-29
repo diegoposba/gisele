@@ -2,6 +2,7 @@
   // Tableau relié à une couche, sur une ligne dans la rangée de celle-ci, avec qui il se déplace.
   // Pas de bouton : tout passe par le clic droit.
   import Icon from './Icon.svelte';
+  import { addsToSelection } from './keys';
   import { describeTable, isLost, type Layer } from './layers';
   import NameField from './NameField.svelte';
   import { m } from './paraglide/messages.js';
@@ -12,7 +13,8 @@
     again: boolean;
     selected: boolean;
     renaming: boolean;
-    onselect: () => void;
+    /** `more` : l'ajoute à la sélection, ou l'en retire. */
+    onselect: (more: boolean) => void;
     onmenu: (x: number, y: number) => void;
     onrename: () => void;
     onrenamed: (name: string | null, refocus: boolean) => void;
@@ -47,7 +49,7 @@
       class="line"
       aria-pressed={selected}
       aria-keyshortcuts="F2"
-      onclick={onselect}
+      onclick={(event) => onselect(addsToSelection(event))}
       onkeydown={keydown}
     >
       <span class="name" title={table.name}>{table.name}</span>

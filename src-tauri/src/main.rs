@@ -135,8 +135,8 @@ fn rename_layer(id: u32, name: String, app: AppHandle, layers: tauri::State<'_, 
 }
 
 #[tauri::command]
-fn remove_layer(id: u32, app: AppHandle, layers: tauri::State<'_, Layers>) {
-    layers.remove(&app, id);
+fn remove_layers(ids: Vec<u32>, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.remove(&app, &ids);
 }
 
 #[tauri::command]
@@ -688,7 +688,7 @@ fn main() {
             show_layers,
             rename_layer,
             duplicate_layer,
-            remove_layer,
+            remove_layers,
             set_layer_visible,
             set_layer_opacity,
             set_layer_style,
