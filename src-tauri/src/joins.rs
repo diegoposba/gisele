@@ -146,14 +146,16 @@ impl LayerList {
         }
     }
 
+    /// Ce tableau est relié à une couche.
+    pub fn is_used(&self, table: u32) -> bool {
+        let mut joins = self.layers.iter().flat_map(|layer| &layer.joins);
+        joins.any(|join| join.table == table)
+    }
+
     /// Un tableau qu'une couche n'emploie plus reprend une rangée à lui, au rang de cette couche,
     /// sauf si une autre l'emploie encore.
     pub fn release(&mut self, table: u32, place: usize) {
-        let mut joins = self.layers.iter().flat_map(|layer| &layer.joins);
-        if joins.any(|join| join.table == table) {
-            return;
-        }
-        if let Some(rank) = self.rank(table) {
+        if let Some(rank) = self.rank(table).filter(|_| !self.is_used(table)) {
             self.move_layer(table, None, place - usize::from(rank < place));
         }
     }

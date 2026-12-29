@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::attributes::{self, EXACT, Page, Value};
 use crate::column::{Builder, ColumnValues};
 use crate::encoding::{Encoding, decode};
+use crate::points::Points;
 use crate::vector::ReadError;
 
 /// Taille des morceaux lus à la suite, pour parcourir tout le fichier.
@@ -94,6 +95,9 @@ pub struct CsvSettings {
     /// Par nom de colonne.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<String, Kind>,
+    /// Ses lignes sont des points de la carte.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points: Option<Points>,
 }
 
 impl CsvSettings {
@@ -135,7 +139,7 @@ fn reader<R: Read>(source: R, separator: Separator, piece: usize) -> Reader<R> {
 }
 
 /// Écriture d'un nombre, avec ce caractère décimal. Un entier trop long perdrait des chiffres.
-fn number(bytes: &[u8], comma: bool) -> Option<f64> {
+pub fn number(bytes: &[u8], comma: bool) -> Option<f64> {
     let text = str::from_utf8(bytes).ok()?.trim();
     let parsed: f64 = if !comma {
         text.parse().ok()?
@@ -269,6 +273,11 @@ impl Csv {
         self.rows.len()
     }
 
+    /// Le fichier est tel qu'à sa lecture.
+    pub fn is_current(&self) -> bool {
+        File::open(&self.path).is_ok_and(|file| modified(&file) == self.modified)
+    }
+
     /// Rouvre le fichier, si rien n'a bougé depuis sa lecture.
     fn reopen(&self, piece: usize) -> Result<Reader<File>, ReadError> {
         let file = File::open(&self.path).map_err(|_| ReadError::File)?;
@@ -316,19 +325,10 @@ impl Csv {
         let Some(column) = self.columns.iter().find(|column| column.name == name) else {
             return Ok(None);
         };
-        let mut reader = self.reopen(PIECE)?;
-        let mut record = ByteRecord::new();
         let mut builder = Builder::default();
         // La même écriture d'un nombre revient souvent : elle n'est lue qu'une fois.
         let mut met: HashMap<Vec<u8>, u32> = HashMap::new();
-        let mut next =
-            |record: &mut ByteRecord| matches!(reader.read_byte_record(record), Ok(true));
-        next(&mut record); // les noms
-        for _ in &self.rows {
-            if !next(&mut record) {
-                return Err(ReadError::Changed);
-            }
-            let bytes = record.get(column.rank).unwrap_or_default();
+        self.scan([column], |[bytes]| {
             let code = if column.kind == Kind::Text {
                 builder.text(&decode(Some(self.encoding), bytes))
             } else if let Some(code) = met.get(bytes) {
@@ -339,8 +339,32 @@ impl Csv {
                 code
             };
             builder.push(code);
-        }
+        })?;
         Ok(Some(builder.finish(column.kind != Kind::Text, features)))
+    }
+
+    /// Parcourt ces cases de toutes les lignes, en lisant le fichier d'un trait.
+    pub fn scan<const N: usize>(
+        &self,
+        columns: [&CsvColumn; N],
+        mut each: impl FnMut([&[u8]; N]),
+    ) -> Result<(), ReadError> {
+        let mut reader = self.reopen(PIECE)?;
+        let mut record = ByteRecord::new();
+        let mut next =
+            |record: &mut ByteRecord| matches!(reader.read_byte_record(record), Ok(true));
+        next(&mut record); // les noms
+        for _ in &self.rows {
+            if !next(&mut record) {
+                return Err(ReadError::Changed);
+            }
+            each(columns.map(|column| record.get(column.rank).unwrap_or_default()));
+        }
+        Ok(())
+    }
+
+    pub fn text(&self, bytes: &[u8]) -> String {
+        decode(Some(self.encoding), bytes).into_owned()
     }
 
     /// Une valeur qui n'est pas le nombre attendu reste telle qu'elle est écrite.
@@ -352,10 +376,7 @@ impl Csv {
             Kind::Text => None,
             kind => number(bytes, kind == Kind::Comma),
         };
-        read.map_or_else(
-            || Value::Text(decode(Some(self.encoding), bytes).into_owned()),
-            Value::Number,
-        )
+        read.map_or_else(|| Value::Text(self.text(bytes)), Value::Number)
     }
 }
 
@@ -605,6 +626,7 @@ mod tests {
         let later = csv.modified.unwrap() + Duration::from_secs(5);
         file.set_modified(later).unwrap();
         drop(file);
+        assert!(!csv.is_current());
         assert_eq!(csv.page(&[0]), Err(ReadError::Changed));
         assert_eq!(csv.column("a", 1), Err(ReadError::Changed));
     }

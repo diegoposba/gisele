@@ -9,6 +9,7 @@ mod joins;
 mod layers;
 mod map_view;
 mod measure;
+mod points;
 mod project;
 mod selection;
 mod session;
@@ -22,7 +23,7 @@ use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::{ColumnSummary, CsvSettings, Field, Rule};
+use gisele_io::{ColumnSummary, CsvSettings, Field, Points, Rule};
 use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
@@ -395,6 +396,33 @@ fn set_csv(id: u32, settings: CsvSettings, app: AppHandle) {
     layers::set_csv(app, id, settings);
 }
 
+/// Colonnes entre lesquelles choisir pour placer un tableau sur la carte, ou un code d'erreur.
+#[tauri::command(async)]
+fn point_columns(
+    id: u32,
+    layers: tauri::State<'_, Layers>,
+) -> Result<points::Choices, &'static str> {
+    points::choices(&layers.layer(id).ok_or("content")?)
+}
+
+/// Ce que donneraient deux colonnes, ou un code d'erreur.
+#[tauri::command(async)]
+fn try_points(
+    id: u32,
+    points: Points,
+    layers: tauri::State<'_, Layers>,
+) -> Result<points::Trial, &'static str> {
+    points::try_points(&layers.layer(id).ok_or("content")?, &points)
+}
+
+/// Place les lignes d'un tableau sur la carte. Sans `points` : en refait un tableau.
+#[tauri::command]
+fn set_points(id: u32, points: Option<Points>, code: u16, app: AppHandle) {
+    if let Some(crs) = Crs::from_code(code) {
+        layers::set_points(app, id, points, crs);
+    }
+}
+
 /// Champs entre lesquels choisir pour relier un tableau à une couche, ou un code d'erreur.
 #[tauri::command(async)]
 fn join_fields(
@@ -687,6 +715,9 @@ fn main() {
             open_tables,
             csv_preview,
             set_csv,
+            point_columns,
+            try_points,
+            set_points,
             join_fields,
             try_join,
             set_join,

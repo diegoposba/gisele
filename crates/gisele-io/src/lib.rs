@@ -12,6 +12,7 @@ mod geojson;
 mod geopackage;
 mod join;
 pub mod loader;
+mod points;
 mod query;
 mod shapefile;
 pub mod vector;
@@ -26,6 +27,7 @@ pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
 pub use filter::{Filter, Rule, keep};
 pub use join::{Added, Joined, Relation, suggest};
 pub use loader::{TileEvent, TileLoader};
+pub use points::{Points, Spots};
 pub use query::{Query, QueryError};
 pub use shapefile::without_companions;
 pub use vector::{

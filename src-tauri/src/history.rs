@@ -156,7 +156,7 @@ impl LayerList {
         for then in then.layers {
             let layer = if let Some(layer) = now.iter().find(|layer| layer.id == then.id) {
                 let (crs, declared) = (then.crs, then.declared);
-                let csv = then.source.csv.clone();
+                let (csv, kind) = (then.source.csv.clone(), then.kind);
                 let mut layer = dress(layer, then);
                 // Relu entre-temps dans un autre système, le fichier a raison.
                 if layer.crs != crs && layer.declared == declared {
@@ -165,9 +165,10 @@ impl LayerList {
                         layer.state = LayerState::Loading;
                     }
                 }
-                // Un tableau lu autrement n'a plus les mêmes colonnes.
+                // Un tableau lu autrement n'a plus les mêmes colonnes, ou n'est plus sur la carte.
                 if layer.source.csv != csv {
                     layer.source.csv = csv;
+                    layer.kind = kind;
                     layer.state = LayerState::Loading;
                     layer.empty();
                     follow.removed.push(layer.id);

@@ -180,7 +180,9 @@ impl Project {
             open: group.open,
         });
         Self {
-            version: if list.layers.iter().any(|layer| layer.kind.is_none()) {
+            version: if (list.layers.iter())
+                .any(|layer| layer.kind.is_none() || !layer.source.csv.is_empty())
+            {
                 VERSION
             } else {
                 WITHOUT_TABLE
@@ -344,7 +346,7 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use gisele_io::{Kind, Rule};
+    use gisele_io::{Kind, Points, Rule};
 
     use super::*;
     use crate::layers::tests::list;
@@ -540,6 +542,20 @@ mod tests {
         assert_eq!(after.layers[1].kind, None);
         assert_eq!(after.layers[1].source.csv, settings);
         assert!(after.layers[0].source.csv.is_empty());
+
+        // Placé sur la carte, il demande encore cette version.
+        before.layers[1].kind = Some(GeometryKind::Points);
+        before.layers[1].source.csv.points = Some(Points {
+            x: "lon".into(),
+            y: "lat".into(),
+        });
+        let saved = Project::new(&before, None, None);
+        assert_eq!(saved.version, VERSION);
+        let text = serde_json::to_string(&saved).unwrap();
+        assert!(text.contains(r#""points":{"x":"lon","y":"lat"}"#));
+        let after = open(Project::parse(&text).unwrap(), Path::new("."));
+        assert_eq!(after.layers[1].source.csv, before.layers[1].source.csv);
+        assert_eq!(after.layers[1].kind, Some(GeometryKind::Points));
     }
 
     #[test]

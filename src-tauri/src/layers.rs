@@ -16,8 +16,8 @@ use gisele_core::pick::PickIndex;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{
-    Attributes, Contents, CsvSettings, Dataset, EXTENSIONS, ReadError, Rule, Table, read_again,
-    read_file, read_table, without_companions,
+    Attributes, Contents, CsvSettings, Dataset, EXTENSIONS, Points, ReadError, Rule, Table,
+    read_again, read_file, read_table, without_companions,
 };
 use gisele_render::LayerMesh;
 use serde::ser::SerializeStruct;
@@ -57,9 +57,10 @@ pub struct Source {
 /// L'interface n'a besoin que des noms du fichier et de son dossier.
 impl Serialize for Source {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut source = serializer.serialize_struct("Source", 2)?;
+        let mut source = serializer.serialize_struct("Source", 3)?;
         source.serialize_field("file", &text(self.path.file_name()))?;
         source.serialize_field("folder", &text(self.path.parent().map(Path::as_os_str)))?;
+        source.serialize_field("points", &self.csv.points)?;
         source.end()
     }
 }
@@ -1013,7 +1014,7 @@ pub fn refresh(app: AppHandle) {
         false
     });
     if !busy {
-        read(app.clone(), true);
+        read(app.clone(), true, None);
     }
 }
 
@@ -1047,11 +1048,11 @@ pub fn travel(app: AppHandle, back: bool) {
 
 /// Lit les fichiers que des couches attendent.
 pub fn load(app: AppHandle) {
-    read(app, false);
+    read(app, false, None);
 }
 
-/// `again` : relit aussi les fichiers des autres couches.
-fn read(app: AppHandle, again: bool) {
+/// `again` : relit aussi les fichiers des autres couches. `shown` : couche à montrer ensuite.
+fn read(app: AppHandle, again: bool, shown: Option<u32>) {
     let mut sources: Vec<Source> = Vec::new();
     for layer in app.state::<Layers>().list().layers {
         let wanted = again || layer.state == LayerState::Loading;
@@ -1092,6 +1093,7 @@ fn read(app: AppHandle, again: bool) {
         if missing && !job.is_over() {
             let _ = job.app.emit("files-missing", ());
         }
+        job.show(shown.into_iter().collect(), true);
         // Une couche qui n'a pas été relue peut dépendre d'un tableau qui l'a été.
         follow(job.app.clone());
     });
@@ -1221,6 +1223,18 @@ pub fn set_csv(app: AppHandle, id: u32, settings: CsvSettings) {
     if changed {
         app.state::<MapView>().send(Message::RemoveLayer(id));
         load(app.clone());
+    }
+}
+
+/// Place les lignes d'un tableau sur la carte, qui s'y cadre. `None` : en refait un tableau.
+pub fn set_points(app: AppHandle, id: u32, points: Option<Points>, crs: Crs) {
+    let layers = app.state::<Layers>();
+    let copy = layers.new_id();
+    let placed = points.is_some();
+    let changed = layers.act(&app, None, |list| list.set_points(id, points, crs, copy));
+    if let Some(id) = changed {
+        app.state::<MapView>().send(Message::RemoveLayer(id));
+        read(app.clone(), false, placed.then_some(id));
     }
 }
 
@@ -1461,7 +1475,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données"},"style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

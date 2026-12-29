@@ -36,6 +36,8 @@ pub enum ReadError {
     NoRows,
     /// Tableau en UTF-16, que Gisèle ne lit pas.
     Encoding,
+    /// Les colonnes des coordonnées ne sont plus dans le tableau.
+    Coordinates,
 }
 
 impl ReadError {
@@ -49,6 +51,7 @@ impl ReadError {
             Self::Changed => "changed",
             Self::NoRows => "no_rows",
             Self::Encoding => "encoding",
+            Self::Coordinates => "coordinates",
         }
     }
 }
@@ -139,8 +142,14 @@ fn read(path: &Path, csv: &CsvSettings) -> Result<Contents, ReadError> {
             }
         }
         "csv" | "tsv" | "txt" => {
-            let csv = Csv::open(path, csv)?;
-            Ok(Contents::Layer(csv.into()))
+            let settings = csv;
+            let csv = Csv::open(path, settings)?;
+            let Some(points) = &settings.points else {
+                return Ok(Contents::Layer(csv.into()));
+            };
+            let data = points.read(&csv)?.data;
+            // Le tableau ne dit pas dans quel système : c'est à la couche de le retenir.
+            Dataset::new(data, Attributes::Csv(csv), None).map(Contents::Layer)
         }
         _ => Err(ReadError::Format),
     }
