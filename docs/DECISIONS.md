@@ -321,7 +321,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Options** pour la carte : refaire le dessin avec les entités gardées, ou laisser la carte graphique les trier, ce qui arrive en M3.3.
 - **Décision** :
   - Une colonne se lit en entier à la demande, et chaque valeur n'est gardée qu'une fois : les 286 communes du fichier tiennent en 286 textes et un numéro par parcelle. Les huit dernières colonnes lues restent en mémoire.
-  - Le tri ne concerne que la table et ne s'enregistre pas. Les cases vides restent à la fin dans les deux sens, comme ce qui n'est pas un nombre dans une colonne de nombres. Un point tout seul, qui remplace un nombre dans les parcelles du cadastre, est une case vide.
+  - Le tri ne concerne que la table et ne s'enregistre pas. Les cases vides restent à la fin dans les deux sens, comme ce qui n'est pas un nombre dans une colonne de nombres. Une valeur se montre telle qu'elle est dans le fichier, même mal formée, comme le « . » écrit à la place d'une contenance dans certaines parcelles : Gisèle ne devine pas ce qu'elle veut dire, et la corriger viendra avec la modification des champs (M4.5). Choix de Diego.
   - Un filtre par colonne : des valeurs à garder ou à écarter, ou un minimum et un maximum, avec un choix pour les cases vides. Les filtres s'ajoutent. Ils s'annulent, s'enregistrent dans le projet et se réappliquent avec Rafraîchir.
   - La carte est redessinée avec les seules entités gardées. La table change tout de suite, la carte suit, et un filtre modifié entre-temps remplace le précédent. Choix de Diego.
   - Une entité écartée ne répond plus au clic, ne compte plus dans « Visibles », et « Zoomer sur la couche » cadre ce qui reste.
