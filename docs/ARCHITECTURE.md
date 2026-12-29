@@ -38,7 +38,7 @@ Principe central : **Rust détient les données et l'état, l'interface les affi
 - Coordonnées en `f64` **dans le CRS d'origine**. La reprojection sert à l'affichage et ne modifie jamais la source.
 - Chaque entité a un identifiant stable, commun à la carte, à la table et à l'édition.
 - Un index spatial par couche, pour l'affichage, la sélection et l'analyse. Ce sont les groupes d'entités voisines du dessin (D021, D024). Il sert aussi à trouver les entités visibles à l'écran, pour la table (`seen.rs` dans `gisele-core`, D025).
-- Les attributs d'un Shapefile ou d'un GeoPackage restent dans le fichier, relu à la demande. Ceux d'un GeoJSON sont gardés en mémoire.
+- Les attributs d'un Shapefile, d'un GeoPackage ou d'un CSV restent dans le fichier, relu à la demande. Ceux d'un GeoJSON sont gardés en mémoire. Un CSV est une couche sans géométrie.
 - Une source est un contrat (`schéma`, `emprise`, `lire une zone`) : un fichier, un flux ou une table PostGIS se branchent de la même façon. Une source raster y trouvera sa place.
 - Édition : les changements forment une liste d'opérations réversibles au-dessus de la source, ce qui donne l'annulation et un enregistrement explicite.
 

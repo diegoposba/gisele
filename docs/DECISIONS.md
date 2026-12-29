@@ -335,3 +335,18 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Conséquences** :
   - Le projet garde la version 1 : les filtres et la requête sont des rubriques facultatives. Une Gisèle plus ancienne ouvre le projet sans eux.
   - Une colonne où tout est différent, comme un identifiant, coûte plus cher : 1,5 s au premier tri de 690 890 parcelles, contre 0,1 s pour une contenance.
+
+## D030. Tableaux CSV (en cours, 2026-12-29)
+- **Contexte** : un CSV ne dit ni son séparateur, ni son encodage, ni le type de ses colonnes. Il n'a pas non plus de géométrie, alors que tout dans Gisèle part d'une couche.
+- **Décision** :
+  - Un tableau est une couche sans géométrie. Table, tri, filtres, requête, projet, Annuler et Rafraîchir marchent sans rien écrire de particulier. Sur sa ligne, pas d'œil, d'opacité ni de couleur : une marge rayée, qui ouvre sa table. Il se trouve dans le panneau Couches et s'ouvre sans rien demander. Choix de Diego.
+  - Séparateur : celui qui coupe le plus de lignes en autant de cases que la première, parmi point-virgule, virgule, tabulation et barre.
+  - Encodage : UTF-8 si tout le fichier s'y prête, sinon Windows. MS-DOS se choisit à la main. L'UTF-16 est refusé, avec une explication.
+  - Type : une colonne est faite de nombres si toutes ses cases remplies en sont, ce qui demande de lire tout le fichier. Un code qui perdrait un caractère (`01004`, `+33…`, entier trop long pour être exact) en fait une colonne de textes. Point ou virgule décimale se décide colonne par colonne : un même fichier peut mélanger les deux.
+  - Forcée en nombres, une colonne garde telles quelles les cases qui n'en sont pas, comme « NA » ou « . », dans l'esprit de D029.
+  - Une colonne sans nom s'appelle `field_3`, d'après sa place, et disparaît si elle est aussi sans valeur. Un nom en double prend un numéro. Il faut un nom à chacune : c'est lui que retiennent les filtres et les requêtes.
+  - Les valeurs restent dans le fichier, comme pour un Shapefile (D024). Seule la place de chaque ligne est en mémoire.
+  - Le projet ne retient que ce que l'utilisateur a corrigé ; le reste est reconnu à chaque lecture, ce qui suit un fichier modifié.
+  - Bibliothèque `csv` 1.4 (MIT ou Unlicense), avec `csv-core`.
+- **Mesures**, en version finale : 0,18 s pour ouvrir 690 890 lignes (50 Mo), 0,04 s pour 150 253 lignes ; 1 ms pour 100 lignes au hasard ; 0,1 s pour une colonne, 0,4 s si toutes ses valeurs diffèrent.
+- **Conséquences** : un projet qui contient un tableau passe en version 2 du format, car une Gisèle plus ancienne ne saurait pas le lire ; elle dira qu'il vient d'une version plus récente. Les autres projets restent en version 1.
