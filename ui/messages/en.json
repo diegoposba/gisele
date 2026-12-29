@@ -263,8 +263,7 @@
   "filter_min": "Minimum",
   "filter_max": "Maximum",
   "filter_none": "No value found.",
-  "filter_more": "And {count} more values: type to find them.",
-  "filter_clear": "Clear this filter",
+  "filter_clear": "Clear",
   "filters_clear": "Clear filters",
   "error_layer_changed": "“{file}”: this file has changed since it was opened. Refresh the layers.",
   "error_filter_column": "“{file}”: this column no longer exists in the file. Its filter is set aside."

@@ -266,19 +266,6 @@
     {/if}
   {:else}
     <div class="tools">
-      <Segment
-        label={m.filter_mode()}
-        options={[
-          { value: 'keep', text: m.filter_keep() },
-          { value: 'exclude', text: m.filter_exclude() },
-        ]}
-        value={exclude ? 'exclude' : 'keep'}
-        hint={m.filter_mode_hint()}
-        onchoose={(mode) => {
-          exclude = mode === 'exclude';
-          sendValues();
-        }}
-      />
       <input
         class="search"
         type="text"
@@ -312,11 +299,24 @@
     </ul>
     {#if !entries.length}
       <p class="detail" role="status">{m.filter_none()}</p>
-    {:else if summary.more}
-      <p class="detail">{m.filter_more({ count: summary.more.toLocaleString(getLocale()) })}</p>
     {/if}
   {/if}
   <footer>
+    {#if summary && !summary.numeric}
+      <Segment
+        label={m.filter_mode()}
+        options={[
+          { value: 'keep', text: m.filter_keep() },
+          { value: 'exclude', text: m.filter_exclude() },
+        ]}
+        value={exclude ? 'exclude' : 'keep'}
+        hint={m.filter_mode_hint()}
+        onchoose={(mode) => {
+          exclude = mode === 'exclude';
+          sendValues();
+        }}
+      />
+    {/if}
     <button class="button" disabled={!applied} onclick={clear}>{m.filter_clear()}</button>
   </footer>
 </section>
@@ -392,10 +392,8 @@
   }
 
   .tools {
-    display: grid;
+    display: flex;
     flex: none;
-    gap: 8px;
-    justify-items: start;
     padding: 2px 14px 8px;
   }
 
@@ -449,9 +447,15 @@
   }
 
   footer {
+    display: flex;
     flex: none;
+    align-items: center;
     margin-top: auto;
     padding: 10px 14px 14px;
     border-top: 1px solid var(--couleur-filet);
+  }
+
+  footer .button {
+    margin-left: auto;
   }
 </style>
