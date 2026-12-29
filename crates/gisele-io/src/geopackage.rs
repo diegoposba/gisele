@@ -11,6 +11,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
 use crate::attributes::{self, Attributes, Page, Value};
+use crate::column::{Builder, ColumnValues};
 use crate::vector::{Dataset, ReadError, Table};
 use crate::wkb;
 
@@ -205,6 +206,27 @@ fn columns(base: &Connection, table: &str) -> Result<Vec<Column>, ReadError> {
     Ok(columns.collect::<Result<_, _>>()?)
 }
 
+/// Une colonne de ce type déclaré ne contient que des nombres.
+fn is_numeric(kind: &str) -> bool {
+    let numbers = ["INT", "REAL", "FLOA", "DOUB", "NUMERIC", "DECIMAL"];
+    numbers.iter().any(|number| kind.contains(number))
+}
+
+/// SQLite n'a pas de type vrai ou faux : la norme le note sur la colonne.
+const BOOLEAN: &str = "BOOLEAN";
+
+/// `boolean` : la colonne ne contient que vrai ou faux.
+fn value(content: ValueRef, boolean: bool) -> Value {
+    match content {
+        ValueRef::Null => Value::Empty,
+        ValueRef::Integer(value) if boolean => Value::Boolean(value != 0),
+        ValueRef::Integer(value) => Value::integer(value),
+        ValueRef::Real(value) => Value::Number(value),
+        ValueRef::Text(text) => Value::Text(String::from_utf8_lossy(text).into_owned()),
+        ValueRef::Blob(bytes) => Value::Binary { size: bytes.len() },
+    }
+}
+
 /// Lignes d'une couche, à relire dans le fichier.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows {
@@ -238,9 +260,8 @@ impl Rows {
         let kept: Vec<(usize, String)> = (names.enumerate())
             .filter(|(_, name)| !name.eq_ignore_ascii_case(&self.geometry))
             .collect();
-        // SQLite n'a pas de type vrai ou faux : la norme le note sur la colonne.
         let boolean: Vec<bool> = (kept.iter())
-            .map(|(_, name)| kind(name) == "BOOLEAN")
+            .map(|(_, name)| kind(name) == BOOLEAN)
             .collect();
         let mut rows = Vec::with_capacity(features.len());
         // Sans numéros, atteindre une ligne oblige à parcourir les précédentes : celles qui se
@@ -254,34 +275,62 @@ impl Rows {
             let mut found = statement.query([first, run.len() as i64])?;
             for _ in run {
                 let row = found.next()?.ok_or(ReadError::Changed)?;
-                let value = |((rank, _), boolean): (&(usize, String), &bool)| {
-                    Ok(match row.get_ref(*rank)? {
-                        ValueRef::Null => Value::Empty,
-                        ValueRef::Integer(value) if *boolean => Value::Boolean(value != 0),
-                        ValueRef::Integer(value) => Value::integer(value),
-                        ValueRef::Real(value) => Value::Number(value),
-                        ValueRef::Text(text) => {
-                            Value::Text(String::from_utf8_lossy(text).into_owned())
-                        }
-                        ValueRef::Blob(bytes) => Value::Binary { size: bytes.len() },
-                    })
-                };
-                let values = kept.iter().zip(&boolean).map(value);
+                let values = (kept.iter().zip(&boolean))
+                    .map(|((rank, _), boolean)| Ok(value(row.get_ref(*rank)?, *boolean)));
                 rows.push(values.collect::<Result<_, ReadError>>()?);
             }
         }
-        let numeric = |kind: &str| {
-            let numbers = ["INT", "REAL", "FLOA", "DOUB", "NUMERIC", "DECIMAL"];
-            numbers.iter().any(|number| kind.contains(number))
-        };
         let columns = kept.into_iter().map(|(_, name)| attributes::Column {
-            numeric: numeric(kind(&name)),
+            numeric: is_numeric(kind(&name)),
             name,
         });
         Ok(Page {
             columns: columns.collect(),
             rows,
         })
+    }
+
+    /// Une colonne entière.
+    pub fn column(&self, name: &str, features: usize) -> Result<Option<ColumnValues>, ReadError> {
+        let base = open(&self.path)?;
+        let declared = columns(&base, &self.table)?;
+        // SQLite prendrait un nom inconnu pour un texte : on vérifie d'abord qu'il existe.
+        let mut found = (declared.iter().enumerate()).filter(|(_, column)| column.name == name);
+        let Some((rank, column)) = found.next() else {
+            return Ok(None);
+        };
+        let table = quoted(&self.table);
+        // Une vue ne garde son ordre que si on lui demande la même chose que pour ses lignes.
+        let (query, rank) = match self.key.as_deref().map(quoted) {
+            Some(key) => {
+                let column = quoted(name);
+                (
+                    format!("SELECT {key}, {column} FROM {table} ORDER BY {key}"),
+                    1,
+                )
+            }
+            None => (format!("SELECT * FROM {table}"), rank),
+        };
+        let mut statement = base.prepare(&query)?;
+        let mut rows = statement.query([])?;
+        let mut builder = Builder::default();
+        let mut count = 0;
+        while let Some(row) = rows.next()? {
+            // Des lignes ajoutées ou retirées : les suivantes seraient celles d'autres entités.
+            if self.key.is_some() && self.ids.get(count) != Some(&row.get(0)?) {
+                return Err(ReadError::Changed);
+            }
+            let code = match row.get_ref(rank)? {
+                ValueRef::Text(text) => builder.text(&String::from_utf8_lossy(text)),
+                other => builder.code(&value(other, column.kind == BOOLEAN)),
+            };
+            builder.push(code);
+            count += 1;
+        }
+        if count != features {
+            return Err(ReadError::Changed);
+        }
+        Ok(Some(builder.finish(is_numeric(&column.kind), features)))
     }
 }
 
@@ -597,6 +646,18 @@ mod tests {
         assert_eq!(numeric, [true, false, false, true, false]);
         let first: Vec<_> = page.rows.iter().map(|row| row[0].clone()).collect();
         assert_eq!(first, [Value::Number(30.0), Value::Number(10.0)]);
+        // Une colonne entière dit la même chose que les lignes, même avec un index.
+        let base = Connection::open(&path).unwrap();
+        base.execute_batch("CREATE INDEX rapide ON écoles (surface DESC);")
+            .unwrap();
+        base.close().unwrap();
+        let rows = attributes.page(&[0, 1, 2]).unwrap().rows;
+        for (rank, name) in page.columns.iter().enumerate() {
+            let column = attributes.column(&name.name, 3).unwrap().unwrap();
+            assert_eq!(column.numeric, name.numeric);
+            assert!((0..3).all(|f| *column.value(f) == rows[f][rank]));
+        }
+        assert_eq!(attributes.column("absente", 3), Ok(None));
 
         // Modifié entre-temps : la bonne ligne est retrouvée par son numéro, ou plus du tout.
         let base = Connection::open(&path).unwrap();
@@ -605,6 +666,7 @@ mod tests {
         base.close().unwrap();
         assert_eq!(attributes.read(2).unwrap()[0].value, Value::Number(30.0));
         assert_eq!(attributes.read(1), Err(ReadError::Changed));
+        assert_eq!(attributes.column("fid", 3), Err(ReadError::Changed));
         fs::remove_file(&path).unwrap();
         assert_eq!(attributes.read(2), Err(ReadError::File));
     }
@@ -632,6 +694,8 @@ mod tests {
         let both = attributes.page(&[0, 1]).unwrap().rows;
         let apart = attributes.page(&[1, 0]).unwrap().rows;
         assert_eq!(both, [apart[1].clone(), apart[0].clone()]);
+        let kinds = attributes.column("essence", 2).unwrap().unwrap();
+        assert_eq!([kinds.value(0), kinds.value(1)], [&both[0][0], &both[1][0]]);
         assert_eq!(attributes.page(&[1, 2]), Err(ReadError::Changed));
     }
 }

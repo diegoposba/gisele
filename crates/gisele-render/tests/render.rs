@@ -82,7 +82,7 @@ impl Gpu {
 
     fn add_layer_on(&mut self, projection: Projection, data: &VectorData, color: [u8; 3]) {
         let id = self.layers.len() as u32;
-        let mesh = LayerMesh::new(data, &Placer::new(Crs::WGS_84, projection)).unwrap();
+        let mesh = LayerMesh::new(data, None, &Placer::new(Crs::WGS_84, projection)).unwrap();
         self.renderer.add_layer(&self.device, id, mesh);
         self.renderer
             .upload_layers(&self.device, &self.queue, Duration::MAX);
@@ -429,7 +429,7 @@ fn tiny_polygons_seen_from_afar_leave_no_hole() {
 fn a_layer_shows_at_once_then_sharpens() {
     let Some(mut gpu) = Gpu::new() else { return };
     let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
-    let mesh = LayerMesh::new(&parcels(400, 0.01), &placer).unwrap();
+    let mesh = LayerMesh::new(&parcels(400, 0.01), None, &placer).unwrap();
     gpu.renderer.add_layer(&gpu.device, 0, mesh);
     gpu.layers.push(DrawnLayer {
         id: 0,
@@ -839,10 +839,20 @@ fn what_is_off_the_map_is_not_drawn() {
         ..VectorData::default()
     };
     let placer = Placer::new(Crs::WGS_84, Projection::Lambert93);
-    assert!(LayerMesh::new(&far, &placer).unwrap().bounds.is_none());
+    assert!(
+        LayerMesh::new(&far, None, &placer)
+            .unwrap()
+            .bounds
+            .is_none()
+    );
     let line = VectorData {
         lines: vec![vec![[5.4, 43.3], [55.5, -75.1]]],
         ..far
     };
-    assert!(LayerMesh::new(&line, &placer).unwrap().bounds.is_some());
+    assert!(
+        LayerMesh::new(&line, None, &placer)
+            .unwrap()
+            .bounds
+            .is_some()
+    );
 }

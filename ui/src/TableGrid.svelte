@@ -3,9 +3,18 @@
   // une feuille qui ne bouge pas : rien ne clignote, même en faisant défiler très vite.
   import { untrack } from 'svelte';
   import { formatValue } from './feature.svelte';
+  import Icon from './Icon.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
-  import { NARROWEST, PADDING, textWidth, WIDEST, type Rows } from './rows.svelte';
+  import {
+    GUTTER,
+    NARROWEST,
+    PADDING,
+    textWidth,
+    WIDEST,
+    type Rows,
+    type Sort,
+  } from './rows.svelte';
 
   type Props = {
     label: string;
@@ -18,9 +27,32 @@
     chosen: number | null;
     /** Sa place dans la table. Une nouvelle réponse la ramène sous les yeux. */
     found: { position: number | null } | null;
+    /** Ce que dit la table quand elle n'a aucune rangée. */
+    empty: string;
+    sort: Sort | undefined;
+    /** Colonnes qui ont un filtre, et celle dont le filtre est ouvert. */
+    filtered: string[];
+    filtering: string | null;
     onchoose: (feature: number, zoom: boolean) => void;
+    onsort: (column: string) => void;
+    /** `opener` : bouton du filtre, dans le titre de la colonne. */
+    onfilter: (column: string, opener: HTMLElement) => void;
   };
-  let { label, rows, total, widths, chosen, found, onchoose }: Props = $props();
+  let {
+    label,
+    rows,
+    total,
+    widths,
+    chosen,
+    found,
+    empty,
+    sort,
+    filtered,
+    filtering,
+    onchoose,
+    onsort,
+    onfilter,
+  }: Props = $props();
 
   const id = $props.id();
   const ROW = 28;
@@ -56,8 +88,8 @@
   const numberWidth = $derived(Math.ceil(textWidth(formatRank(total), 'mono')) + PADDING);
   /** Place de chaque colonne. */
   const columns = $derived.by(() => {
-    const sizes = rows.columns.map(({ name }) => {
-      const { whole, chosen } = widths[name] ?? { whole: NARROWEST };
+    const sizes = rows.columns.map(({ name }, rank) => {
+      const { whole, chosen } = widths[name] ?? { whole: rows.fit(rank) };
       const size = chosen ?? Math.min(whole, WIDE);
       return { size, cut: chosen === undefined && whole > size ? whole - size : 0 };
     });
@@ -83,10 +115,26 @@
     void rows.need(first - AHEAD, first + positions.length + AHEAD);
   });
 
+  // Rangées ou filtrées autrement, les rangées reprennent du début.
+  const order = $derived(rows.order);
+  $effect(() => {
+    void order;
+    untrack(() => scroller?.scrollTo({ top: 0 }));
+  });
+
   $effect(() => {
     const position = found?.position ?? null;
     if (position !== null) untrack(() => reveal(position));
   });
+
+  /** `bind:clientWidth` ne voit pas une barre de défilement apparaître : la feuille dépasserait. */
+  function measure(element: HTMLElement) {
+    const read = () => ([width, height] = [element.clientWidth, element.clientHeight]);
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    read();
+    return () => observer.disconnect();
+  }
 
   function formatRank(rank: number): string {
     return rank.toLocaleString(getLocale());
@@ -109,6 +157,9 @@
   }
 
   function keydown(event: KeyboardEvent) {
+    // Entrée et Espace appartiennent aux boutons des titres.
+    const button = (event.target as HTMLElement).closest('button');
+    if (button && [' ', 'Enter'].includes(event.key)) return;
     const page = Math.max(Math.floor(room / ROW) - 1, 1);
     const steps: Record<string, number> = {
       ArrowUp: -1,
@@ -155,8 +206,7 @@
     ? `${id}-${found.position}`
     : undefined}
   bind:this={scroller}
-  bind:clientWidth={width}
-  bind:clientHeight={height}
+  {@attach measure}
   onscroll={() => {
     if (scroller) [left, top] = [scroller.scrollLeft, scroller.scrollTop];
   }}
@@ -171,6 +221,7 @@
       style:width="{width}px"
       style:height="{height}px"
       style:--number="{numberWidth}px"
+      style:--gutter="{GUTTER}px"
       style:--left="{(seen[0]?.start ?? 0) - left}px"
     >
       <div class="row head" role="row" aria-rowindex={1}>
@@ -178,14 +229,37 @@
         <span class="cells" role="presentation">
           <span class="slide" role="presentation">
             {#each seen as { name, numeric, rank, size } (rank)}
+              {const sorted = $derived(sort?.column === name || undefined)}
               <span
-                class={['cell', { numeric }]}
+                class={['cell', 'title', { numeric }]}
                 role="columnheader"
                 aria-colindex={rank + 2}
+                aria-sort={sorted && (sort?.descending ? 'descending' : 'ascending')}
                 style:width="{size}px"
-                title={name}
               >
-                <span>{name}</span>
+                <button
+                  class="sort"
+                  title={m.table_sort({ column: name })}
+                  onclick={() => onsort(name)}
+                >
+                  <span>{name}</span>
+                  {#if sorted}
+                    <Icon
+                      name={sort?.descending ? 'trier-decroissant' : 'trier-croissant'}
+                      size={16}
+                    />
+                  {/if}
+                </button>
+                <button
+                  class={['filter', { active: filtered.includes(name) }]}
+                  aria-label={m.filter_column({ column: name })}
+                  title={m.filter_column({ column: name })}
+                  aria-haspopup="dialog"
+                  aria-expanded={filtering === name}
+                  onclick={(event) => onfilter(name, event.currentTarget)}
+                >
+                  <Icon name="filtrer" size={16} />
+                </button>
                 <span
                   class="edge"
                   role="presentation"
@@ -218,12 +292,13 @@
                   {#each seen as { numeric, rank, size } (rank)}
                     {const value = $derived(row?.values[rank] ?? null)}
                     {const text = $derived(value === null ? '' : formatValue(value))}
+                    {const inside = $derived(size - PADDING - (numeric ? GUTTER : 0))}
                     <span
                       class={['cell', { numeric, mono: numeric }]}
                       role="gridcell"
                       aria-colindex={rank + 2}
                       style:width="{size}px"
-                      title={text.length > (size - PADDING) / LETTER ? text : undefined}
+                      title={text.length > inside / LETTER ? text : undefined}
                     >
                       <span>{text}</span>
                     </span>
@@ -239,7 +314,8 @@
 </div>
 
 {#if !rows.count}
-  <p class="empty">{m.table_none_seen()}</p>
+  <!-- Au milieu des rangées, quelle que soit la hauteur de ce qui précède la grille. -->
+  <p class="empty" style:bottom="calc({room / 2}px - 9px)">{empty}</p>
 {/if}
 
 <style>
@@ -321,7 +397,7 @@
     line-height: 28px;
   }
 
-  .cell > span:first-child {
+  .cell:not(.title) > span:first-child {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -330,6 +406,77 @@
 
   .numeric {
     text-align: right;
+  }
+
+  .numeric:not(.title) {
+    padding-right: calc(11px + var(--gutter));
+  }
+
+  .title {
+    display: flex;
+    align-items: center;
+    height: 29px;
+    padding: 0 5px 0 0;
+  }
+
+  .sort {
+    display: flex;
+    flex: 1;
+    gap: 2px;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+    padding: 0 0 0 11px;
+  }
+
+  /* Le nom d'une colonne de nombres reste au-dessus de leurs derniers chiffres. */
+  .numeric .sort {
+    justify-content: flex-end;
+    padding-right: 4px;
+  }
+
+  .sort > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sort > :global(svg) {
+    color: var(--couleur-accent-texte);
+  }
+
+  .title:hover {
+    background: var(--couleur-retrait);
+  }
+
+  .filter {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    color: var(--couleur-texte-2);
+    opacity: 0;
+  }
+
+  /* Il se montre sous la souris, au clavier, et tant que la colonne est filtrée. */
+  .title:hover .filter,
+  .filter:is(:focus-visible, .active, [aria-expanded='true']) {
+    opacity: 1;
+  }
+
+  .filter:is(:hover, [aria-expanded='true']) {
+    background: var(--couleur-surface);
+    color: var(--couleur-texte);
+  }
+
+  .filter.active {
+    background: var(--couleur-accent);
+    color: var(--couleur-sur-accent);
+  }
+
+  .title button:focus-visible {
+    outline-offset: -2px;
   }
 
   /* Bord à tirer, plus large que le trait qui le montre. */
@@ -360,9 +507,10 @@
 
   .empty {
     position: absolute;
-    inset: auto 16px 50%;
+    inset-inline: 16px;
     color: var(--couleur-texte-2);
     font-size: 13px;
+    line-height: 18px;
     text-align: center;
     pointer-events: none;
   }

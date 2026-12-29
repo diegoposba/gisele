@@ -2,19 +2,25 @@
 
 mod attributes;
 pub mod cache;
+mod column;
 mod dbf;
 pub mod fetch;
+mod filter;
 mod geojson;
 mod geopackage;
 pub mod loader;
+mod query;
 mod shapefile;
 pub mod vector;
 mod wkb;
 
 pub use attributes::{Attributes, Column, Field, Page, Value};
 pub use cache::TileCache;
+pub use column::{ColumnSummary, ColumnValues, Counted};
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
+pub use filter::{Filter, Rule, keep};
 pub use loader::{TileEvent, TileLoader};
+pub use query::{Query, QueryError};
 pub use shapefile::without_companions;
 pub use vector::{
     Contents, Dataset, EXTENSIONS, ReadError, Table, read_again, read_file, read_table,

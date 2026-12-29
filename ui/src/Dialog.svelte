@@ -7,12 +7,14 @@
     title: string;
     /** Un clic à côté ferme la fenêtre. */
     dismissable?: boolean;
+    /** Pour un contenu sur deux colonnes. */
+    wide?: boolean;
     onclose: () => void;
     children: Snippet;
     /** Boutons qui répondent à la question. */
     action?: Snippet;
   };
-  let { title, dismissable = true, onclose, children, action }: Props = $props();
+  let { title, dismissable = true, wide = false, onclose, children, action }: Props = $props();
   const id = $props.id();
 
   function show(dialog: HTMLDialogElement) {
@@ -34,6 +36,7 @@
 </script>
 
 <dialog
+  class={{ wide }}
   aria-labelledby={id}
   onkeydown={keydown}
   oncancel={(event) => {
@@ -63,6 +66,10 @@
     background: var(--couleur-surface);
     box-shadow: var(--ombre-panneau);
     color: inherit;
+  }
+
+  .wide {
+    width: 740px;
   }
 
   dialog::backdrop {

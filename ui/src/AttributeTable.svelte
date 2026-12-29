@@ -2,20 +2,23 @@
   // Table d'attributs de la couche choisie : entre les panneaux, en bas de la carte, ou en grand au
   // milieu de la fenêtre. C'est le même élément dans les deux cas : il garde sa place et ses rangées.
   import { listen } from '@tauri-apps/api/event';
-  import { untrack, type ComponentProps } from 'svelte';
+  import { tick, untrack, type ComponentProps } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { fly } from 'svelte/transition';
   import { chooseRow, describeFailure, feature, unselect } from './feature.svelte';
+  import FilterPanel from './FilterPanel.svelte';
+  import { clearFilters } from './filters';
   import Icon from './Icon.svelte';
-  import { describeContent, describeState, type Layer } from './layers';
+  import { describeContent, describeKept, describeState, isFiltered, type Layer } from './layers';
   import { PANEL_TOP, type Zone } from './map';
   import Menu from './Menu.svelte';
   import type { Group } from './menus';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
-  import { Rows, surveyRows } from './rows.svelte';
+  import QueryBar from './QueryBar.svelte';
+  import { surveyRows, type Rows } from './rows.svelte';
   import Segment from './Segment.svelte';
-  import { heightLimits, resize, table } from './table.svelte';
+  import { heightLimits, resize, sortBy, table } from './table.svelte';
   import TableGrid from './TableGrid.svelte';
 
   type Props = {
@@ -46,6 +49,8 @@
   let picker = $state<HTMLButtonElement>();
   /** Liste des couches ouverte : de quel côté du titre, avec quelle hauteur libre. */
   let picking = $state<{ up: boolean; room: number; focus?: 'current' } | null>(null);
+  /** Colonne dont le filtre est ouvert, et le bouton qui l'a ouvert. */
+  let filtering = $state.raw<{ column: string; opener: HTMLElement } | null>(null);
   let turn = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -55,6 +60,11 @@
   const reading = $derived(layer?.state);
   /** Le fichier a été relu : ses entités ont pu changer. */
   const edition = $derived(layer?.edition);
+  /** Entités que gardent ses filtres et sa requête. */
+  const kept = $derived(layer?.kept?.turn);
+  const sort = $derived(layer && table.sorts[layer.id]);
+  /** Le champ de requête se montre de lui-même quand la couche a une requête. */
+  const asking = $derived(!!layer && (table.asking[layer.id] ?? layer.query !== null));
   /** Une seule couche, déjà montrée : il n'y a rien à choisir. */
   const pickable = $derived(choices.some(({ items }) => items.some((item) => !item.checked)));
   const chosen = $derived(
@@ -62,8 +72,13 @@
   );
   const total = $derived.by(() => {
     if (layer?.state !== 'ready') return '';
-    if (!table.onlySeen || rows?.layer !== layer.id) return describeContent(null, layer.features);
-    const [seen, all] = [rows.count, layer.features].map((n) => n.toLocaleString(getLocale()));
+    const count = layer.kept?.count ?? layer.features;
+    if (!table.onlySeen || rows?.layer !== layer.id) {
+      return layer.kept
+        ? describeKept(count, layer.features)
+        : describeContent(null, layer.features);
+    }
+    const [seen, all] = [rows.count, count].map((n) => n.toLocaleString(getLocale()));
     return m.table_seen_count({ seen, all });
   });
 
@@ -75,10 +90,10 @@
       rows = null;
       return;
     }
-    const { id, features } = layer;
+    const { id } = layer;
     widths[id] ??= {};
-    const next = table.onlySeen ? await surveyRows(id) : new Rows(id, null, features);
-    if (mine !== turn || !next) return;
+    const next = await surveyRows(layer, table.onlySeen, sort);
+    if (mine !== turn) return;
     await next.need(0, 0);
     if (mine !== turn) return;
     // Une fois choisies, les largeurs ne changent plus quand la carte bouge.
@@ -94,8 +109,14 @@
   }
 
   $effect(() => {
-    void [layerId, reading, edition, table.onlySeen];
+    void [layerId, reading, edition, kept, sort, table.onlySeen];
     untrack(() => void refresh());
+  });
+
+  // Le filtre ouvert est celui d'une colonne de cette couche.
+  $effect(() => {
+    void [layerId, table.enlarged];
+    filtering = null;
   });
 
   // Tout ce qui change la partie visible de la carte ou de la couche.
@@ -158,6 +179,16 @@
     void chooseRow({ layer: rows.layer, feature }, zoom);
     // En grand, la table cacherait l'entité sur laquelle on vient de zoomer.
     if (zoom) table.enlarged = false;
+  }
+
+  async function ask(id: number) {
+    table.asking[id] = !asking;
+    await tick();
+    dialog?.querySelector<HTMLElement>('textarea')?.focus();
+  }
+
+  function filter(column: string, opener: HTMLElement) {
+    filtering = filtering?.column === column ? null : { column, opener };
   }
 
   function close() {
@@ -264,6 +295,9 @@
         {/if}
       </div>
       <span class="detail" role="status">{total}</span>
+      {#if layer && isFiltered(layer)}
+        <button class="clear" onclick={() => clearFilters(layer.id)}>{m.filters_clear()}</button>
+      {/if}
       <span class="space"></span>
       {#if layer}
         <Segment
@@ -276,6 +310,15 @@
           hint={m.table_scope_hint()}
           onchoose={(scope) => (table.onlySeen = scope === 'seen')}
         />
+        <button
+          class={['square', { active: layer.query !== null }]}
+          aria-label={m.query()}
+          aria-expanded={asking}
+          onclick={() => ask(layer.id)}
+        >
+          <Icon name="requete" />
+          <span class="tip" aria-hidden="true">{m.query()}</span>
+        </button>
       {/if}
       <button
         class="square"
@@ -292,6 +335,11 @@
         <span class="tip" aria-hidden="true">{m.close()}</span>
       </button>
     </header>
+    {#if layer && asking && rows?.layer === layer.id && rows.columns.length}
+      {#key layer.id}
+        <QueryBar {layer} columns={rows.columns} ceiling={table.enlarged ? MARGIN : PANEL_TOP} />
+      {/key}
+    {/if}
     {#if !layer}
       <p>{m.table_no_layer()}</p>
     {:else if layer.state !== 'ready'}
@@ -310,12 +358,31 @@
             widths={widths[layer.id]}
             {chosen}
             {found}
+            empty={table.onlySeen ? m.table_none_seen() : m.table_none_kept()}
+            {sort}
+            filtered={layer.filters.map(({ column }) => column)}
+            filtering={filtering?.column ?? null}
             onchoose={choose}
+            onsort={(column) => sortBy(layer.id, column)}
+            onfilter={filter}
           />
         {/key}
       {/if}
     {/if}
   </div>
+  {#if layer && filtering}
+    {#key filtering}
+      <FilterPanel
+        {layer}
+        {...filtering}
+        ceiling={table.enlarged ? MARGIN : undefined}
+        onclose={(refocus) => {
+          if (refocus) filtering?.opener.focus();
+          filtering = null;
+        }}
+      />
+    {/key}
+  {/if}
 </dialog>
 
 <style>
@@ -329,6 +396,8 @@
 
   /* On voit encore un peu la carte tout autour. */
   .enlarged {
+    --side: 22px;
+
     inset: 0;
     width: calc(100vw - 112px);
     max-width: none;
@@ -443,6 +512,19 @@
     flex: 1;
   }
 
+  .clear {
+    flex: none;
+    padding: 4px 6px 0;
+    color: var(--couleur-accent-texte);
+    font-size: 13px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+
+  .clear:hover {
+    text-decoration: underline;
+  }
+
   .square {
     position: relative;
     display: grid;
@@ -452,8 +534,14 @@
     height: 32px;
   }
 
-  .square:hover {
+  .square:is(:hover, [aria-expanded='true']) {
     background: var(--couleur-retrait);
+  }
+
+  /* Une requête choisit les entités, que son champ soit montré ou non. */
+  .square.active {
+    background: var(--couleur-accent);
+    color: var(--couleur-sur-accent);
   }
 
   .square + .square {
@@ -463,6 +551,11 @@
   .tip {
     top: calc(100% + 4px);
     right: 0;
+  }
+
+  /* Elle cacherait les boutons du champ que l'on vient de montrer. */
+  .square[aria-expanded='true'] .tip {
+    visibility: hidden;
   }
 
   p {

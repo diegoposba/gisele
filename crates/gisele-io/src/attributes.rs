@@ -1,12 +1,16 @@
 //! Attributs des entités d'une couche. Ceux d'un GeoJSON restent en mémoire ; les autres sont
 //! relus dans le fichier au moment où on les demande, pour ne pas ralentir son ouverture.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
 
 use ::geojson::JsonObject;
-use serde::Serialize;
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use crate::column::{Builder, ColumnValues};
 use crate::dbf::Dbf;
 use crate::geopackage::Rows;
 use crate::vector::ReadError;
@@ -38,8 +42,8 @@ pub struct Page {
     pub rows: Vec<Vec<Value>>,
 }
 
-/// L'interface reçoit la valeur seule, sans son type.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// L'interface et le projet reçoivent la valeur seule, sans son type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
     Empty,
@@ -117,6 +121,21 @@ impl Attributes {
             Self::Rows(rows) => rows.page(features),
         }
     }
+
+    /// Colonnes de la table.
+    pub fn columns(&self) -> Result<Vec<Column>, ReadError> {
+        Ok(self.page(&[])?.columns)
+    }
+
+    /// Une colonne entière. `features` : nombre d'entités de la couche. `None` : elle n'existe pas.
+    pub fn column(&self, name: &str, features: usize) -> Result<Option<ColumnValues>, ReadError> {
+        match self {
+            Self::None => Ok(None),
+            Self::Stored(stored) => stored.column(name, features),
+            Self::Dbf(dbf) => dbf.column(name, features),
+            Self::Rows(rows) => rows.column(name, features),
+        }
+    }
 }
 
 /// Attributs gardés en mémoire, tels qu'ils s'écrivent dans un GeoJSON : bien plus compact qu'une
@@ -180,16 +199,74 @@ impl Stored {
         })
     }
 
-    fn read(&self, feature: usize) -> Result<Vec<(String, Value)>, ReadError> {
+    fn column(&self, name: &str, features: usize) -> Result<Option<ColumnValues>, ReadError> {
+        let Some(rank) = self.ranks.get(name) else {
+            return Ok(None);
+        };
+        let mut builder = Builder::default();
+        for feature in 0..self.ends.len() {
+            let written = self.written(feature)?;
+            let value = if written.is_empty() {
+                Value::Empty
+            } else {
+                let mut content = serde_json::Deserializer::from_slice(written);
+                Pick(name)
+                    .deserialize(&mut content)
+                    .map_err(|_| ReadError::Content)?
+            };
+            let code = builder.code(&value);
+            builder.push(code);
+        }
+        let numeric = self.names[*rank].1 == Some(true);
+        Ok(Some(builder.finish(numeric, features)))
+    }
+
+    /// Champs d'une entité, tels qu'ils sont écrits. Rien si elle n'en a pas.
+    fn written(&self, feature: usize) -> Result<&[u8], ReadError> {
         let end = *self.ends.get(feature).ok_or(ReadError::Content)?;
         let start = feature.checked_sub(1).map_or(0, |last| self.ends[last]);
-        if start == end {
+        Ok(&self.bytes[start..end])
+    }
+
+    fn read(&self, feature: usize) -> Result<Vec<(String, Value)>, ReadError> {
+        let written = self.written(feature)?;
+        if written.is_empty() {
             return Ok(Vec::new());
         }
-        let fields: JsonObject =
-            serde_json::from_slice(&self.bytes[start..end]).map_err(|_| ReadError::Content)?;
+        let fields: JsonObject = serde_json::from_slice(written).map_err(|_| ReadError::Content)?;
         let fields = fields.into_iter();
         Ok(fields.map(|(name, v)| (name, Value::json(v))).collect())
+    }
+}
+
+/// Lit un seul champ d'une entité et passe les autres sans les décoder.
+struct Pick<'a>(&'a str);
+
+impl<'de> DeserializeSeed<'de> for Pick<'_> {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, content: D) -> Result<Value, D::Error> {
+        content.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Pick<'_> {
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("les champs d'une entité")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut fields: M) -> Result<Value, M::Error> {
+        let mut found = Value::Empty;
+        while let Some(name) = fields.next_key::<Cow<str>>()? {
+            if name == self.0 {
+                found = Value::json(fields.next_value()?);
+            } else {
+                fields.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -260,6 +337,15 @@ mod tests {
             ]
         );
         assert_eq!(attributes.page(&[]).unwrap().columns.len(), 3);
+        // Une colonne entière dit la même chose que les lignes.
+        let rows = attributes.page(&[0, 1, 2, 3]).unwrap().rows;
+        for (rank, (name, numeric)) in columns.iter().enumerate() {
+            let column = attributes.column(name, 4).unwrap().unwrap();
+            assert_eq!(column.numeric, *numeric);
+            assert!((0..4).all(|f| *column.value(f) == rows[f][rank]), "{name}");
+        }
+        assert_eq!(attributes.column("absent", 4), Ok(None));
+        assert_eq!(Attributes::None.column("nom", 4), Ok(None));
         // La fiche, elle, ne montre que les champs de l'entité.
         assert_eq!(attributes.read(3).unwrap().len(), 1);
         assert_eq!(attributes.page(&[4]), Err(ReadError::Content));

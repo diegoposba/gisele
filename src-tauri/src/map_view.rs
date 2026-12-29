@@ -960,7 +960,7 @@ mod tests {
     use gisele_core::layer::VectorData;
 
     fn mesh(data: &VectorData, projection: Projection) -> LayerMesh {
-        LayerMesh::new(data, &Placer::new(Crs::WGS_84, projection)).unwrap()
+        LayerMesh::new(data, None, &Placer::new(Crs::WGS_84, projection)).unwrap()
     }
 
     #[test]

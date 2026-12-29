@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { SvelteMap } from 'svelte/reactivity';
 import { formatValue, type Value } from './feature.svelte';
+import type { Layer } from './layers';
 import { visibleZones } from './map';
 
 /** Mêmes champs que `Column`, dans crates/gisele-io/src/attributes.rs. */
@@ -11,14 +12,19 @@ export type Column = { name: string; numeric: boolean };
 /** Mêmes champs que `Row`, dans src-tauri/src/table.rs. `feature` : rang dans la couche. */
 export type Row = { feature: number; values: Value[] };
 
-/** Mêmes champs que `Survey`, au même endroit. */
-type Survey = { turn: number; count: number };
+/** Mêmes champs que `Sort` et `Survey`, au même endroit. */
+export type Sort = { column: string; descending: boolean };
+type Survey = { turn: number | null; count: number };
 
 /** Rangées lues à la fois, et nombre de paquets gardés. */
 const BLOCK = 100;
 const KEPT = 40;
 /** Marges d'une cellule, et largeurs possibles d'une colonne, en pixels. */
 export const PADDING = 22;
+/** En plus, à droite des nombres : leur titre laisse là une place au bouton du filtre. */
+export const GUTTER = 18;
+/** Place prise dans un titre par le bouton du filtre et la flèche du tri. */
+const TOOLS = 36;
 export const NARROWEST = 52;
 export const WIDEST = 900;
 
@@ -41,9 +47,11 @@ export function textWidth(text: string, kind: 'head' | 'text' | 'mono'): number 
 
 export class Rows {
   readonly layer: number;
-  /** Relevé des entités visibles. `null` : toute la couche. */
+  /** Relevé de ses rangées. `null` : toute la couche, dans l'ordre du fichier. */
   readonly turn: number | null;
   readonly count: number;
+  /** Change quand les rangées sont rangées ou filtrées autrement. */
+  readonly order: string;
   columns = $state.raw<Column[]>([]);
   /** Pourquoi les rangées manquent. */
   error = $state<string | null>(null);
@@ -51,10 +59,11 @@ export class Rows {
   #wanted: number[] = [];
   #reading = false;
 
-  constructor(layer: number, turn: number | null, count: number) {
+  constructor(layer: number, { turn, count }: Survey, order: string) {
     this.layer = layer;
     this.turn = turn;
     this.count = count;
+    this.order = order;
   }
 
   /** `undefined` : elle n'est pas encore lue. */
@@ -83,7 +92,11 @@ export class Rows {
       const text = value === null ? '' : formatValue(value);
       if (text.length > longest.length) longest = text;
     }
-    const wanted = Math.max(textWidth(name, 'head'), textWidth(longest, numeric ? 'mono' : 'text'));
+    const head = textWidth(name, 'head') + TOOLS;
+    const wanted = Math.max(
+      head,
+      numeric ? textWidth(longest, 'mono') + GUTTER : textWidth(longest, 'text'),
+    );
     // Un autre texte aussi long peut avoir des lettres un peu plus larges.
     return Math.round(Math.max(NARROWEST, Math.min(wanted * 1.04 + PADDING, WIDEST)));
   }
@@ -126,9 +139,20 @@ export class Rows {
   }
 }
 
-/** Relève les entités qui se voient sur la carte. `null` : la carte ne répond pas. */
-export async function surveyRows(layer: number): Promise<Rows | null> {
-  const zones = visibleZones();
-  const survey = await invoke<Survey | null>('survey_features', { layer, zones });
-  return survey && new Rows(layer, survey.turn, survey.count);
+/** Relève les rangées de la table d'une couche. `seen` : seulement ce qui se voit sur la carte. */
+export async function surveyRows(
+  { id, kept }: Layer,
+  seen: boolean,
+  sort: Sort | undefined,
+): Promise<Rows> {
+  const zones = seen ? visibleZones() : null;
+  const order = JSON.stringify([kept?.turn, sort]);
+  try {
+    const survey = await invoke<Survey>('survey_features', { layer: id, zones, sort });
+    return new Rows(id, survey, order);
+  } catch (code) {
+    const rows = new Rows(id, { turn: null, count: 0 }, order);
+    rows.error = String(code);
+    return rows;
+  }
 }

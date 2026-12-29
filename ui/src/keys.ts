@@ -17,6 +17,7 @@ export const REFRESH_KEY = mac ? keyName('R') : 'F5';
 
 /** Un texte en cours de saisie a sa propre histoire. */
 function isWriting({ target }: KeyboardEvent): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
   return (
     target instanceof HTMLInputElement && !['range', 'checkbox', 'radio'].includes(target.type)
   );

@@ -304,3 +304,34 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Qui avait gardé le thème « Système » passe en clair.
   - L'historique (`history.rs`) garde la liste d'avant chaque action, sans les données. Annuler le retrait d'une couche relit donc son fichier : quelques secondes pour 690 000 parcelles, mais la mémoire est rendue dès le retrait. Une copie encore sur la carte évite cette lecture.
   - Rafraîchir relit tout, même ce qui n'a pas changé : un Shapefile est fait de plusieurs fichiers, et leur date ne suffit pas à savoir lequel a bougé.
+
+## D028. Types de représentation (validée, 2026-12-28)
+- **Contexte** : M3 donne un aspect à chaque entité. Il faut savoir quels types proposer, et où, avant de construire la base commune.
+- **Options** : quelques types pour toutes les couches, ou une liste propre à chaque géométrie.
+- **Décision** de Diego : on choisit le type en haut du panneau Symbologie, parmi ceux qui conviennent à la couche.
+  - Points : Simple, Catégories, Choroplèthe, Taille, Heatmap, H3.
+  - Lignes : Simple, Catégories, Choroplèthe, Taille.
+  - Polygones : Simple, Catégories, Choroplèthe simple ou bivariée, Taille. Pour la taille, Gisèle place elle-même un cercle au centre de chaque polygone.
+  - Catégories et choroplèthes proposent des palettes adaptées à leur type.
+  - Une choroplèthe demande le nombre de classes et la méthode : continue, Jenks, quantiles, intervalles égaux, manuelle, etc.
+- **Conséquences** : M3 passe de dix à douze étapes (`docs/M3.md`), la bivariée et H3 étant nouvelles. Des palettes sont à créer, dont des grilles pour la bivariée. H3 demandera sans doute une bibliothèque de plus.
+
+## D029. Tri, filtres et requête de la table (validée, 2026-12-29)
+- **Contexte** : les attributs d'un Shapefile ou d'un GeoPackage restent dans le fichier (D024). Trier ou filtrer demande de connaître une colonne entière, et la carte doit montrer la même chose que la table.
+- **Options** pour la carte : refaire le dessin avec les entités gardées, ou laisser la carte graphique les trier, ce qui arrive en M3.3.
+- **Décision** :
+  - Une colonne se lit en entier à la demande, et chaque valeur n'est gardée qu'une fois : les 286 communes du fichier tiennent en 286 textes et un numéro par parcelle. Les huit dernières colonnes lues restent en mémoire.
+  - Le tri ne concerne que la table et ne s'enregistre pas. Les cases vides restent à la fin dans les deux sens, comme ce qui n'est pas un nombre dans une colonne de nombres. Une valeur se montre telle qu'elle est dans le fichier, même mal formée, comme le « . » écrit à la place d'une contenance dans certaines parcelles : Gisèle ne devine pas ce qu'elle veut dire, et la corriger viendra avec la modification des champs (M4.5). Choix de Diego.
+  - Un filtre par colonne : des valeurs à garder ou à écarter, ou un minimum et un maximum, avec un choix pour les cases vides. Les filtres s'ajoutent. Ils s'annulent, s'enregistrent dans le projet et se réappliquent avec Rafraîchir.
+  - Les valeurs d'un filtre arrivent par 200, au fil du défilement, et seules les lignes visibles sont dessinées. Ajouter les lignes sans cela prenait 0,2 s de plus par page à 10 000 lignes ; ainsi, 2 ms, même à 30 000. Rust s'arrête dès qu'il a une page : 3 ms pour 690 890 valeurs différentes, 3 à 36 ms avec une recherche, contre 260 ms avant.
+  - La carte est redessinée avec les seules entités gardées. La table change tout de suite, la carte suit, et un filtre modifié entre-temps remplace le précédent. Choix de Diego.
+  - Une entité écartée ne répond plus au clic, ne compte plus dans « Visibles », et « Zoomer sur la couche » cadre ce qui reste.
+  - Si une colonne filtrée disparaît du fichier, son filtre est laissé de côté, avec un message.
+  - La requête parle la langue de QGIS, en mots anglais seulement ; ses règles sont dans `docs/M3.md`. Choix de Diego. Elle s'ajoute aux filtres, s'annule, s'enregistre et se réapplique comme eux, et « Effacer les filtres » la retire aussi.
+  - Une requête mal écrite ne change rien à la couche : Rust renvoie un code et la place du mot en cause, que l'interface souligne et explique. Une requête devenue impossible, parce qu'une colonne a disparu, est laissée de côté avec un message.
+  - Une condition qui ne dépend que d'une colonne est calculée une fois par valeur différente, pas une fois par entité. Sur les 690 890 parcelles : 8 à 50 ms pour une comparaison sur une commune ou une contenance, 120 ms pour un calcul entre deux colonnes, 110 à 600 ms pour un `like` sur les identifiants, tous différents.
+  - Le champ de requête est un simple champ de texte posé sur le même texte en couleurs, sans éditeur de code tout fait, trop gros pour une ligne. L'interface a son propre découpage du texte, pour les couleurs et les propositions seulement : c'est toujours Rust qui lit la requête.
+  - Aucune bibliothèque de plus.
+- **Conséquences** :
+  - Le projet garde la version 1 : les filtres et la requête sont des rubriques facultatives. Une Gisèle plus ancienne ouvre le projet sans eux.
+  - Une colonne où tout est différent, comme un identifiant, coûte plus cher : 1,5 s au premier tri de 690 890 parcelles, contre 0,1 s pour une contenance.
