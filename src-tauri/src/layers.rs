@@ -1,4 +1,5 @@
 //! Couches ouvertes par l'utilisateur : lecture hors du fil de rendu, et liste pour l'interface.
+//! Un tableau CSV est une couche sans géométrie : il se lit, se range et se filtre comme une autre.
 
 use std::ffi::OsStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -15,8 +16,8 @@ use gisele_core::pick::PickIndex;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{
-    Attributes, Contents, Dataset, EXTENSIONS, ReadError, Rule, Table, read_again, read_file,
-    read_table, without_companions,
+    Attributes, Contents, CsvSettings, Dataset, EXTENSIONS, ReadError, Rule, Table, read_again,
+    read_file, read_table, without_companions,
 };
 use gisele_render::LayerMesh;
 use serde::ser::SerializeStruct;
@@ -48,6 +49,8 @@ pub struct Source {
     pub path: PathBuf,
     /// Nom de la couche dans son fichier, si ce format permet d'en réunir plusieurs.
     pub table: Option<String>,
+    /// Ce que l'utilisateur a corrigé dans la lecture d'un CSV.
+    pub csv: CsvSettings,
 }
 
 /// L'interface n'a besoin que des noms du fichier et de son dossier.
@@ -88,7 +91,8 @@ pub struct LayerInfo {
     pub style: LayerStyle,
     /// Aspect à l'ouverture du fichier, pour y revenir.
     pub first_style: LayerStyle,
-    pub kind: GeometryKind,
+    /// `None` : un tableau, sans géométrie.
+    pub kind: Option<GeometryKind>,
     pub features: usize,
     pub visible: bool,
     /// En pour cent.
@@ -218,9 +222,18 @@ impl LayerInfo {
     fn drawn_from(&mut self, mesh: &LayerMesh, kept: Option<Arc<Kept>>) {
         // Des filtres qui ne gardent rien ne disent rien de sa place.
         let empty = filters::features(&kept).is_some_and(<[u32]>::is_empty);
-        self.off_map = mesh.bounds.is_none() && !empty;
+        self.off_map = self.kind.is_some() && mesh.bounds.is_none() && !empty;
         self.index = mesh.index.clone();
         self.shown = kept;
+    }
+
+    /// Oublie ce que son fichier a donné. La carte doit alors la retirer.
+    pub fn empty(&mut self) {
+        self.features = 0;
+        (self.kept, self.shown) = (None, None);
+        self.data = Arc::default();
+        self.attributes = Arc::default();
+        self.index = Arc::default();
     }
 }
 
@@ -238,14 +251,22 @@ impl LayerList {
             };
             if gone && layer.is_drawn() {
                 erased.push(layer.id);
-                layer.features = 0;
-                (layer.kept, layer.shown) = (None, None);
-                layer.data = Arc::default();
-                layer.attributes = Arc::default();
-                layer.index = Arc::default();
+                layer.empty();
             }
         }
         erased
+    }
+
+    /// Change la façon de lire un tableau, qui attend alors son fichier. Faux : rien n'a changé.
+    pub fn set_csv(&mut self, id: u32, settings: CsvSettings) -> bool {
+        let mut layers = self.layers.iter_mut();
+        let layer = layers.find(|layer| layer.id == id && layer.source.csv != settings);
+        layer.is_some_and(|layer| {
+            layer.source.csv = settings;
+            layer.state = LayerState::Loading;
+            layer.empty();
+            true
+        })
     }
 }
 
@@ -662,12 +683,17 @@ fn receive(job: &Job, path: PathBuf, file: String, name: String, dataset: Datase
         source: Source {
             path,
             table: dataset.table,
+            csv: CsvSettings::default(),
         },
         declared: dataset.crs.map(Crs::code),
         data: Arc::new(dataset.data),
         attributes: dataset.attributes,
     };
-    match dataset.crs {
+    // Un tableau n'a pas de coordonnées à placer.
+    let crs = dataset
+        .crs
+        .or(read.data.kind().is_none().then_some(Crs::WGS_84));
+    match crs {
         Some(crs) => add(job, read, crs),
         None => {
             job.change(|list| list.unplaced.push(read));
@@ -874,7 +900,7 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
         ..
     } = file;
     let style = LayerStyle::new(COLORS[id as usize % COLORS.len()]);
-    let kind = data.kind()?;
+    let kind = data.kind();
     job.act(Some(Series::Opening(job.id)), |list| {
         list.layers.push(LayerInfo {
             id,
@@ -891,7 +917,7 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             crs: crs.code(),
             declared,
             edition: 0,
-            off_map: mesh.bounds.is_none(),
+            off_map: kind.is_some() && mesh.bounds.is_none(),
             sieve: Sieve::default(),
             kept: None,
             shown: None,
@@ -1006,7 +1032,7 @@ struct Content {
 
 impl Content {
     fn read(source: &Source) -> Result<Self, &'static str> {
-        let dataset = guard(|| read_again(&source.path, source.table.as_deref()))?;
+        let dataset = guard(|| read_again(&source.path, source.table.as_deref(), &source.csv))?;
         Ok(Self {
             data: Arc::new(dataset.data),
             attributes: dataset.attributes,
@@ -1055,7 +1081,7 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
     }
     let known = layers.iter().find(|layer| !again && layer.is_drawn());
     let content = known.map_or_else(|| Content::read(source), |known| Ok(Content::of(known)))?;
-    let kind = content.data.kind().ok_or("empty")?;
+    let kind = content.data.kind();
     let concerned = |layer: &LayerInfo| layer.source == *source && content.is_new(layer);
     // Les copies d'une couche partagent tout, sauf si leur système de coordonnées diffère.
     loop {
@@ -1110,6 +1136,16 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
     }
 }
 
+/// Change la façon de lire un tableau, qui est relu aussitôt.
+pub fn set_csv(app: AppHandle, id: u32, settings: CsvSettings) {
+    let layers = app.state::<Layers>();
+    let changed = layers.act(&app, None, |list| list.set_csv(id, settings));
+    if changed {
+        app.state::<MapView>().send(Message::RemoveLayer(id));
+        load(app.clone());
+    }
+}
+
 /// Indique le nouvel emplacement d'un fichier de projet, et cherche les autres au même endroit.
 pub fn relocate(app: AppHandle, id: u32, new: &Path) {
     let layers = app.state::<Layers>();
@@ -1156,11 +1192,11 @@ pub mod tests {
             state: LayerState::Ready,
             source: Source {
                 path: Path::new("données").join(format!("{name}.shp")),
-                table: None,
+                ..Source::default()
             },
             style: LayerStyle::new(COLORS[0]),
             first_style: LayerStyle::new(COLORS[0]),
-            kind: GeometryKind::Polygons,
+            kind: Some(GeometryKind::Polygons),
             features: 151,
             visible: true,
             opacity: 100,
@@ -1271,6 +1307,37 @@ pub mod tests {
     }
 
     /// L'interface lit ces champs par leur nom : ce test fige le contrat.
+    #[test]
+    fn a_table_is_a_layer_without_geometry() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = Source {
+            path: folder.path().join("population.csv"),
+            ..Source::default()
+        };
+        std::fs::write(&source.path, "code;habitants\n01004;14035\n01005;1761\n").unwrap();
+        let content = Content::read(&source).unwrap();
+        assert_eq!((content.data.kind(), content.data.features), (None, 2));
+        let mut list = list(&["population"]);
+        let layer = &mut list.layers[0];
+        layer.source = source;
+        (layer.kind, layer.data) = (None, content.data);
+        let mesh = prepare(&layer.data, None, Crs::WGS_84, Projection::default()).unwrap();
+        layer.drawn_from(&mesh, None);
+        assert!(!layer.off_map, "rien ne manque sur la carte");
+
+        // Lu autrement, il attend son fichier, une seule fois.
+        let tab = CsvSettings {
+            separator: Some(gisele_io::Separator::Tab),
+            ..CsvSettings::default()
+        };
+        assert!(list.set_csv(0, tab.clone()));
+        let layer = &list.layers[0];
+        assert_eq!((layer.state, layer.features), (LayerState::Loading, 0));
+        let columns = Content::read(&layer.source).unwrap().attributes.columns();
+        assert_eq!(columns.unwrap().len(), 1);
+        assert!(!list.set_csv(0, tab));
+    }
+
     #[test]
     fn the_list_matches_what_the_interface_reads() {
         let list = LayerList {

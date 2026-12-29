@@ -1,6 +1,7 @@
 // Pas de console derrière la fenêtre dans la version livrée sous Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod csv;
 mod filters;
 mod groups;
 mod history;
@@ -14,12 +15,13 @@ mod table;
 
 use std::path::PathBuf;
 
+use csv::Preview;
 use filters::Refusal;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::{ColumnSummary, Field, Rule};
+use gisele_io::{ColumnSummary, CsvSettings, Field, Rule};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
@@ -375,6 +377,22 @@ fn open_tables(id: u32, ranks: Vec<usize>, app: AppHandle) {
     layers::open_tables(app, id, &ranks);
 }
 
+/// Début d'un tableau CSV, lu avec ces réglages, ou un code d'erreur. Sans réglages : les siens.
+#[tauri::command(async)]
+fn csv_preview(
+    id: u32,
+    settings: Option<CsvSettings>,
+    layers: tauri::State<'_, Layers>,
+) -> Result<Preview, &'static str> {
+    csv::preview(&layers.layer(id).ok_or("content")?, settings)
+}
+
+/// Change la façon de lire un tableau CSV.
+#[tauri::command]
+fn set_csv(id: u32, settings: CsvSettings, app: AppHandle) {
+    layers::set_csv(app, id, settings);
+}
+
 /// Hors du fil principal : une grande couche demande de parcourir toutes ses positions.
 #[tauri::command(async)]
 fn crs_hints(id: u32, layers: tauri::State<'_, Layers>) -> CrsHints {
@@ -637,6 +655,8 @@ fn main() {
             set_layer_crs,
             place_file,
             open_tables,
+            csv_preview,
+            set_csv,
             crs_hints,
             search_crs,
             project_info,

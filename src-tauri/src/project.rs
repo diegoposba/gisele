@@ -10,7 +10,7 @@ use gisele_core::camera::View;
 use gisele_core::layer::GeometryKind;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::Filter;
+use gisele_io::{CsvSettings, Filter};
 use serde::{Deserialize, Serialize};
 
 use crate::filters::Sieve;
@@ -22,7 +22,9 @@ pub const EXTENSION: &str = "gisele";
 /// Version du format. Elle n'augmente que si un Gisèle plus ancien se tromperait en lisant le
 /// fichier. Une rubrique ajoutée doit rester facultative (`#[serde(default)]`), pour que les
 /// projets déjà enregistrés s'ouvrent toujours.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Suffit à un projet sans tableau.
+const WITHOUT_TABLE: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,8 +60,8 @@ struct SavedLayer {
     /// Nom de la couche dans son fichier. Voir [`Source::table`].
     table: Option<String>,
     crs: u16,
-    /// Pour présenter la couche même si son fichier manque.
-    kind: GeometryKind,
+    /// Pour présenter la couche même si son fichier manque. `None` : un tableau, sans géométrie.
+    kind: Option<GeometryKind>,
     /// Rang de son groupe dans la liste.
     group: Option<usize>,
     visible: bool,
@@ -71,6 +73,8 @@ struct SavedLayer {
     filters: Vec<Filter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     query: Option<String>,
+    #[serde(default, skip_serializing_if = "CsvSettings::is_empty")]
+    csv: CsvSettings,
 }
 
 /// Emplacement d'un fichier. Le premier suit un projet déplacé avec ses données, le second un
@@ -149,6 +153,7 @@ impl Project {
             first_color: layer.first_style.color,
             filters: layer.sieve.filters.clone(),
             query: layer.sieve.query.clone(),
+            csv: layer.source.csv.clone(),
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
             name: group.name.clone(),
@@ -156,7 +161,11 @@ impl Project {
             open: group.open,
         });
         Self {
-            version: VERSION,
+            version: if list.layers.iter().any(|layer| layer.kind.is_none()) {
+                VERSION
+            } else {
+                WITHOUT_TABLE
+            },
             map: MapSettings {
                 basemap: list.basemap,
                 crs: list.wanted.code(),
@@ -219,6 +228,7 @@ impl Project {
                 source: Source {
                     path,
                     table: layer.table,
+                    csv: layer.csv,
                 },
                 style: layer.style.settled(),
                 first_style: LayerStyle::new(layer.first_color),
@@ -302,7 +312,7 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use gisele_io::Rule;
+    use gisele_io::{Kind, Rule};
 
     use super::*;
     use crate::layers::tests::list;
@@ -460,13 +470,36 @@ mod tests {
     }
 
     #[test]
+    fn a_table_is_saved_with_its_settings() {
+        let mut before = list(&["communes", "population"]);
+        assert_eq!(Project::new(&before, None, None).version, WITHOUT_TABLE);
+        let settings = CsvSettings {
+            kinds: [("code".into(), Kind::Text)].into(),
+            ..CsvSettings::default()
+        };
+        before.layers[1].kind = None;
+        before.layers[1].source.csv = settings.clone();
+        let saved = Project::new(&before, None, None);
+        assert_eq!(saved.version, VERSION);
+        let text = serde_json::to_string(&saved).unwrap();
+        assert_eq!(
+            text.matches(r#""csv":{"kinds":{"code":"text"}}"#).count(),
+            1
+        );
+        let after = open(Project::parse(&text).unwrap(), Path::new("."));
+        assert_eq!(after.layers[1].kind, None);
+        assert_eq!(after.layers[1].source.csv, settings);
+        assert!(after.layers[0].source.csv.is_empty());
+    }
+
+    #[test]
     fn a_damaged_project_is_refused() {
         let error = |text: &str| Project::parse(text).unwrap_err();
         assert_eq!(error(""), "project_content");
         assert_eq!(error("{}"), "project_content");
         assert_eq!(error(&FIRST[..400]), "project_content");
         assert_eq!(
-            error(&FIRST.replace("\"kind\"", "\"autre\"")),
+            error(&FIRST.replace("\"visible\"", "\"autre\"")),
             "project_content"
         );
         assert_eq!(error(r#"{"version": 99, "autre": 1}"#), "project_newer");
