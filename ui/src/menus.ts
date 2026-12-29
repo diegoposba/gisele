@@ -7,6 +7,8 @@ import {
   chooseLayers,
   isFiltered,
   isLost,
+  isPlaced,
+  isTable,
   joinGroup,
   moveLayer,
   redo,
@@ -79,6 +81,8 @@ export type Context = {
   openTable: (layer: Layer) => void;
   chooseMapCrs: () => void;
   chooseLayerCrs: (layer: Layer) => void;
+  /** Réglages d'un tableau CSV. */
+  chooseCsv: (layer: Layer) => void;
 };
 
 function later(text: string, icon?: string) {
@@ -144,13 +148,13 @@ export function mainMenus(context: Context): MenuContent[] {
           items: [
             {
               text: m.view_all_layers(),
-              run: layers.some(({ offMap }) => !offMap)
-                ? () => showLayers(layers.map(({ id }) => id))
-                : undefined,
+              run: layers.some(isPlaced) ? () => showLayers(layers.map(({ id }) => id)) : undefined,
             },
             {
               text: m.view_selected_layer(),
-              run: onLayer(selected?.offMap ? undefined : selected, ({ id }) => showLayers([id])),
+              run: onLayer(selected && isPlaced(selected) ? selected : undefined, ({ id }) =>
+                showLayers([id]),
+              ),
             },
           ],
         },
@@ -169,7 +173,7 @@ export function mainMenus(context: Context): MenuContent[] {
             {
               text: m.layer_crs_menu(),
               run: onLayer(
-                selected?.state === 'ready' ? selected : undefined,
+                selected?.state === 'ready' && !isTable(selected) ? selected : undefined,
                 context.chooseLayerCrs,
               ),
             },
@@ -231,7 +235,7 @@ function grouping(layer: Layer, { layers, groups, wrap }: Context): Item[] {
 /** Menu du clic droit sur un groupe. */
 export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group[] {
   const inside = layers.filter((layer) => layer.group === group.id);
-  const placed = inside.some(({ offMap }) => !offMap);
+  const placed = inside.some(isPlaced);
   return [
     {
       items: [
@@ -259,7 +263,8 @@ export function layerChoices(
 ): Group[] {
   const choices: Group[] = [];
   let current: number | null | undefined;
-  for (const { id, name, style, group } of layers.toReversed()) {
+  for (const layer of layers.toReversed()) {
+    const { id, name, style, group } = layer;
     if (group !== current) {
       choices.push({ title: groups.find((g) => g.id === group)?.name, items: [] });
       current = group;
@@ -267,7 +272,7 @@ export function layerChoices(
     const checked = id === selected?.id;
     choices[choices.length - 1].items.push({
       text: name,
-      color: style.color,
+      color: isTable(layer) ? undefined : style.color,
       checked,
       run: () => choose(id),
     });
@@ -277,27 +282,41 @@ export function layerChoices(
 
 /** Menu du clic droit sur une couche. */
 export function layerMenu(layer: Layer, context: Context): Group[] {
-  const { duplicate, rename, openStyle, openTable, chooseLayerCrs } = context;
+  const { duplicate, rename, openStyle, openTable, chooseLayerCrs, chooseCsv } = context;
   const { id, source, state } = layer;
   const locate = { text: m.layer_locate(), run: () => locateFile(id, source.file) };
+  const ready = state === 'ready';
+  const table = [
+    { text: m.layer_table(), run: () => openTable(layer) },
+    ...(isFiltered(layer) ? [{ text: m.filters_clear(), run: () => clearFilters(layer.id) }] : []),
+  ];
+  const about: Group[] = isTable(layer)
+    ? [
+        {
+          items: [
+            ...table,
+            { text: m.csv_menu(), run: ready ? () => chooseCsv(layer) : undefined },
+          ],
+        },
+      ]
+    : [
+        {
+          items: [
+            { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
+            visibility(layer),
+          ],
+        },
+        {
+          items: [
+            { text: m.layer_style(), run: () => openStyle(layer) },
+            ...table,
+            { text: m.layer_crs(), run: ready ? () => chooseLayerCrs(layer) : undefined },
+          ],
+        },
+      ];
   return [
     ...(isLost(layer) ? [{ items: [locate] }] : []),
-    {
-      items: [
-        { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
-        visibility(layer),
-      ],
-    },
-    {
-      items: [
-        { text: m.layer_style(), run: () => openStyle(layer) },
-        { text: m.layer_table(), run: () => openTable(layer) },
-        ...(isFiltered(layer)
-          ? [{ text: m.filters_clear(), run: () => clearFilters(layer.id) }]
-          : []),
-        { text: m.layer_crs(), run: state === 'ready' ? () => chooseLayerCrs(layer) : undefined },
-      ],
-    },
+    ...about,
     {
       items: [
         { text: m.layer_rename(), run: () => rename(layer.id) },

@@ -75,6 +75,8 @@ export function sectionsFor(kind: Layer['kind']): Section[] {
           fields: [pointSize, color('ring', m.style_outline()), ringWidth],
         },
       ];
+    case null:
+      return [];
   }
 }
 

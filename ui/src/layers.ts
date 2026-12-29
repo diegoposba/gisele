@@ -18,7 +18,8 @@ export type Layer = {
   style: LayerStyle;
   /** Aspect à l'ouverture du fichier. */
   firstStyle: LayerStyle;
-  kind: 'points' | 'lines' | 'polygons' | 'mixed';
+  /** `null` : un tableau, sans géométrie. */
+  kind: 'points' | 'lines' | 'polygons' | 'mixed' | null;
   features: number;
   visible: boolean;
   /** En pour cent. */
@@ -60,7 +61,7 @@ export type LayerList = {
 export type FileChoice = {
   id: number;
   file: string;
-  tables: { name: string; kind: Layer['kind'] | null; features: number }[];
+  tables: { name: string; kind: Layer['kind']; features: number }[];
 };
 
 /** Couche ou projet qui n'a pas pu être ouvert ou enregistré. */
@@ -150,31 +151,47 @@ export function formatSize(pixels: number): string {
   return `${pixels.toLocaleString(getLocale())} px`;
 }
 
-/** Sans `kind`, le fichier ne dit pas de quelles géométries il s'agit. `kept` : ce qui remplace le
-    nombre d'entités, si des filtres en écartent. */
-export function describeContent(
-  kind: Layer['kind'] | null,
-  features: number,
-  kept: string | null = null,
-): string {
-  const kinds = {
-    points: m.layer_points,
-    lines: m.layer_lines,
-    polygons: m.layer_polygons,
-    mixed: m.layer_mixed,
-  };
-  const count = features.toLocaleString(getLocale());
-  // « 0 entité » en français, « 0 features » en anglais.
-  const single = new Intl.PluralRules(getLocale()).select(features) === 'one';
-  const whole = single ? m.layer_feature({ count }) : m.layer_features({ count });
-  const total = kept ?? whole;
-  return kind ? `${kinds[kind]()}, ${total}` : total;
+const KINDS = {
+  points: m.layer_points,
+  lines: m.layer_lines,
+  polygons: m.layer_polygons,
+  mixed: m.layer_mixed,
+};
+
+type Counted = (inputs: { count: string }) => string;
+
+/** « 0 entité » en français, « 0 features » en anglais. */
+function counted(number: number, one: Counted, many: Counted): string {
+  const single = new Intl.PluralRules(getLocale()).select(number) === 'one';
+  return (single ? one : many)({ count: number.toLocaleString(getLocale()) });
 }
 
-/** « 37 488 sur 690 890 entités ». */
-export function describeKept(kept: number, features: number): string {
-  const [count, all] = [kept, features].map((n) => n.toLocaleString(getLocale()));
-  return m.layer_kept({ count, all });
+/** Sans `kind`, le fichier ne dit pas de quelles géométries il s'agit. */
+export function describeContent(kind: Layer['kind'], features: number): string {
+  const total = counted(features, m.layer_feature, m.layer_features);
+  return kind ? `${KINDS[kind]()}, ${total}` : total;
+}
+
+/** « 151 entités », ou « 37 488 sur 690 890 » si des filtres en écartent. */
+export function describeCount(layer: Layer): string {
+  const { features, kept } = layer;
+  if (kept) {
+    const [count, all] = [kept.count, features].map((n) => n.toLocaleString(getLocale()));
+    return m.layer_kept({ count, all });
+  }
+  return isTable(layer)
+    ? counted(features, m.table_row, m.table_rows)
+    : counted(features, m.layer_feature, m.layer_features);
+}
+
+/** Un tableau n'a rien sur la carte : ni aspect, ni système de coordonnées. */
+export function isTable({ kind }: Layer): boolean {
+  return kind === null;
+}
+
+/** On peut cadrer la carte dessus. */
+export function isPlaced(layer: Layer): boolean {
+  return !isTable(layer) && !layer.offMap;
 }
 
 /** Un filtre ou une requête choisit ses entités. */
@@ -197,12 +214,14 @@ export function describeState(state: Exclude<LayerState, 'ready'>): string {
 }
 
 export function describeLayer(layer: Layer): string {
-  const { kind, features, visible, offMap, state, kept } = layer;
+  const { kind, visible, offMap, state } = layer;
+  if (kind === null) {
+    return state === 'ready' ? `${m.table_kind()}, ${describeCount(layer)}` : describeState(state);
+  }
   const hidden = visible ? '' : `${m.layer_hidden()}. `;
   if (state !== 'ready') return hidden + describeState(state);
   const off = visible && offMap ? `${m.layer_off_map()}. ` : '';
-  const count = kept ? describeKept(kept.count, features) : null;
-  return hidden + off + describeContent(kind, features, count);
+  return `${hidden}${off}${KINDS[kind]()}, ${describeCount(layer)}`;
 }
 
 export function describeGroup({ visible }: LayerGroup, layers: number): string {
@@ -218,6 +237,8 @@ export function describeError({ file, code }: FileError): string {
     content: m.error_layer_content,
     empty: m.error_layer_empty,
     changed: m.error_layer_changed,
+    no_rows: m.error_table_no_rows,
+    encoding: m.error_table_encoding,
     filter_column: m.error_filter_column,
     query_lost: m.error_query_lost,
     too_large: m.error_layer_too_large,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import EyeButton from './EyeButton.svelte';
-  import { describeLayer, isLost, type Layer, type LayerGroup } from './layers';
+  import { describeLayer, isLost, isTable, type Layer, type LayerGroup } from './layers';
   import NameField from './NameField.svelte';
   import OpacityField from './OpacityField.svelte';
   import { m } from './paraglide/messages.js';
@@ -15,7 +15,7 @@
     /** Décalage vertical pendant un déplacement, en pixels. */
     shift: number;
     onselect: () => void;
-    /** Clic sur sa couleur. */
+    /** Clic sur sa couleur, ou sur la marge d'un tableau. */
     onstyle: () => void;
     /** Clic droit, ou touche Menu du clavier, à cet endroit de la fenêtre. */
     onmenu: (x: number, y: number) => void;
@@ -37,7 +37,8 @@
     onrenamed,
   }: Props = $props();
 
-  const concealed = $derived(!layer.visible || group?.visible === false);
+  const flat = $derived(isTable(layer));
+  const concealed = $derived(!flat && (!layer.visible || group?.visible === false));
   const detail = $derived(describeLayer(layer));
 
   function contextmenu(event: MouseEvent) {
@@ -54,10 +55,10 @@
   oncontextmenu={contextmenu}
 >
   <button
-    class={['stratum', layer.kind]}
+    class={['stratum', layer.kind ?? 'table']}
     style:--layer="rgb({layer.style.color.join(' ')})"
-    aria-label={m.style_open({ name: layer.name })}
-    title={m.layer_style()}
+    aria-label={flat ? m.table_open({ name: layer.name }) : m.style_open({ name: layer.name })}
+    title={flat ? m.tool_table() : m.layer_style()}
     onclick={onstyle}
   ></button>
   {#if renaming}
@@ -79,8 +80,10 @@
       <span class="detail">{detail}</span>
     </button>
   {/if}
-  <EyeButton id={layer.id} visible={layer.visible} />
-  {#if selected}<OpacityField {layer} />{/if}
+  {#if !flat}
+    <EyeButton id={layer.id} visible={layer.visible} />
+    {#if selected}<OpacityField {layer} />{/if}
+  {/if}
 </li>
 
 <style>
@@ -158,6 +161,11 @@
 
   .lines {
     background: linear-gradient(var(--layer), var(--layer)) center / 4px 100% no-repeat;
+  }
+
+  /* Des lignes à la place d'une couleur : un tableau n'est pas sur la carte. */
+  .table {
+    background: repeating-linear-gradient(var(--couleur-filet-fort) 0 1px, transparent 1px 7px);
   }
 
   .points {

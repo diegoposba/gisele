@@ -6,6 +6,7 @@
   import Attribution from './Attribution.svelte';
   import AttributeTable from './AttributeTable.svelte';
   import ContextMenu from './ContextMenu.svelte';
+  import CsvDialog from './CsvDialog.svelte';
   import { placeFile, setLayerCrs } from './crs';
   import LayerCrsDialog from './LayerCrsDialog.svelte';
   import { feature, followAnchor, pickAt, unselect } from './feature.svelte';
@@ -14,6 +15,7 @@
   import {
     duplicateLayer,
     isLost,
+    isTable,
     newGroup,
     type FileError,
     type Layer,
@@ -87,6 +89,8 @@
   let mapCrsOpen = $state(false);
   /** Couche dont on change le système de coordonnées. */
   let layerCrsId = $state<number | null>(null);
+  /** Tableau dont on règle la lecture. */
+  let csvId = $state<number | null>(null);
   let innerWidth = $state(window.innerWidth);
   let innerHeight = $state(window.innerHeight);
 
@@ -130,6 +134,7 @@
     },
     chooseMapCrs: () => (mapCrsOpen = true),
     chooseLayerCrs: (layer) => (layerCrsId = layer.id),
+    chooseCsv: (layer) => (csvId = layer.id),
   });
   const clicked = $derived.by(() => {
     const layer = findLayer(layerClick?.id);
@@ -138,6 +143,7 @@
     return group && { name: group.name, menu: groupMenu(group, context) };
   });
   const layerCrs = $derived(findLayer(layerCrsId));
+  const csv = $derived(findLayer(csvId));
   const lost = $derived(layerList.layers.filter(isLost));
   /** Couche de l'entité choisie d'un clic. */
   const featureLayer = $derived(findLayer(feature.hit?.layer));
@@ -159,7 +165,10 @@
   }
 
   /** Un second clic sur la couleur d'une couche referme le panneau. */
-  function toggleStyleOf(id: number) {
+  /** Clic sur la marge d'une couche : sa symbologie, ou la table d'un tableau. */
+  function openMargin(id: number) {
+    const layer = findLayer(id);
+    if (layer && isTable(layer)) return context.openTable(layer);
     styleOpen = !styleOpen || selectedId !== id;
     selectedId = id;
   }
@@ -331,7 +340,7 @@
       bind:renaming={renamingId}
       {styleOpen}
       ontogglestyle={context.toggleStyle}
-      onstyle={toggleStyleOf}
+      onstyle={openMargin}
       onmenu={openLayerMenu}
     />
   {/if}
@@ -345,7 +354,9 @@
     {/if}
     {#if styleOpen}
       <SidePanel id="symbology" title={m.layer_style()} onclose={closeStyle}>
-        {#if selected}
+        {#if selected && isTable(selected)}
+          <p>{m.style_table()}</p>
+        {:else if selected}
           {#key selected.id}<StylePanel layer={selected} />{/key}
         {:else}
           <p>{m.style_none()}</p>
@@ -417,6 +428,8 @@
       }}
       onclose={() => (layerCrsId = null)}
     />
+  {:else if csv}
+    <CsvDialog layer={csv} onclose={() => (csvId = null)} />
   {:else if mapCrsOpen}
     <MapCrsDialog current={stats?.crs ?? 3857} onclose={() => (mapCrsOpen = false)} />
   {/if}
