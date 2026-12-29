@@ -161,7 +161,7 @@ function couleurs(d) {
 }
 
 function cartographie(d) {
-  const { sequentielles, divergente, qualitative } = d.carto;
+  const { sequentielles, divergente, qualitative, autresQualitatives = [] } = d.carto;
   const div = [...rampe(divergente[1], 4), ...rampe(divergente[2], 4).slice(1)];
   const NOMS = {
     normale: 'Vision normale',
@@ -172,7 +172,12 @@ function cartographie(d) {
   const bandes = [
     ...sequentielles.map(([n, c]) => ['Séquentielle', n, rampe(c, 6), true]),
     ['Divergente', divergente[0], div, false],
-    ['Qualitative', 'Catégories', qualitative, false],
+    ...[['Terroir', qualitative], ...autresQualitatives].map(([n, c]) => [
+      'Catégories',
+      n,
+      c,
+      false,
+    ]),
   ];
   return `<section><h2>Palettes cartographiques</h2><p class="intro">Indépendantes du thème : une carte exportée garde ses couleurs. Les trois lignes fines simulent les daltonismes ; l’écart est la plus petite différence CIEDE2000 mesurée, toutes visions confondues.</p>
 <div class="palettes">${bandes
