@@ -6,6 +6,7 @@ import { keyName, REDO_KEY, REFRESH_KEY } from './keys';
 import {
   chooseLayers,
   isFiltered,
+  isJoined,
   isLost,
   isPlaced,
   isTable,
@@ -15,6 +16,7 @@ import {
   refreshLayers,
   removeLayer,
   showLayer,
+  tablesOf,
   undo,
   ungroup,
   type Layer,
@@ -258,7 +260,8 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
   ];
 }
 
-/** Choix d'une couche, dans l'ordre du panneau Couches et sous le nom de leur groupe. */
+/** Choix d'une couche, dans l'ordre du panneau Couches et sous le nom de leur groupe. Un tableau
+    relié suit sa couche. */
 export function layerChoices(
   layers: Layer[],
   groups: LayerGroup[],
@@ -266,19 +269,24 @@ export function layerChoices(
   choose: (layer: Layer) => void,
 ): Group[] {
   const choices: Group[] = [];
+  const met = new Set<number>();
   let current: number | null | undefined;
-  for (const layer of layers.toReversed()) {
-    const { name, style, group } = layer;
-    if (group !== current) {
-      choices.push({ title: groups.find((g) => g.id === group)?.name, items: [] });
-      current = group;
+  for (const top of layers.toReversed()) {
+    if (isJoined(top, layers)) continue;
+    if (top.group !== current) {
+      choices.push({ title: groups.find(({ id }) => id === top.group)?.name, items: [] });
+      current = top.group;
     }
-    choices[choices.length - 1].items.push({
-      text: name,
-      color: isTable(layer) ? undefined : style.color,
-      checked: isCurrent(layer),
-      run: () => choose(layer),
-    });
+    for (const layer of [top, ...tablesOf(top, layers)]) {
+      if (met.has(layer.id)) continue;
+      met.add(layer.id);
+      choices[choices.length - 1].items.push({
+        text: layer.name,
+        color: isTable(layer) ? undefined : layer.style.color,
+        checked: isCurrent(layer),
+        run: () => choose(layer),
+      });
+    }
   }
   return choices;
 }
@@ -288,11 +296,11 @@ function joining(layer: Layer, { layers, groups, chooseJoin }: Context): Item {
   const flat = isTable(layer);
   const pair = (other: Layer) => (flat ? ([other, layer] as const) : ([layer, other] as const));
   const partners = layers.filter((other) => other.state === 'ready' && isTable(other) !== flat);
-  const isJoined = (other: Layer) => {
+  const areJoined = (other: Layer) => {
     const [to, from] = pair(other);
     return to.joins.some(({ table }) => table === from.id);
   };
-  const choices = layerChoices(partners, groups, isJoined, (other) => chooseJoin(...pair(other)));
+  const choices = layerChoices(partners, groups, areJoined, (other) => chooseJoin(...pair(other)));
   return {
     text: flat ? m.join_layer() : m.join_table(),
     choices: layer.state === 'ready' && choices.length ? choices : undefined,
@@ -345,7 +353,8 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
         later(m.layer_export_this()),
       ],
     },
-    { items: grouping(layer, context) },
+    // Un tableau relié suit sa couche.
+    ...(isJoined(layer, context.layers) ? [] : [{ items: grouping(layer, context) }]),
     { items: [{ text: m.layer_remove(), run: () => removeLayer(layer.id) }] },
   ];
 }

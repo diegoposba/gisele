@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import EyeButton from './EyeButton.svelte';
   import { describeLayer, isLost, isTable, type Layer, type LayerGroup } from './layers';
   import NameField from './NameField.svelte';
@@ -22,6 +23,8 @@
     /** Raccourcis communs aux couches et aux groupes. */
     onkeydown: (event: KeyboardEvent) => void;
     onrenamed: (name: string | null, refocus: boolean) => void;
+    /** Tableaux reliés à la couche. */
+    children: Snippet;
   };
   let {
     layer,
@@ -35,6 +38,7 @@
     onmenu,
     onkeydown,
     onrenamed,
+    children,
   }: Props = $props();
 
   const flat = $derived(isTable(layer));
@@ -84,6 +88,7 @@
     <EyeButton id={layer.id} visible={layer.visible} />
     {#if selected}<OpacityField {layer} />{/if}
   {/if}
+  {@render children()}
 </li>
 
 <style>
@@ -112,7 +117,7 @@
     outline-offset: -2px;
   }
 
-  .selected .content {
+  .selected > .content {
     background: var(--couleur-choix);
   }
 
@@ -122,7 +127,7 @@
     box-shadow: var(--ombre-panneau);
   }
 
-  .held .content {
+  .held > .content {
     background: var(--couleur-choix);
   }
 
@@ -133,12 +138,12 @@
     white-space: nowrap;
   }
 
-  .concealed strong {
+  .concealed > .content strong {
     color: var(--couleur-texte-2);
     font-weight: 400;
   }
 
-  .lost .detail {
+  .lost > .content .detail {
     color: var(--couleur-alerte);
   }
 
@@ -168,7 +173,8 @@
     background: none;
   }
 
+  /* En face du nom, même quand la rangée s'allonge. */
   .points {
-    background: radial-gradient(circle at center, var(--layer) 6px, transparent 6.5px);
+    background: radial-gradient(circle at 50% 27.5px, var(--layer) 6px, transparent 6.5px);
   }
 </style>

@@ -277,11 +277,11 @@ impl Project {
             });
         }
         list.forget_empty();
-        for (rank, joins) in joins.into_iter().enumerate() {
-            let id = list.layers[rank].id;
+        let ids: Vec<u32> = list.layers.iter().map(|layer| layer.id).collect();
+        for (id, joins) in ids.iter().zip(joins) {
             for SavedJoin { table, how } in joins {
-                if let Some(table) = list.layers.get(table).map(|table| table.id) {
-                    list.set_join(id, table, Some(how));
+                if let Some(table) = ids.get(table) {
+                    list.set_join(*id, *table, Some(how));
                 }
             }
         }
@@ -434,18 +434,19 @@ mod tests {
         assert_eq!(Project::new(&after, shown, Some(folder.path())), saved);
         assert_eq!(after.projection, Projection::Lambert93);
         assert!(after.layers[0].first_style != after.layers[0].style);
+        // Relié, le tableau a quitté le groupe pour le haut de la liste.
         let groups: Vec<_> = after.layers.iter().map(|layer| layer.group).collect();
-        assert_eq!(groups, [None, Some(100), Some(100), None]);
-        let join = &after.layers[3].joins[0];
-        assert_eq!((join.table, &join.how), (after.layers[1].id, &how));
+        assert_eq!(groups, [None, Some(100), None, None]);
+        let join = &after.layers[2].joins[0];
+        assert_eq!((join.table, &join.how), (after.layers[3].id, &how));
 
         // Dans un fichier retouché, un tableau peut manquer ou ne pas en être un.
         let mut odd = saved;
-        for table in [0, 3, 42] {
+        for table in [0, 2, 42] {
             let how = how.clone();
-            odd.layers[3].joins.push(SavedJoin { table, how });
+            odd.layers[2].joins.push(SavedJoin { table, how });
         }
-        assert_eq!(open(odd, folder.path()).layers[3].joins.len(), 1);
+        assert_eq!(open(odd, folder.path()).layers[2].joins.len(), 1);
     }
 
     #[test]

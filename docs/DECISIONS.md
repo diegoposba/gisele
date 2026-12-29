@@ -361,6 +361,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Champs proposés : ceux dont les valeurs se retrouvent d'un côté à l'autre, d'après 1 000 lignes de chaque fichier cherchées dans 30 000 lignes au plus de l'autre. Les cases vides, les valeurs qui se répètent et les paires de nombres font baisser la note, un même nom la fait monter. En dessous d'un seuil, rien n'est proposé.
   - Le lien est vivant : il se refait, à l'écart du fil principal, quand le tableau est relu, filtré ou lu autrement (`src-tauri/src/joins.rs`). Si un des deux champs disparaît, le tableau est laissé de côté avec un message, comme un filtre dont la colonne n'existe plus.
   - Retirer le tableau, le délier ou décocher une colonne retire aussi les filtres posés sur ces colonnes. Annuler ramène tout.
+  - Un tableau relié se montre dans la rangée de sa couche, pour que l'on voie d'où viennent ses colonnes. Demande de Diego. Il quitte donc son groupe : retirer ce groupe ne l'emporte plus. Délié, ou sa couche retirée, il reprend une rangée à cet endroit.
   - Pas de couche reliée à une autre couche, ni de tableau relié à un tableau.
 - **Mesures**, en version finale, sur 690 890 parcelles : champs proposés en 0,2 s, bilan et jointure avec un tableau par commune en moins de 0,1 s ; avec un tableau de 690 890 lignes, 0,35 s puis 0,15 s, et 0,5 s pour lire une colonne ajoutée.
 - **Conséquences** : le projet désigne le tableau par son rang parmi les couches.

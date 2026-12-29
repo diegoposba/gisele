@@ -111,7 +111,8 @@ impl LayerList {
         })
     }
 
-    /// Relie un tableau à une couche, change la façon dont il l'est, ou le délie.
+    /// Relie un tableau à une couche, change la façon dont il l'est, ou le délie. Relié, il se
+    /// montre dans la rangée de sa couche : il quitte son groupe, qui ne l'emporte donc pas.
     pub fn set_join(&mut self, id: u32, table: u32, how: Option<Junction>) {
         if (self.layer(table)).is_none_or(|table| table.kind.is_some() || table.id == id) {
             return;
@@ -133,9 +134,27 @@ impl LayerList {
             (Some(place), Some(how)) => layer.joins[place].how = how,
             (Some(place), None) => {
                 layer.joins.remove(place);
+                self.release(table, rank);
             }
-            (None, Some(how)) => layer.joins.push(Join { table, how }),
+            (None, Some(how)) => {
+                layer.joins.push(Join { table, how });
+                if self.layer(table).is_some_and(|table| table.group.is_some()) {
+                    self.move_layer(table, None, usize::MAX);
+                }
+            }
             (None, None) => {}
+        }
+    }
+
+    /// Un tableau qu'une couche n'emploie plus reprend une rangée à lui, au rang de cette couche,
+    /// sauf si une autre l'emploie encore.
+    pub fn release(&mut self, table: u32, place: usize) {
+        let mut joins = self.layers.iter().flat_map(|layer| &layer.joins);
+        if joins.any(|join| join.table == table) {
+            return;
+        }
+        if let Some(rank) = self.rank(table) {
+            self.move_layer(table, None, place - usize::from(rank < place));
         }
     }
 
@@ -449,7 +468,7 @@ mod tests {
         }
         settle(&columns, &mut list, &mut lost);
         let filtered = |list: &LayerList| {
-            let filters = list.layers[0].sieve.filters.iter();
+            let filters = list.layer(TOWN).unwrap().sieve.filters.iter();
             let names: Vec<_> = filters.map(|filter| filter.column.clone()).collect();
             names
         };
@@ -461,7 +480,8 @@ mod tests {
         list.set_join(TOWN, TABLE, None);
         settle(&columns, &mut list, &mut lost);
         assert_eq!(filtered(&list), ["commune"]);
-        assert!(Arc::ptr_eq(&list.layers[0].own, &list.layers[0].attributes));
+        let town = list.layer(TOWN).unwrap();
+        assert!(Arc::ptr_eq(&town.own, &town.attributes));
 
         // Rien à relier : un tableau à lui-même, à un autre tableau, ou une couche à une autre.
         list.set_join(TABLE, TABLE, Some(how(None)));
@@ -470,6 +490,49 @@ mod tests {
         list.set_join(9, TABLE, Some(how(None)));
         assert!(list.layers.iter().all(|layer| layer.joins.is_empty()));
         assert!(lost.is_empty());
+    }
+
+    #[test]
+    fn a_joined_table_has_no_place_of_its_own() {
+        // Du bas vers le haut : le tableau, une route, puis les communes dans un groupe.
+        let (_folder, mut list) = desk();
+        list.layers
+            .retain(|layer| [TOWN, TABLE].contains(&layer.id));
+        list.move_layer(TABLE, None, 0);
+        assert!(list.duplicate(TOWN, 3, "route".into()));
+        list.move_layer(3, None, 1);
+        assert!(list.wrap(TOWN, 10, "limites".into()));
+        assert!(list.wrap(TABLE, 11, "tableaux".into()));
+        let order = |list: &LayerList| {
+            let layers = list.layers.iter();
+            layers
+                .map(|layer| (layer.id, layer.group))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            order(&list),
+            [(TABLE, Some(11)), (3, None), (TOWN, Some(10))]
+        );
+
+        // Retirer son ancien groupe ne l'emporte plus.
+        list.set_join(TOWN, TABLE, Some(how(None)));
+        list.set_join(3, TABLE, Some(how(None)));
+        assert_eq!(order(&list), [(3, None), (TOWN, Some(10)), (TABLE, None)]);
+        assert_eq!(list.groups.len(), 1);
+        // Relié ailleurs, il ne bouge pas. Sinon, il reprend sa rangée sous la couche.
+        list.set_join(TOWN, TABLE, None);
+        assert_eq!(order(&list), [(3, None), (TOWN, Some(10)), (TABLE, None)]);
+        list.set_join(3, TABLE, None);
+        assert_eq!(order(&list), [(TABLE, None), (3, None), (TOWN, Some(10))]);
+        // Sans couper un groupe en deux.
+        list.set_join(TOWN, TABLE, Some(how(None)));
+        list.set_join(TOWN, TABLE, None);
+        assert_eq!(order(&list), [(3, None), (TABLE, None), (TOWN, Some(10))]);
+        // Sa couche retirée, il prend sa place.
+        list.set_join(3, TABLE, Some(how(None)));
+        list.move_layer(TABLE, None, usize::MAX);
+        list.remove(3);
+        assert_eq!(order(&list), [(TABLE, None), (TOWN, Some(10))]);
     }
 
     #[test]

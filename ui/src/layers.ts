@@ -187,6 +187,16 @@ export function describeCount(layer: Layer): string {
     : counted(features, m.layer_feature, m.layer_features);
 }
 
+/** Tableaux reliés à une couche : le panneau les montre dans sa rangée. */
+export function tablesOf({ joins }: Layer, layers: Layer[]): Layer[] {
+  return joins.flatMap(({ table }) => layers.find(({ id }) => id === table) ?? []);
+}
+
+/** Ce tableau est relié à une des couches. */
+export function isJoined({ id }: Layer, layers: Layer[]): boolean {
+  return layers.some(({ joins }) => joins.some(({ table }) => table === id));
+}
+
 /** Un tableau n'a rien sur la carte : ni aspect, ni système de coordonnées. */
 export function isTable({ kind }: Layer): boolean {
   return kind === null;
@@ -225,6 +235,11 @@ export function describeLayer(layer: Layer): string {
   if (state !== 'ready') return hidden + describeState(state);
   const off = visible && offMap ? `${m.layer_off_map()}. ` : '';
   return `${hidden}${off}${KINDS[kind]()}, ${describeCount(layer)}`;
+}
+
+/** Un tableau relié tient sur une ligne : « 327 lignes » suffit. */
+export function describeTable(table: Layer): string {
+  return table.state === 'ready' ? describeCount(table) : describeState(table.state);
 }
 
 export function describeGroup({ visible }: LayerGroup, layers: number): string {
