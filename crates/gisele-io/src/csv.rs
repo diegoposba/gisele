@@ -282,12 +282,18 @@ impl Csv {
         let mut reader = self.reopen(LINES)?;
         let mut record = ByteRecord::new();
         let mut rows = Vec::with_capacity(features.len());
+        let mut next = None;
         for feature in features {
-            let mut place = Position::new();
-            place.set_byte(*self.rows.get(*feature).ok_or(ReadError::Content)?);
+            let start = *self.rows.get(*feature).ok_or(ReadError::Content)?;
+            // Des lignes qui se suivent se lisent d'un trait.
+            if next != Some(*feature) {
+                let mut place = Position::new();
+                place.set_byte(start);
+                reader.seek(place).map_err(|_| ReadError::File)?;
+            }
+            next = Some(feature + 1);
             reader
-                .seek(place)
-                .and_then(|()| reader.read_byte_record(&mut record))
+                .read_byte_record(&mut record)
                 .map_err(|_| ReadError::File)?;
             let value = |column: &CsvColumn| {
                 let bytes = record.get(column.rank).unwrap_or_default();

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::joins::Basis;
 use crate::layers::{LayerInfo, LayerList, LayerState};
 use crate::project::Project;
 
@@ -45,7 +46,9 @@ pub struct History {
 fn light(list: &LayerList) -> LayerList {
     let layers = list.layers.iter().map(|layer| LayerInfo {
         data: Arc::default(),
+        own: Arc::default(),
         attributes: Arc::default(),
+        basis: Basis::default(),
         index: Arc::default(),
         kept: None,
         shown: None,
@@ -137,6 +140,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         opacity: then.opacity,
         group: then.group,
         sieve: then.sieve,
+        joins: then.joins,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

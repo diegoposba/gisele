@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use ::geojson::JsonObject;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
@@ -14,6 +15,7 @@ use crate::column::{Builder, ColumnValues};
 use crate::csv::Csv;
 use crate::dbf::Dbf;
 use crate::geopackage::Rows;
+use crate::join::Joined;
 use crate::vector::ReadError;
 
 /// Au-delà, un nombre à virgule ne distingue plus deux entiers voisins : un long numéro
@@ -44,9 +46,10 @@ pub struct Page {
 }
 
 /// L'interface et le projet reçoivent la valeur seule, sans son type.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
+    #[default]
     Empty,
     Boolean(bool),
     Number(f64),
@@ -91,15 +94,21 @@ pub enum Attributes {
     Dbf(Dbf),
     Rows(Rows),
     Csv(Csv),
+    /// Avec les colonnes d'un ou plusieurs tableaux.
+    Joined(Joined),
 }
 
 impl Attributes {
     /// Attributs d'une entité. `feature` : son rang dans la couche.
     pub fn read(&self, feature: usize) -> Result<Vec<Field>, ReadError> {
-        if let Self::Stored(stored) = self {
-            // Dans un GeoJSON, chaque entité a ses propres champs : seuls les siens comptent.
-            let fields = stored.read(feature)?.into_iter();
-            return Ok(fields.map(|(name, value)| Field { name, value }).collect());
+        match self {
+            Self::Stored(stored) => {
+                // Dans un GeoJSON, chaque entité a ses propres champs : seuls les siens comptent.
+                let fields = stored.read(feature)?.into_iter();
+                return Ok(fields.map(|(name, value)| Field { name, value }).collect());
+            }
+            Self::Joined(joined) => return joined.read(feature),
+            _ => {}
         }
         let Page { columns, rows } = self.page(&[feature])?;
         let fields = columns.into_iter().zip(rows.into_iter().flatten());
@@ -122,6 +131,7 @@ impl Attributes {
             Self::Dbf(dbf) => dbf.page(features),
             Self::Rows(rows) => rows.page(features),
             Self::Csv(csv) => csv.page(features),
+            Self::Joined(joined) => joined.page(features),
         }
     }
 
@@ -138,6 +148,16 @@ impl Attributes {
             Self::Dbf(dbf) => dbf.column(name, features),
             Self::Rows(rows) => rows.column(name, features),
             Self::Csv(csv) => csv.column(name, features),
+            Self::Joined(joined) => joined.column(name, features),
+        }
+    }
+
+    /// Attributs d'où vient cette colonne, si la couche a aussi celles d'un tableau : la même
+    /// colonne n'est pas relue quand le tableau change.
+    pub fn owner(&self, name: &str) -> Option<&Arc<Attributes>> {
+        match self {
+            Self::Joined(joined) => joined.owner(name),
+            _ => None,
         }
     }
 }

@@ -110,8 +110,9 @@ impl LayerList {
         let gone = self
             .layers
             .extract_if(.., |layer| layer.id == id || layer.group == Some(id));
-        let gone = gone.map(|layer| layer.id).collect();
+        let gone: Vec<u32> = gone.map(|layer| layer.id).collect();
         self.forget_empty();
+        self.forget_tables(&gone);
         gone
     }
 

@@ -5,6 +5,7 @@ mod csv;
 mod filters;
 mod groups;
 mod history;
+mod joins;
 mod layers;
 mod map_view;
 mod measure;
@@ -22,6 +23,7 @@ use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{ColumnSummary, CsvSettings, Field, Rule};
+use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
@@ -393,6 +395,34 @@ fn set_csv(id: u32, settings: CsvSettings, app: AppHandle) {
     layers::set_csv(app, id, settings);
 }
 
+/// Champs entre lesquels choisir pour relier un tableau à une couche, ou un code d'erreur.
+#[tauri::command(async)]
+fn join_fields(
+    id: u32,
+    table: u32,
+    layers: tauri::State<'_, Layers>,
+) -> Result<Fields, &'static str> {
+    joins::fields(&layers.list(), id, table)
+}
+
+/// Ce que donneraient deux champs, ou un code d'erreur.
+#[tauri::command(async)]
+fn try_join(
+    id: u32,
+    table: u32,
+    field: &str,
+    key: &str,
+    layers: tauri::State<'_, Layers>,
+) -> Result<Trial, &'static str> {
+    joins::try_join(&layers.columns, &layers.list(), id, table, field, key)
+}
+
+/// Relie un tableau à une couche. Sans `how` : le délie.
+#[tauri::command]
+fn set_join(id: u32, table: u32, how: Option<Junction>, app: AppHandle) {
+    app.state::<Layers>().set_join(&app, id, table, how);
+}
+
 /// Hors du fil principal : une grande couche demande de parcourir toutes ses positions.
 #[tauri::command(async)]
 fn crs_hints(id: u32, layers: tauri::State<'_, Layers>) -> CrsHints {
@@ -657,6 +687,9 @@ fn main() {
             open_tables,
             csv_preview,
             set_csv,
+            join_fields,
+            try_join,
+            set_join,
             crs_hints,
             search_crs,
             project_info,

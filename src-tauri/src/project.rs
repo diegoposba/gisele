@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
+use crate::joins::{Basis, Junction};
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
 use crate::map_view::Basemap;
 
@@ -75,6 +76,16 @@ struct SavedLayer {
     query: Option<String>,
     #[serde(default, skip_serializing_if = "CsvSettings::is_empty")]
     csv: CsvSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joins: Vec<SavedJoin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SavedJoin {
+    /// Rang du tableau parmi les couches.
+    table: usize,
+    #[serde(flatten)]
+    how: Junction,
 }
 
 /// Emplacement d'un fichier. Le premier suit un projet déplacé avec ses données, le second un
@@ -154,6 +165,14 @@ impl Project {
             filters: layer.sieve.filters.clone(),
             query: layer.sieve.query.clone(),
             csv: layer.source.csv.clone(),
+            joins: (layer.joins.iter())
+                .filter_map(|join| {
+                    Some(SavedJoin {
+                        table: list.rank(join.table)?,
+                        how: join.how.clone(),
+                    })
+                })
+                .collect(),
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
             name: group.name.clone(),
@@ -208,7 +227,9 @@ impl Project {
             ..LayerList::default()
         };
         let mut above = None;
+        let mut joins = Vec::new();
         for layer in self.layers {
+            joins.push(layer.joins);
             let group = layer.group.and_then(|rank| list.groups.get(rank));
             let mut group = group.map(|group| group.id);
             // Les couches d'un groupe se suivent. Dans un fichier retouché, les autres en sortent.
@@ -245,14 +266,25 @@ impl Project {
                     filters: layer.filters,
                     query: layer.query,
                 },
+                joins: Vec::new(),
                 kept: None,
                 shown: None,
                 data: Arc::default(),
+                own: Arc::default(),
                 attributes: Arc::default(),
+                basis: Basis::default(),
                 index: Arc::default(),
             });
         }
         list.forget_empty();
+        for (rank, joins) in joins.into_iter().enumerate() {
+            let id = list.layers[rank].id;
+            for SavedJoin { table, how } in joins {
+                if let Some(table) = list.layers.get(table).map(|table| table.id) {
+                    list.set_join(id, table, Some(how));
+                }
+            }
+        }
         (list, self.map.view)
     }
 
@@ -371,6 +403,13 @@ mod tests {
         };
         before.set_filter(3, "contenance", Some(rule));
         before.set_query(3, Some("commune = 'Bourges'".into()));
+        before.layers[1].kind = None;
+        let how = Junction {
+            field: "insee".into(),
+            key: "code".into(),
+            columns: Some(vec!["habitants".into()]),
+        };
+        before.set_join(3, 1, Some(how.clone()));
         before.basemap = Some(Basemap::None);
         before.wanted = Projection::Lambert93;
         let view = View {
@@ -397,6 +436,16 @@ mod tests {
         assert!(after.layers[0].first_style != after.layers[0].style);
         let groups: Vec<_> = after.layers.iter().map(|layer| layer.group).collect();
         assert_eq!(groups, [None, Some(100), Some(100), None]);
+        let join = &after.layers[3].joins[0];
+        assert_eq!((join.table, &join.how), (after.layers[1].id, &how));
+
+        // Dans un fichier retouché, un tableau peut manquer ou ne pas en être un.
+        let mut odd = saved;
+        for table in [0, 3, 42] {
+            let how = how.clone();
+            odd.layers[3].joins.push(SavedJoin { table, how });
+        }
+        assert_eq!(open(odd, folder.path()).layers[3].joins.len(), 1);
     }
 
     #[test]

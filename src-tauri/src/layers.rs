@@ -24,9 +24,10 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use crate::filters::{self, Columns, Kept, Refusal, Sieve, behind};
+use crate::filters::{self, Columns, Kept, Lost, Refusal, Sieve, behind};
 use crate::groups::LayerGroup;
 use crate::history::{History, Reach, Series};
+use crate::joins::{Basis, Join, Junction, Late};
 use crate::map_view::{Basemap, MapView, Message};
 use crate::{project, session};
 
@@ -112,6 +113,8 @@ pub struct LayerInfo {
     /// Conditions pour qu'une entité se montre. La table puis la carte les suivent.
     #[serde(flatten)]
     pub sieve: Sieve,
+    /// Tableaux dont les colonnes s'ajoutent aux siennes.
+    pub joins: Vec<Join>,
     /// Entités de la table. `None` : toutes.
     #[serde(serialize_with = "filters::write")]
     pub kept: Option<Arc<Kept>>,
@@ -121,8 +124,14 @@ pub struct LayerInfo {
     /// Géométries dans leur système d'origine, partagées avec les copies de la couche.
     #[serde(skip)]
     pub data: Arc<VectorData>,
+    /// Attributs de son fichier.
+    #[serde(skip)]
+    pub own: Arc<Attributes>,
+    /// Les mêmes, avec ceux des tableaux reliés.
     #[serde(skip)]
     pub attributes: Arc<Attributes>,
+    #[serde(skip)]
+    pub basis: Basis,
     #[serde(skip)]
     pub index: Arc<PickIndex>,
 }
@@ -232,7 +241,8 @@ impl LayerInfo {
         self.features = 0;
         (self.kept, self.shown) = (None, None);
         self.data = Arc::default();
-        self.attributes = Arc::default();
+        self.own = Arc::default();
+        self.attributes = self.own.clone();
         self.index = Arc::default();
     }
 }
@@ -420,6 +430,13 @@ impl Layers {
                 app.state::<MapView>().send(Message::RemoveLayer(layer));
             }
         });
+        follow(app.clone());
+    }
+
+    /// Relie un tableau à une couche. `None` : le délie.
+    pub fn set_join(&self, app: &AppHandle, id: u32, table: u32, how: Option<Junction>) {
+        self.act(app, None, |list| list.set_join(id, table, how));
+        follow(app.clone());
     }
 
     /// Change l'ordre de dessin d'une couche, et son groupe. `to` : voir [`LayerList::move_layer`].
@@ -451,7 +468,7 @@ impl Layers {
     pub fn set_filter(&self, app: &AppHandle, id: u32, column: &str, rule: Option<Rule>) {
         let series = Some(Series::Filter(id));
         self.act(app, series, |list| list.set_filter(id, column, rule));
-        follow_filters(app.clone());
+        follow(app.clone());
     }
 
     /// Pose, change ou retire la requête d'une couche. Mal écrite, elle ne change rien.
@@ -467,13 +484,13 @@ impl Layers {
             self.columns.query(&layer.attributes, features, text)?;
         }
         self.act(app, None, |list| list.set_query(id, query));
-        follow_filters(app.clone());
+        follow(app.clone());
         Ok(())
     }
 
     pub fn clear_filters(&self, app: &AppHandle, id: u32) {
         self.act(app, None, |list| list.clear_filters(id));
-        follow_filters(app.clone());
+        follow(app.clone());
     }
 
     /// Ajoute une couche à un groupe.
@@ -772,8 +789,8 @@ fn follow_projection(app: AppHandle) {
 fn reproject(job: &Job, projection: Projection) -> Result<(), (String, &'static str)> {
     // Une couche et ses copies partagent leurs géométries : un seul calcul suffit.
     let same = |a: &LayerInfo, b: &LayerInfo| {
-        let filters = behind(&a.kept) == behind(&b.kept);
-        Arc::ptr_eq(&a.data, &b.data) && a.crs == b.crs && filters
+        let kept = filters::features(&a.kept) == filters::features(&b.kept);
+        Arc::ptr_eq(&a.data, &b.data) && a.crs == b.crs && kept
     };
     let mut models: Vec<LayerInfo> = Vec::new();
     for layer in job.layers.list().layers {
@@ -803,18 +820,22 @@ fn reproject(job: &Job, projection: Projection) -> Result<(), (String, &'static 
     Ok(())
 }
 
-/// Fait suivre leurs filtres à la table et à la carte. Un filtre changé entre-temps remplace le
-/// précédent : un seul dessin suit une série de clics.
-fn follow_filters(app: AppHandle) {
-    let layers = app.state::<Layers>().list().layers;
-    if !layers.iter().any(LayerInfo::is_behind) {
+/// Fait suivre leurs tableaux aux couches, puis leurs filtres à la table et à la carte. Un filtre
+/// changé entre-temps remplace le précédent : un seul dessin suit une série de clics.
+fn follow(app: AppHandle) {
+    if app.state::<Layers>().list().late().is_none() {
         return;
     }
     in_background(app, 1, |job| {
         while !job.is_over() {
-            let layers = job.layers.list().layers;
-            let Some(layer) = layers.iter().find(|layer| layer.is_behind()) else {
-                break;
+            let list = job.layers.list();
+            let layer = match list.late() {
+                None => break,
+                Some(Late::Join(layer)) => {
+                    join(job, &list, layer);
+                    continue;
+                }
+                Some(Late::Sieve(layer)) => layer,
             };
             if let Err(code) = sift(job, layer) {
                 job.report(layer.name.clone(), code);
@@ -823,6 +844,8 @@ fn follow_filters(app: AppHandle) {
                     let layers = list.layers.iter_mut();
                     for layer in layers.filter(|l| same_choice(l, layer)) {
                         layer.sieve = behind(&layer.shown).clone();
+                        let shown = layer.shown.as_ref();
+                        layer.shown = shown.map(|kept| Arc::new(kept.moved(&layer.attributes)));
                         layer.kept = layer.shown.clone();
                     }
                 });
@@ -832,19 +855,43 @@ fn follow_filters(app: AppHandle) {
     });
 }
 
+/// Donne à une couche les colonnes de ses tableaux.
+fn join(job: &Job, list: &LayerList, model: &LayerInfo) {
+    let mut lost = Vec::new();
+    let columns = &job.layers.columns;
+    let (attributes, basis) = columns.join(list, model, &model.own, model.features, &mut lost);
+    job.change(|list| {
+        let layers = list.layers.iter_mut();
+        for layer in layers.filter(|layer| layer.same_joins(model)) {
+            layer.attributes = attributes.clone();
+            layer.basis = basis.clone();
+            layer.edition += 1;
+        }
+    });
+    warn(job, &model.name, lost);
+}
+
+fn warn(job: &Job, layer: &str, lost: Vec<Lost>) {
+    for (what, code) in lost {
+        job.report(format!("{layer}, {what}"), code);
+    }
+}
+
 /// Une couche et ses copies partagent leurs données : les mêmes filtres y gardent les mêmes
 /// entités.
 fn same_choice(a: &LayerInfo, b: &LayerInfo) -> bool {
-    Arc::ptr_eq(&a.data, &b.data) && a.sieve == b.sieve
+    Arc::ptr_eq(&a.data, &b.data) && Arc::ptr_eq(&a.attributes, &b.attributes) && a.sieve == b.sieve
 }
 
 /// Choisit les entités d'une couche d'après ses filtres, puis la redessine.
 fn sift(job: &Job, model: &LayerInfo) -> Result<(), &'static str> {
     let mut kept = model.kept.clone();
-    if *behind(&kept) != model.sieve {
+    if !model.agrees(&kept) {
         let features = model.data.features;
         let columns = &job.layers.columns;
-        kept = columns.sift(&model.attributes, features, &model.sieve, &mut Vec::new())?;
+        let mut lost = Vec::new();
+        kept = columns.sift(&model.attributes, features, &model.sieve, &mut lost)?;
+        warn(job, &model.name, lost);
         // La table n'attend pas la carte.
         let awaited = job.change(|list| {
             let layers = list.layers.iter_mut();
@@ -854,6 +901,19 @@ fn sift(job: &Job, model: &LayerInfo) -> Result<(), &'static str> {
         if awaited != Some(true) {
             return Ok(());
         }
+    }
+    if filters::features(&kept) == filters::features(&model.shown) {
+        // Un tableau a changé, mais pas ce que la carte montre.
+        job.change(|list| {
+            let layers = list.layers.iter_mut();
+            for layer in layers.filter(|layer| {
+                same_choice(layer, model)
+                    && filters::features(&layer.shown) == filters::features(&kept)
+            }) {
+                layer.shown = kept.clone();
+            }
+        });
+        return Ok(());
     }
     let crs = Crs::from_code(model.crs).ok_or("content")?;
     let mesh = prepare(&model.data, filters::features(&kept), crs, job.projection)?;
@@ -919,10 +979,13 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             edition: 0,
             off_map: kind.is_some() && mesh.bounds.is_none(),
             sieve: Sieve::default(),
+            joins: Vec::new(),
             kept: None,
             shown: None,
             data,
+            own: attributes.clone(),
             attributes,
+            basis: Basis::default(),
             index: mesh.index.clone(),
         });
         job.app
@@ -974,7 +1037,7 @@ pub fn travel(app: AppHandle, back: bool) {
     }
     if found.is_some() {
         load(app.clone());
-        follow_filters(app.clone());
+        follow(app.clone());
     }
 }
 
@@ -989,7 +1052,13 @@ fn read(app: AppHandle, again: bool) {
     for layer in app.state::<Layers>().list().layers {
         let wanted = again || layer.state == LayerState::Loading;
         if wanted && !sources.contains(&layer.source) {
-            sources.push(layer.source);
+            // Les tableaux d'abord : les couches qui leur sont reliées en ont besoin.
+            let place = if layer.kind.is_none() {
+                0
+            } else {
+                sources.len()
+            };
+            sources.insert(place, layer.source);
         }
     }
     if sources.is_empty() {
@@ -1019,6 +1088,8 @@ fn read(app: AppHandle, again: bool) {
         if missing && !job.is_over() {
             let _ = job.app.emit("files-missing", ());
         }
+        // Une couche qui n'a pas été relue peut dépendre d'un tableau qui l'a été.
+        follow(job.app.clone());
     });
 }
 
@@ -1045,7 +1116,7 @@ impl Content {
     fn of(layer: &LayerInfo) -> Self {
         Self {
             data: layer.data.clone(),
-            attributes: layer.attributes.clone(),
+            attributes: layer.own.clone(),
             table: layer.source.table.clone(),
             declared: layer.declared,
         }
@@ -1085,21 +1156,24 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
     let concerned = |layer: &LayerInfo| layer.source == *source && content.is_new(layer);
     // Les copies d'une couche partagent tout, sauf si leur système de coordonnées diffère.
     loop {
-        let layers = job.layers.list().layers;
-        let next = layers.iter().find(|layer| concerned(layer));
+        let list = job.layers.list();
+        let next = list.layers.iter().find(|layer| concerned(layer));
         let Some(next) = next.filter(|_| !job.is_over()) else {
             return Ok(());
         };
         let (code, sieve) = (content.crs(next), &next.sieve);
         let mut lost = Vec::new();
-        let (attributes, features) = (&content.attributes, content.data.features);
-        let kept = (job.layers.columns).sift(attributes, features, sieve, &mut lost)?;
+        let (columns, features) = (&job.layers.columns, content.data.features);
+        let (attributes, basis) =
+            columns.join(&list, next, &content.attributes, features, &mut lost);
+        let kept = columns.sift(&attributes, features, sieve, &mut lost)?;
         let crs = Crs::from_code(code).ok_or("content")?;
         let shown = filters::features(&kept);
         let mesh = prepare(&content.data, shown, crs, job.projection)?;
         job.change(|list| {
             let mut layers: Vec<_> = (list.layers.iter_mut())
-                .filter(|l| concerned(l) && content.crs(l) == code && l.sieve == *sieve)
+                .filter(|l| concerned(l) && content.crs(l) == code)
+                .filter(|l| l.sieve == *sieve && l.joins == next.joins)
                 .collect();
             // D'abord celles que la carte montre déjà : elle ne fait que les replacer.
             layers.sort_by_key(|layer| !layer.is_drawn());
@@ -1114,7 +1188,9 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
                 layer.declared = content.declared;
                 layer.edition += 1;
                 layer.data = content.data.clone();
-                layer.attributes = content.attributes.clone();
+                layer.own = content.attributes.clone();
+                layer.attributes = attributes.clone();
+                layer.basis = basis.clone();
                 layer.kept = kept.clone();
                 layer.drawn_from(&mesh, kept.clone());
             }
@@ -1130,9 +1206,7 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
                 }
             }
         });
-        for (what, code) in lost {
-            job.report(format!("{}, {what}", next.name), code);
-        }
+        warn(job, &next.name, lost);
     }
 }
 
@@ -1206,10 +1280,13 @@ pub mod tests {
             edition: 0,
             off_map: false,
             sieve: Sieve::default(),
+            joins: Vec::new(),
             kept: None,
             shown: None,
             data: Arc::default(),
+            own: Arc::default(),
             attributes: Arc::default(),
+            basis: Basis::default(),
             index: Arc::default(),
         }
     }
@@ -1343,6 +1420,14 @@ pub mod tests {
         let list = LayerList {
             layers: vec![LayerInfo {
                 group: Some(3),
+                joins: vec![Join {
+                    table: 7,
+                    how: Junction {
+                        field: "insee".into(),
+                        key: "code".into(),
+                        columns: None,
+                    },
+                }],
                 ..layer(0, "communes")
             }],
             groups: vec![LayerGroup {
@@ -1372,7 +1457,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données"},"style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données"},"style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);
