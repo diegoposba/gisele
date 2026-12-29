@@ -25,7 +25,7 @@ use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::{ColumnSummary, CsvSettings, Field, Points, Rule, Value};
+use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule, Value};
 use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
@@ -170,6 +170,13 @@ fn set_layer_style(id: u32, style: LayerStyle, app: AppHandle, layers: tauri::St
 #[tauri::command]
 fn set_look(id: u32, look: Look, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_look(&app, id, look);
+}
+
+/// Champs d'une couche, avec ceux de ses tableaux, ou un code d'erreur.
+#[tauri::command(async)]
+fn layer_fields(id: u32, layers: tauri::State<'_, Layers>) -> Result<Vec<Column>, &'static str> {
+    let layer = layers.layer(id).ok_or("content")?;
+    layers::guard(|| layer.attributes.columns())
 }
 
 /// Donne une couleur à chaque valeur d'un champ, ou un code d'erreur. Sur le même champ, refait les
@@ -747,6 +754,7 @@ fn main() {
             set_layer_opacity,
             set_layer_style,
             set_look,
+            layer_fields,
             sort_by,
             set_categories,
             set_palette,

@@ -23,6 +23,9 @@ export type LayerStyle = {
   ringWidth: number;
 };
 
+/** Contour assorti d'une couche dont chaque entité a sa couleur. Voir `NEUTRAL` dans style.rs. */
+export const NEUTRAL: Rgb = [0x4d, 0x49, 0x43];
+
 export type ColorKey = 'color' | 'outline' | 'ring';
 type SizeKey = 'outlineWidth' | 'lineWidth' | 'pointSize' | 'ringWidth';
 
@@ -33,6 +36,15 @@ export type Field = { text: string } & (
 );
 
 export type Section = { title: string; fields: Field[] };
+
+/** Réglages communs à tous les types de représentation : sans la couleur, que chacun choisit. */
+export function commonSections(kind: Layer['kind']): Section[] {
+  const sections = sectionsFor(kind).map(({ title, fields }) => ({
+    title,
+    fields: fields.filter((field) => field.type !== 'color' || field.key !== 'color'),
+  }));
+  return sections.filter(({ fields }) => fields.length > 0);
+}
 
 /** Réglages utiles, selon ce que contient la couche. Mêmes bornes que dans Rust. */
 export function sectionsFor(kind: Layer['kind']): Section[] {

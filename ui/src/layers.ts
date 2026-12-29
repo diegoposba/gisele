@@ -1,5 +1,6 @@
 // Couches ouvertes. Rust les lit et les garde : ici, seulement de quoi les présenter.
 import { invoke } from '@tauri-apps/api/core';
+import type { Categories, Look, Sorting } from './categories';
 import type { Filter } from './filters';
 import type { Join } from './joins';
 import { m } from './paraglide/messages.js';
@@ -39,6 +40,13 @@ export type Layer = {
   query: string | null;
   /** Tableaux dont les colonnes s'ajoutent aux siennes. */
   joins: Join[];
+  look: Look;
+  /** Gardées même quand la couche est représentée autrement. */
+  categories: Categories | null;
+  /** `null` : Rust range encore les entités. */
+  sorting: Sorting | null;
+  /** Sa légende est dépliée. */
+  open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */
   kept: { turn: number; count: number } | null;
 };
@@ -103,7 +111,6 @@ export function showLayer(id: number, visible: boolean) {
   void invoke('set_layer_visible', { id, visible });
 }
 
-/** Un groupe part avec ses couches. Les fichiers ne sont pas touchés : il suffit de les rouvrir. */
 /** Des couches, ou un groupe avec les siennes. Annuler les ramène d'un coup. */
 export function removeLayers(ids: number[]) {
   void invoke('remove_layers', { ids });
@@ -142,6 +149,7 @@ export function ungroup(id: number) {
   void invoke('ungroup', { id });
 }
 
+/** Vaut aussi pour la légende d'une couche. */
 export function openGroup(id: number, open: boolean) {
   void invoke('open_group', { id, open });
 }
@@ -260,6 +268,7 @@ export function describeError({ file, code }: FileError): string {
     no_rows: m.error_table_no_rows,
     encoding: m.error_table_encoding,
     filter_column: m.error_filter_column,
+    category_column: m.error_category_column,
     query_lost: m.error_query_lost,
     join_column: m.error_join_column,
     coordinates: m.error_coordinates,

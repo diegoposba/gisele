@@ -1,12 +1,23 @@
 <script lang="ts">
-  // Symbologie : aspect de la couche choisie. La carte suit chaque réglage.
+  // Symbologie : façon de représenter la couche choisie, puis son aspect. La carte suit chaque
+  // réglage.
   import { untrack } from 'svelte';
+  import CategoriesPanel from './CategoriesPanel.svelte';
+  import { setLook, type Look } from './categories';
   import type { Rgb } from './color';
   import ColorField from './ColorField.svelte';
   import { formatPercent, formatSize, type Layer } from './layers';
   import { m } from './paraglide/messages.js';
   import RangeField from './RangeField.svelte';
-  import { sectionsFor, setLayerStyle, type ColorKey, type LayerStyle } from './style';
+  import Segment from './Segment.svelte';
+  import {
+    commonSections,
+    NEUTRAL,
+    sectionsFor,
+    setLayerStyle,
+    type ColorKey,
+    type LayerStyle,
+  } from './style';
 
   let { layer }: { layer: Layer } = $props();
 
@@ -19,8 +30,15 @@
   });
   /** Couleur dont le choix est déplié. */
   let open = $state<ColorKey | null>(null);
-  const sections = $derived(sectionsFor(layer.kind));
-  const changed = $derived(JSON.stringify(layer.style) !== JSON.stringify(layer.firstStyle));
+  const simple = $derived(layer.look === 'simple');
+  const sections = $derived(simple ? sectionsFor(layer.kind) : commonSections(layer.kind));
+  /** Aspect d'origine. Les catégories n'ont que faire de la couleur de la couche : elle reste. */
+  const first = $derived(simple ? layer.firstStyle : { ...layer.firstStyle, color: style.color });
+  const changed = $derived(JSON.stringify(layer.style) !== JSON.stringify(first));
+  const looks: { value: Look; text: string }[] = [
+    { value: 'simple', text: m.look_simple() },
+    { value: 'categories', text: m.look_categories() },
+  ];
 
   function set(change: Partial<LayerStyle>) {
     style = { ...style, ...change };
@@ -33,11 +51,21 @@
 
   /** Un contour assorti est calculé par Rust. */
   function colorOf(key: ColorKey): Rgb {
-    return key === 'outline' && style.outlineMatched ? layer.style.outline : style[key];
+    if (key !== 'outline' || !style.outlineMatched) return style[key];
+    return simple ? layer.style.outline : NEUTRAL;
   }
 </script>
 
 <p class="detail" title={layer.name}>{layer.name}</p>
+<div class="look">
+  <Segment
+    label={m.look_label()}
+    options={looks}
+    value={layer.look}
+    onchoose={(look) => setLook(layer.id, look)}
+  />
+</div>
+{#if !simple}<CategoriesPanel {layer} />{/if}
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>
     <h3>{title}</h3>
@@ -49,6 +77,7 @@
           color={colorOf(field.key)}
           open={open === field.key}
           matched={field.key === 'outline' ? style.outlineMatched : undefined}
+          matchText={simple ? undefined : m.style_neutral()}
           ontoggle={() => (open = open === field.key ? null : field.key)}
           oncolor={(color) => setColor(field.key, color)}
           onmatch={(outlineMatched) => set({ outline: colorOf('outline'), outlineMatched })}
@@ -75,7 +104,7 @@
     {/each}
   </section>
 {/each}
-<button class="button" disabled={!changed} onclick={() => set(layer.firstStyle)}>
+<button class="button" disabled={!changed} onclick={() => set(first)}>
   {m.style_reset()}
 </button>
 
@@ -86,6 +115,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .look {
+    display: grid;
+    padding-bottom: 12px;
+  }
+
+  .look :global(button) {
+    flex: 1;
   }
 
   section {
