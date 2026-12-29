@@ -71,6 +71,15 @@
     void show({ ...settings, kinds: { ...settings?.kinds, [name]: kind } });
   }
 
+  /** La colonne est retenue ici : au moment du choix, le menu est déjà fermé et `picking` vide. */
+  function choices(name: string, current: Kind) {
+    return (Object.keys(kinds) as Kind[]).map((kind) => ({
+      text: kinds[kind],
+      checked: kind === current,
+      run: () => setKind(name, kind),
+    }));
+  }
+
   function pick(event: MouseEvent, name: string, kind: Kind) {
     const opener = event.currentTarget as HTMLElement;
     if (picking?.name === name || !box) {
@@ -160,20 +169,12 @@
       <div class="kinds" style:left="{left}px" style:top="{top}px">
         <Menu
           label={m.csv_kind({ column: name, kind: kinds[kind] })}
-          groups={[
-            {
-              items: (Object.keys(kinds) as Kind[]).map((choice) => ({
-                text: kinds[choice],
-                checked: choice === kind,
-                run: () => setKind(name, choice),
-              })),
-            },
-          ]}
+          groups={[{ items: choices(name, kind) }]}
           focus="current"
           {opener}
           onclose={(refocus) => {
+            if (refocus) picking?.opener.focus();
             picking = null;
-            if (refocus) opener.focus();
           }}
         />
       </div>
