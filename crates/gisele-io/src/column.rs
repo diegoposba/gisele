@@ -55,9 +55,14 @@ impl<'a> Key<'a> {
 pub(crate) fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(value) => Some(*value),
-        Value::Text(text) => text.trim().parse().ok().filter(|v: &f64| v.is_finite()),
+        Value::Text(text) => parsed(text),
         _ => None,
     }
+}
+
+/// Texte qui s'écrit comme un nombre.
+pub(crate) fn parsed(text: &str) -> Option<f64> {
+    text.trim().parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 /// Construit une colonne, une entité après l'autre.

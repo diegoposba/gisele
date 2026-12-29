@@ -122,6 +122,11 @@ impl Attributes {
         }
     }
 
+    /// Colonnes de la table.
+    pub fn columns(&self) -> Result<Vec<Column>, ReadError> {
+        Ok(self.page(&[])?.columns)
+    }
+
     /// Une colonne entière. `features` : nombre d'entités de la couche. `None` : elle n'existe pas.
     pub fn column(&self, name: &str, features: usize) -> Result<Option<ColumnValues>, ReadError> {
         match self {
