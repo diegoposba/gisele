@@ -79,7 +79,12 @@
   const applied = $derived(filters.find((filter) => filter.column === column) ?? null);
   /** Ce dont dépend la liste. Une case cochée ici n'y change rien : elle ne se relit pas. */
   const source = $derived(
-    JSON.stringify([layer.id, layer.edition, filters.filter((filter) => filter.column !== column)]),
+    JSON.stringify([
+      layer.id,
+      layer.edition,
+      layer.query,
+      filters.filter((filter) => filter.column !== column),
+    ]),
   );
 
   /** Valeurs cochées absentes de la liste, trop longue ou limitée par un autre filtre. */

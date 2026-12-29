@@ -24,16 +24,19 @@ export function setFilter(id: number, column: string, rule: Rule | null) {
   void invoke('set_filter', { id, column, rule });
 }
 
+/** Retire aussi la requête. */
 export function clearFilters(id: number) {
   void invoke('clear_filters', { id });
 }
 
-/** `search` : ce que les valeurs doivent contenir. `skip` : nombre de valeurs déjà lues. */
+/** `search` : ce que les valeurs doivent contenir. `skip` : nombre de valeurs déjà lues. `whole` :
+    toutes les valeurs du fichier, sans tenir compte des filtres ni de la requête. */
 export function readColumn(
   layer: number,
   column: string,
   search: string,
   skip = 0,
+  whole = false,
 ): Promise<ColumnSummary> {
-  return invoke('column_summary', { layer, column, search, skip });
+  return invoke('column_summary', { layer, column, search, skip, whole });
 }

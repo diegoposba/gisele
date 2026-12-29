@@ -2,19 +2,20 @@
   // Table d'attributs de la couche choisie : entre les panneaux, en bas de la carte, ou en grand au
   // milieu de la fenêtre. C'est le même élément dans les deux cas : il garde sa place et ses rangées.
   import { listen } from '@tauri-apps/api/event';
-  import { untrack, type ComponentProps } from 'svelte';
+  import { tick, untrack, type ComponentProps } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { fly } from 'svelte/transition';
   import { chooseRow, describeFailure, feature, unselect } from './feature.svelte';
   import FilterPanel from './FilterPanel.svelte';
   import { clearFilters } from './filters';
   import Icon from './Icon.svelte';
-  import { describeContent, describeKept, describeState, type Layer } from './layers';
+  import { describeContent, describeKept, describeState, isFiltered, type Layer } from './layers';
   import { PANEL_TOP, type Zone } from './map';
   import Menu from './Menu.svelte';
   import type { Group } from './menus';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
+  import QueryBar from './QueryBar.svelte';
   import { surveyRows, type Rows } from './rows.svelte';
   import Segment from './Segment.svelte';
   import { heightLimits, resize, sortBy, table } from './table.svelte';
@@ -59,9 +60,11 @@
   const reading = $derived(layer?.state);
   /** Le fichier a été relu : ses entités ont pu changer. */
   const edition = $derived(layer?.edition);
-  /** Entités que gardent ses filtres. */
+  /** Entités que gardent ses filtres et sa requête. */
   const kept = $derived(layer?.kept?.turn);
   const sort = $derived(layer && table.sorts[layer.id]);
+  /** Le champ de requête se montre de lui-même quand la couche a une requête. */
+  const asking = $derived(!!layer && (table.asking[layer.id] ?? layer.query !== null));
   /** Une seule couche, déjà montrée : il n'y a rien à choisir. */
   const pickable = $derived(choices.some(({ items }) => items.some((item) => !item.checked)));
   const chosen = $derived(
@@ -178,6 +181,12 @@
     if (zoom) table.enlarged = false;
   }
 
+  async function ask(id: number) {
+    table.asking[id] = !asking;
+    await tick();
+    dialog?.querySelector<HTMLElement>('textarea')?.focus();
+  }
+
   function filter(column: string, opener: HTMLElement) {
     filtering = filtering?.column === column ? null : { column, opener };
   }
@@ -286,7 +295,7 @@
         {/if}
       </div>
       <span class="detail" role="status">{total}</span>
-      {#if layer?.filters.length}
+      {#if layer && isFiltered(layer)}
         <button class="clear" onclick={() => clearFilters(layer.id)}>{m.filters_clear()}</button>
       {/if}
       <span class="space"></span>
@@ -301,6 +310,15 @@
           hint={m.table_scope_hint()}
           onchoose={(scope) => (table.onlySeen = scope === 'seen')}
         />
+        <button
+          class={['square', { active: layer.query !== null }]}
+          aria-label={m.query()}
+          aria-expanded={asking}
+          onclick={() => ask(layer.id)}
+        >
+          <Icon name="requete" />
+          <span class="tip" aria-hidden="true">{m.query()}</span>
+        </button>
       {/if}
       <button
         class="square"
@@ -317,6 +335,11 @@
         <span class="tip" aria-hidden="true">{m.close()}</span>
       </button>
     </header>
+    {#if layer && asking && rows?.layer === layer.id && rows.columns.length}
+      {#key layer.id}
+        <QueryBar {layer} columns={rows.columns} ceiling={table.enlarged ? MARGIN : PANEL_TOP} />
+      {/key}
+    {/if}
     {#if !layer}
       <p>{m.table_no_layer()}</p>
     {:else if layer.state !== 'ready'}
@@ -373,6 +396,8 @@
 
   /* On voit encore un peu la carte tout autour. */
   .enlarged {
+    --side: 22px;
+
     inset: 0;
     width: calc(100vw - 112px);
     max-width: none;
@@ -509,8 +534,14 @@
     height: 32px;
   }
 
-  .square:hover {
+  .square:is(:hover, [aria-expanded='true']) {
     background: var(--couleur-retrait);
+  }
+
+  /* Une requête choisit les entités, que son champ soit montré ou non. */
+  .square.active {
+    background: var(--couleur-accent);
+    color: var(--couleur-sur-accent);
   }
 
   .square + .square {
@@ -520,6 +551,11 @@
   .tip {
     top: calc(100% + 4px);
     right: 0;
+  }
+
+  /* Elle cacherait les boutons du champ que l'on vient de montrer. */
+  .square[aria-expanded='true'] .tip {
+    visibility: hidden;
   }
 
   p {

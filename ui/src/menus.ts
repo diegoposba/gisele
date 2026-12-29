@@ -5,6 +5,7 @@ import { clearFilters } from './filters';
 import { keyName, REDO_KEY, REFRESH_KEY } from './keys';
 import {
   chooseLayers,
+  isFiltered,
   isLost,
   joinGroup,
   moveLayer,
@@ -291,7 +292,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
       items: [
         { text: m.layer_style(), run: () => openStyle(layer) },
         { text: m.layer_table(), run: () => openTable(layer) },
-        ...(layer.filters.length
+        ...(isFiltered(layer)
           ? [{ text: m.filters_clear(), run: () => clearFilters(layer.id) }]
           : []),
         { text: m.layer_crs(), run: state === 'ready' ? () => chooseLayerCrs(layer) : undefined },

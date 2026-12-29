@@ -32,7 +32,9 @@ export type Layer = {
   /** Rien de la couche ne tient sur la carte, dans la projection en cours. */
   offMap: boolean;
   filters: Filter[];
-  /** Entités que gardent ses filtres. `turn` change à chaque nouveau choix. `null` : toutes. */
+  /** Requête, telle qu'elle est écrite. Une entité doit la passer, ainsi que tous les filtres. */
+  query: string | null;
+  /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */
   kept: { turn: number; count: number } | null;
 };
 
@@ -175,6 +177,11 @@ export function describeKept(kept: number, features: number): string {
   return m.layer_kept({ count, all });
 }
 
+/** Un filtre ou une requête choisit ses entités. */
+export function isFiltered({ filters, query }: Layer): boolean {
+  return filters.length > 0 || query !== null;
+}
+
 /** Son fichier est introuvable ou illisible. */
 export function isLost({ state }: Layer): boolean {
   return state === 'missing' || state === 'unreadable';
@@ -212,6 +219,7 @@ export function describeError({ file, code }: FileError): string {
     empty: m.error_layer_empty,
     changed: m.error_layer_changed,
     filter_column: m.error_filter_column,
+    query_lost: m.error_query_lost,
     too_large: m.error_layer_too_large,
     curves: m.error_layer_curves,
     project_file: m.error_project_file,

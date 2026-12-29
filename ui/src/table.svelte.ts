@@ -19,6 +19,8 @@ export const table = $state({
   onlySeen: false,
   /** Colonne qui range chaque couche. Le projet ne la garde pas. */
   sorts: {} as Record<number, Sort | undefined>,
+  /** Couches dont on a montré ou caché le champ de requête. */
+  asking: {} as Record<number, boolean | undefined>,
   height: Number(localStorage.getItem(HEIGHT_KEY)) || Math.round(window.innerHeight * 0.34),
 });
 
