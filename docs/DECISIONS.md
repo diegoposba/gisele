@@ -316,7 +316,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une choroplèthe demande le nombre de classes et la méthode : continue, Jenks, quantiles, intervalles égaux, manuelle, etc.
 - **Conséquences** : M3 passe de dix à douze étapes (`docs/M3.md`), la bivariée et H3 étant nouvelles. Des palettes sont à créer, dont des grilles pour la bivariée. H3 demandera sans doute une bibliothèque de plus.
 
-## D029. Tri, filtres et requête de la table (tri et filtres essayés, requête à essayer, 2026-12-29)
+## D029. Tri, filtres et requête de la table (validée, 2026-12-29)
 - **Contexte** : les attributs d'un Shapefile ou d'un GeoPackage restent dans le fichier (D024). Trier ou filtrer demande de connaître une colonne entière, et la carte doit montrer la même chose que la table.
 - **Options** pour la carte : refaire le dessin avec les entités gardées, ou laisser la carte graphique les trier, ce qui arrive en M3.3.
 - **Décision** :
