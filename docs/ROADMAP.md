@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, M2.bis et logo temporaire compris, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#30](https://github.com/diegoposba/gisele/pull/30)), chaque branche étant gardée. En cours : M3.1 (`docs/M3.md`), sur la branche `feat/m3-1-tri-filtres`. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, M2.bis et logo temporaire compris, est fusionné dans `main` depuis le 27 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#30](https://github.com/diegoposba/gisele/pull/30)), chaque branche étant gardée. En cours : M3.1 (`docs/M3.md`), en deux branches qui se suivent, `feat/m3-1-tri-filtres` puis `feat/m3-1-requete`. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -51,7 +51,7 @@ Session dédiée, sans écran d'application. Aucun travail d'interface sérieux 
 
 Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 décembre 2026, revu le 28 avec les types de représentation voulus par Diego (D028). Ordre à confirmer.
 
-- [~] **M3.1** Table : tri, filtres et requêtes, qui agissent aussi sur la carte (D029). Tri et filtres à essayer par Diego, requête à faire
+- [~] **M3.1** Table : tri, filtres et requêtes, qui agissent aussi sur la carte (D029). Tri et filtres essayés, requête à essayer par Diego
 - [ ] **M3.2** Ouvrir un CSV et le relier à une couche par un champ (avancé de M4.3)
 - [ ] **M3.3** Choix de la représentation dans la symbologie, et catégories : une couleur par valeur. Points, lignes et polygones, avec la légende dans le panneau Couches
 - [ ] **M3.4** Choroplèthes : continue, Jenks, quantiles, intervalles égaux, moyenne et écart-type, manuelle, avec histogramme. Points, lignes et polygones

@@ -316,7 +316,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une choroplèthe demande le nombre de classes et la méthode : continue, Jenks, quantiles, intervalles égaux, manuelle, etc.
 - **Conséquences** : M3 passe de dix à douze étapes (`docs/M3.md`), la bivariée et H3 étant nouvelles. Des palettes sont à créer, dont des grilles pour la bivariée. H3 demandera sans doute une bibliothèque de plus.
 
-## D029. Tri, filtres et requête de la table (tri et filtres à essayer, 2026-12-29)
+## D029. Tri, filtres et requête de la table (tri et filtres essayés, requête à essayer, 2026-12-29)
 - **Contexte** : les attributs d'un Shapefile ou d'un GeoPackage restent dans le fichier (D024). Trier ou filtrer demande de connaître une colonne entière, et la carte doit montrer la même chose que la table.
 - **Options** pour la carte : refaire le dessin avec les entités gardées, ou laisser la carte graphique les trier, ce qui arrive en M3.3.
 - **Décision** :
@@ -327,8 +327,11 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - La carte est redessinée avec les seules entités gardées. La table change tout de suite, la carte suit, et un filtre modifié entre-temps remplace le précédent. Choix de Diego.
   - Une entité écartée ne répond plus au clic, ne compte plus dans « Visibles », et « Zoomer sur la couche » cadre ce qui reste.
   - Si une colonne filtrée disparaît du fichier, son filtre est laissé de côté, avec un message.
-  - La requête parlera la langue de QGIS, en mots anglais seulement ; ses règles sont dans `docs/M3.md`. Choix de Diego.
+  - La requête parle la langue de QGIS, en mots anglais seulement ; ses règles sont dans `docs/M3.md`. Choix de Diego. Elle s'ajoute aux filtres, s'annule, s'enregistre et se réapplique comme eux, et « Effacer les filtres » la retire aussi.
+  - Une requête mal écrite ne change rien à la couche : Rust renvoie un code et la place du mot en cause, que l'interface souligne et explique. Une requête devenue impossible, parce qu'une colonne a disparu, est laissée de côté avec un message.
+  - Une condition qui ne dépend que d'une colonne est calculée une fois par valeur différente, pas une fois par entité. Sur les 690 890 parcelles : 8 à 50 ms pour une comparaison sur une commune ou une contenance, 120 ms pour un calcul entre deux colonnes, 110 à 600 ms pour un `like` sur les identifiants, tous différents.
+  - Le champ de requête est un simple champ de texte posé sur le même texte en couleurs, sans éditeur de code tout fait, trop gros pour une ligne. L'interface a son propre découpage du texte, pour les couleurs et les propositions seulement : c'est toujours Rust qui lit la requête.
   - Aucune bibliothèque de plus.
 - **Conséquences** :
-  - Le projet garde la version 1 : les filtres sont une rubrique facultative. Une Gisèle plus ancienne ouvre le projet sans les filtres.
+  - Le projet garde la version 1 : les filtres et la requête sont des rubriques facultatives. Une Gisèle plus ancienne ouvre le projet sans eux.
   - Une colonne où tout est différent, comme un identifiant, coûte plus cher : 1,5 s au premier tri de 690 890 parcelles, contre 0,1 s pour une contenance.
