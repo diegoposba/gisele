@@ -365,3 +365,14 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Pas de couche reliée à une autre couche, ni de tableau relié à un tableau.
 - **Mesures**, en version finale, sur 690 890 parcelles : champs proposés en 0,2 s, bilan et jointure avec un tableau par commune en moins de 0,1 s ; avec un tableau de 690 890 lignes, 0,35 s puis 0,15 s, et 0,5 s pour lire une colonne ajoutée.
 - **Conséquences** : le projet désigne le tableau par son rang parmi les couches.
+
+## D032. Placer les lignes d'un tableau sur la carte (2026-12-29)
+- **Contexte** : beaucoup de CSV donnent un lieu par ligne, avec deux colonnes de coordonnées, mais rien n'y dit lesquelles ni dans quel système.
+- **Décision** :
+  - Un tableau placé reste la même couche, lue autrement (`CsvSettings.points`, dans `crates/gisele-io/src/points.rs`) : filtres, requête, table, F5, projet et Annuler suivent sans code à part. Le fichier n'est pas modifié. « Revenir au tableau » fait le chemin inverse, et délie les tableaux qui lui étaient reliés.
+  - Colonnes proposées d'après leurs noms seulement (longitude et latitude, lon et lat, x et y, abscisse et ordonnée…), en français ou en anglais. Sinon, rien n'est proposé.
+  - Système proposé d'après les coordonnées, avec les mêmes règles que pour un fichier qui n'indique pas le sien (D018). Un dixième des points de chaque côté est ignoré, pour que quelques lignes à (0, 0) ne faussent rien. Si aucun système ne va, sauf en échangeant les deux colonnes, la fenêtre le dit et propose de les inverser ; elle ne le fait jamais d'elle-même.
+  - Une ligne sans coordonnées, ou dont une coordonnée n'est pas un nombre, n'est pas placée mais reste dans la table. La fenêtre les compte et montre jusqu'à 20 valeurs illisibles, sans les corriger.
+  - Un tableau déjà relié le reste : ses points forment une couche de plus, du même nom, en haut de la liste.
+- **Mesures**, en version finale, sur 441 734 ventes (30 Mo) : bilan en 0,15 s, lecture et mise en place en 0,4 s.
+- **Conséquences** : si les colonnes disparaissent du fichier, la couche garde sa place, un message le dit, et « Position des points » relit le fichier pour en choisir d'autres. Une position écrite dans une seule colonne (« 48.85, 2.35 ») n'est pas lue pour l'instant.
