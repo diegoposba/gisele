@@ -490,18 +490,24 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - De nombreux doublons au même endroit prennent la couleur la plus forte et pâlissent le reste de la carte : l'intensité est là pour cela.
   - Un très grand polygone fait une tache à son centre, pas sur toute sa forme. Selon la surface, une grande forêt peut donc l'emporter sur une ville.
 
-## D038. Hexagones H3 : entités regroupées par hexagone (premier temps codé, à valider par Diego, 2026-12-30)
+## D038. Hexagones H3 : entités regroupées par hexagone (à valider par Diego, 2026-12-30)
 - **Contexte** : compter des points ou des polygones dans des cases égales, sans créer de couche. Diego a choisi Jenks au départ, une taille fixe ou qui suit le zoom, et les polygones aussi.
 - **Bibliothèque** : `h3o` 0.9.4, écrite en Rust, BSD-3-Clause. Les versions suivantes ne se compilent pas avec Rust 1.93. Le découpage est une norme : une version plus récente donnera les mêmes hexagones, et les identifiants sont ceux des autres logiciels.
 - **Compter** : une entité compte une fois, à son point ou au centre de son polygone (D036). Son nombre est un, la valeur d'un champ, ou sa surface (D034). Une valeur vide n'entre ni dans la somme ni dans la moyenne ; un hexagone dont aucune entité n'a de valeur prend la couleur « Sans valeur ». Contrairement à la heatmap, les valeurs nulles et négatives comptent.
 - **Taille proposée** : assez d'hexagones pour voir où les entités se concentrent, sans en avoir un pour chacune. Quelques entités très éloignées n'y changent rien. Elle est ensuite gardée, comme si on l'avait choisie.
 - **Largeur affichée** : distance entre deux côtés opposés, d'après la surface moyenne de cette taille. Dans le champ, on écrit une largeur et Gisèle prend la taille la plus proche.
+- **Suivre le zoom** : la couche retient la largeur voulue à l'écran, et prend à chaque zoom la taille H3 la plus proche. Une taille de plus vient donc environ tous les 1,4 niveau de zoom.
+  - L'échelle est mesurée en un lieu fixe, le même dans toutes les projections. Se déplacer ne change jamais les hexagones ; changer de projection, presque jamais.
+  - Cocher la case ne change rien à l'écran : la taille du moment sert de repère. Bouger le curseur ensuite change ce repère.
+  - En attendant les nouveaux hexagones, la carte garde ceux d'avant. Si le zoom passe plusieurs tailles d'un coup, seule la dernière est calculée.
+  - Zoomer ne modifie pas le projet et ne s'annule pas.
+- **Classes choisies** : un nom, une couleur ou une classe cachée tient à un nombre de classes. Si une autre taille ou un filtre en donne moins, ces choix sont mis de côté, puis reviennent avec elles.
 - **Couleurs** (`Shades`, dans `src-tauri/src/choropleth.rs`) : les mêmes réglages et le même panneau que la choroplèthe, sortis de son code pour servir aux deux.
 - **Filtres** : les hexagones ne comptent que les entités gardées, et leurs classes sont recalculées, sauf des limites écrites à la main. C'est différent d'une choroplèthe, dont les limites ne bougent jamais : là, ce sont les nombres eux-mêmes qui changent.
 - **Dessin** : les hexagones forment une couche ordinaire, dessinée juste sous celle de leurs entités. Projections, 3D, contours et clic n'ont demandé aucun nouveau code dans le moteur. Au 180e méridien, un hexagone est coupé en deux ; autour d'un pôle, son contour suit le bord de la carte.
 - **Entités** : cachées au départ, et impossibles à cliquer tant qu'elles ne se voient pas. Un clic trouve d'abord l'entité, puis l'hexagone dessous.
 - **Vérification** : les identifiants suivent deux exemples de la documentation de H3 ; les hexagones d'une petite taille couvrent toute la Terre sans trou ni recouvrement ; sur trois couches, la somme des hexagones redonne le nombre d'entités.
-- **Mesures**, hors lecture du fichier : 393 117 points en 1 600 hexagones, 0,1 s ; 690 890 parcelles en 1 690 hexagones, 0,2 s. Au pire, une taille bien trop petite pour ces parcelles (453 648 hexagones de 50 m) : 1,7 s, sans bloquer la carte.
+- **Mesures**, hors lecture du fichier : 393 117 points en 1 600 hexagones, 0,1 s ; 690 890 parcelles en 1 690 hexagones, 0,2 s. Au pire, une taille bien trop petite pour ces parcelles (453 648 hexagones de 50 m) : environ 0,8 s, sans bloquer la carte. Les contours se calculent sur tous les cœurs, et une couche est partagée avec la carte au lieu d'être copiée.
 - **Limites** :
   - Une grande parcelle compte en entier dans l'hexagone de son centre.
   - D'un bout à l'autre du monde, la surface des hexagones varie du simple au double.
