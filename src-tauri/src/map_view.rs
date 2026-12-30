@@ -481,6 +481,8 @@ impl MapState {
         let mesh = |cells: &Option<Cells>| cells.as_ref().map(|cells| Arc::as_ptr(&cells.mesh));
         let (before, now) = (mesh(&layer.cells), mesh(&cells));
         if before != now {
+            // Même si leurs couleurs restent les mêmes.
+            self.dirty = true;
             // Une copie a déjà les mêmes : la carte graphique les garde une seule fois.
             let mut others = self.layers.iter();
             let twin = others.find(|other| mesh(&other.cells) == now);
@@ -1329,6 +1331,16 @@ mod tests {
         let (sent, _) = show(&mut map, [Paint::Hexagons(counted), both[1].clone()]);
         assert_eq!(sent, [("gone", HIGHLIGHT)]);
         assert!(map.chosen().is_none());
+
+        // Une classe cachée retire des hexagones sans changer aucune couleur.
+        map.dirty = false;
+        let fewer = Cells {
+            mesh: Arc::new(mesh(&shape, mercator)),
+            ..cells.clone()
+        };
+        let (sent, _) = show(&mut map, [both[0].clone(), Paint::Hexagons(fewer)]);
+        assert_eq!(sent, [("new", beneath(7))]);
+        assert!(map.dirty);
 
         // Placés pour une autre projection, ils attendent.
         let lambert = Cells {
