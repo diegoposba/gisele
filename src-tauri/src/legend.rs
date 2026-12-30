@@ -373,7 +373,7 @@ impl LayerInfo {
             self.look = Look::Simple;
         }
         if let Some(size) = self.size.as_mut().filter(|size| size.color == look) {
-            size.color = Look::Simple;
+            size.colored_by(Look::Simple, self.style.ring);
         }
     }
 

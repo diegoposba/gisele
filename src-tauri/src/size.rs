@@ -207,6 +207,21 @@ impl Size {
         self
     }
 
+    /// `look` : type dont viennent les couleurs. `ring` : contour de départ.
+    ///
+    /// Clair en couleur unie, il est assorti quand la couleur suit un champ : il détache alors les
+    /// cercles les plus pâles, et les hachures des nombres négatifs s'y voient.
+    pub fn colored_by(&mut self, look: Look, ring: [u8; 3]) {
+        let before = self.color.is_simple();
+        self.color = hue(look);
+        match (before, self.color.is_simple()) {
+            // Une autre couleur a été choisie : elle reste.
+            (true, false) if self.legend.outline == ring => self.legend.same_outline = false,
+            (false, true) => self.legend.same_outline = true,
+            _ => {}
+        }
+    }
+
     /// Écarte ce qui n'a pas de sens, dans un projet retouché.
     pub fn settled(self) -> Self {
         Self {
@@ -631,9 +646,10 @@ impl LayerInfo {
 impl LayerList {
     /// `look` : type dont les tailles d'une couche prennent les couleurs. `Simple` : les leurs.
     pub fn set_size_color(&mut self, id: u32, look: Look) {
-        let rank = self.rank(id);
-        if let Some(size) = rank.and_then(|rank| self.layers[rank].size.as_mut()) {
-            size.color = hue(look);
+        let Some(rank) = self.rank(id) else { return };
+        let layer = &mut self.layers[rank];
+        if let Some(size) = &mut layer.size {
+            size.colored_by(look, layer.style.ring);
         }
     }
 
@@ -680,6 +696,7 @@ mod tests {
     use std::time::Instant;
 
     use gisele_core::layer::GeometryKind;
+    use gisele_core::style::shaded;
     use gisele_io::{Rule, Value};
 
     use super::*;
@@ -929,13 +946,39 @@ mod tests {
     }
 
     #[test]
+    fn the_outline_matches_the_colors_of_a_field() {
+        let (columns, mut list) = (Columns::default(), typed(&ROWS));
+        size(&columns, &mut list, "solde");
+        let ring = list.layers[0].style.ring;
+        let outline = |list: &LayerList| {
+            let legend = &known(list).legend;
+            legend.same_outline.then_some(legend.outline)
+        };
+        assert_eq!(outline(&list), Some(ring), "clair, en couleur unie");
+        list.set_size_color(LAYER, Look::Categories);
+        assert_eq!(outline(&list), None);
+        // Remis à la main, il reste d'un champ à l'autre.
+        list.set_outline(LAYER, Look::Size, true, ring);
+        list.set_size_color(LAYER, Look::Choropleth);
+        assert_eq!(outline(&list), Some(ring));
+        list.set_outline(LAYER, Look::Size, false, ring);
+        list.set_size_color(LAYER, Look::Simple);
+        assert_eq!(outline(&list), Some(ring));
+        // Une autre couleur a été choisie : elle reste aussi.
+        list.set_outline(LAYER, Look::Size, true, [9; 3]);
+        list.set_size_color(LAYER, Look::Categories);
+        assert_eq!(outline(&list), Some([9; 3]));
+    }
+
+    #[test]
     fn sizes_take_the_colors_of_another_field() {
         let (columns, mut list) = (Columns::default(), typed(&ROWS));
         size(&columns, &mut list, "solde");
         let plain = painted(&list);
         assert!(!plain.1.marked, "une seconde couleur dit déjà le signe");
         list.set_size_color(LAYER, Look::Categories);
-        assert_eq!(painted(&list), plain, "le champ reste à choisir");
+        let awaiting = painted(&list);
+        assert!(awaiting.0.of == plain.0.of && awaiting.1 == plain.1);
         color(&columns, &mut list, "type");
         assert_eq!(list.layers[0].look, Look::Size);
 
@@ -950,9 +993,7 @@ mod tests {
         let fills: Vec<_> = classes.tints.iter().map(|tint| tint.fill).collect();
         assert_eq!(fills[0], known(&list).legend.empty.color);
         assert_eq!(fills[1..], entries);
-        // Le contour reste celui des cercles.
-        let ring = list.layers[0].style.ring;
-        assert!(classes.tints.iter().all(|tint| tint.outline == ring));
+        assert!(classes.tints.iter().all(|t| t.outline == shaded(t.fill)));
         // Rien n'est à ranger de nouveau : les cercles sont les mêmes.
         assert!(sizes.marked && Arc::ptr_eq(&sizes.circles, &plain.1.circles));
 
@@ -963,7 +1004,9 @@ mod tests {
         assert_ne!(vivid.0.tints, classes.tints);
         assert!(Arc::ptr_eq(&vivid.0.of, &classes.of) && vivid.1 == sizes);
 
-        // Ce sont les réglages du type « Catégories ».
+        // Ce sont les réglages du type « Catégories », sauf le contour.
+        let ring = list.layers[0].style.ring;
+        list.set_outline(LAYER, Look::Size, true, ring);
         list.set_look(LAYER, Look::Categories);
         follow(&columns, &mut list);
         let Paint::Classes(alone) = list.layers[0].paint() else {
@@ -1049,10 +1092,12 @@ mod tests {
         color(&columns, &mut list, "type");
         list.layers[0].categories.as_mut().unwrap().field = "absent".into();
         follow(&columns, &mut list);
-        assert_eq!(painted(&list), plain);
+        let (classes, sizes) = painted(&list);
+        assert!(classes.of == plain.0.of && sizes == plain.1);
         assert_eq!(known(&list).color, Look::Categories);
         list.layers[0].forget_fields(|field| field == "solde");
         assert_eq!(known(&list).color, Look::Simple);
+        assert_eq!(painted(&list), plain);
         assert_eq!(list.layers[0].look, Look::Size);
     }
 
