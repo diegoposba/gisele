@@ -30,13 +30,13 @@ export type Field = { text: string } & (
   | { type: 'color'; key: ColorKey }
   | { type: 'opacity'; key: 'fillOpacity' }
   | { type: 'size'; key: SizeKey; min: number; max: number }
-  /** Contour des catégories : une couleur chacune, ou la même pour toutes. */
+  /** Contour des lignes de la légende : une couleur chacune, ou la même pour toutes. */
   | { type: 'shared'; key: 'sameOutline' }
 );
 
 export type Section = { title: string; fields: Field[] };
 
-/** Ce qui reste à régler quand chaque catégorie a ses couleurs. */
+/** Ce qui reste à régler quand la légende a ses couleurs. */
 export function sharedSections(kind: Layer['kind']): Section[] {
   const shared: Field = { type: 'shared', key: 'sameOutline', text: m.category_same_outline() };
   const outline = m.style_outline();

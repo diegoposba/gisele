@@ -1,8 +1,10 @@
 // Couches ouvertes. Rust les lit et les garde : ici, seulement de quoi les présenter.
 import { invoke } from '@tauri-apps/api/core';
-import type { Categories, Look, Sorting } from './categories';
+import type { Categories, Sorting } from './categories';
+import type { Choropleth, Grading } from './choropleth';
 import type { Filter } from './filters';
 import type { Join } from './joins';
+import type { Look } from './legend';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 import type { Points } from './points';
@@ -43,6 +45,9 @@ export type Layer = {
   categories: Categories | null;
   /** `null` : Rust range encore les entités. */
   sorting: Sorting | null;
+  choropleth: Choropleth | null;
+  /** Répartition de ses valeurs. `null` : elle se calcule. */
+  grading: Grading | null;
   /** Sa légende est dépliée. */
   open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */
@@ -179,7 +184,7 @@ export function counted(number: number, one: Counted, many: Counted): string {
 
 /** Sans `kind`, le fichier ne dit pas de quelles géométries il s'agit. */
 export function describeContent(kind: Layer['kind'], features: number): string {
-  const total = counted(features, m.layer_feature, m.layer_features);
+  const total = formatFeatures(features);
   return kind ? `${KINDS[kind]()}, ${total}` : total;
 }
 
@@ -190,9 +195,7 @@ export function describeCount(layer: Layer): string {
     const [count, all] = [kept.count, features].map((n) => n.toLocaleString(getLocale()));
     return m.layer_kept({ count, all });
   }
-  return isTable(layer)
-    ? counted(features, m.table_row, m.table_rows)
-    : counted(features, m.layer_feature, m.layer_features);
+  return isTable(layer) ? counted(features, m.table_row, m.table_rows) : formatFeatures(features);
 }
 
 /** Tableaux reliés à une couche : le panneau les montre dans sa rangée. */
@@ -232,6 +235,10 @@ export function describeState(state: Exclude<LayerState, 'ready'>): string {
     unreadable: m.layer_unreadable,
   };
   return states[state]();
+}
+
+export function formatFeatures(count: number): string {
+  return counted(count, m.layer_feature, m.layer_features);
 }
 
 export function describeLayer(layer: Layer): string {

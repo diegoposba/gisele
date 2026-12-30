@@ -534,20 +534,30 @@ impl Layers {
     /// Représente une couche d'après un nombre.
     pub fn measure(&self, app: &AppHandle, id: u32, by: Measure) -> Result<(), &'static str> {
         let layer = self.layer(id).ok_or("content")?;
-        self.grade(app, id, self.columns.measured(&layer, by)?);
+        self.grade(app, id, None, self.columns.measured(&layer, by)?);
         Ok(())
     }
 
     /// Change la méthode d'une choroplèthe, ou ses réglages.
     pub fn plan(&self, app: &AppHandle, id: u32, plan: Plan) -> Result<(), &'static str> {
         let layer = self.layer(id).ok_or("content")?;
-        self.grade(app, id, self.columns.planned(&layer, plan)?);
+        let before = layer.choropleth.as_ref().map(|choropleth| choropleth.plan);
+        // Le curseur du nombre de classes ne laisse qu'une étape à annuler.
+        let counting = before.is_some_and(|before| before.method == plan.method);
+        let series = counting.then_some(Series::Classes(id));
+        self.grade(app, id, series, self.columns.planned(&layer, plan)?);
         Ok(())
     }
 
-    fn grade(&self, app: &AppHandle, id: u32, (choropleth, grading): (Choropleth, Grading)) {
+    fn grade(
+        &self,
+        app: &AppHandle,
+        id: u32,
+        series: Option<Series>,
+        (choropleth, grading): (Choropleth, Grading),
+    ) {
         let grading = Arc::new(grading);
-        self.act(app, None, |list| {
+        self.act(app, series, |list| {
             if let Some(rank) = list.rank(id) {
                 let layer = &mut list.layers[rank];
                 (layer.look, layer.choropleth) = (Look::Choropleth, Some(choropleth));

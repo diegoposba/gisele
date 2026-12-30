@@ -1,7 +1,8 @@
 // Lignes d'une longue légende. Les premières viennent avec la couche ; les autres se demandent à
 // Rust, et se relisent quand les catégories changent.
-import { lineOf, readCategories, type Line } from './categories';
+import { lineOf, readCategories } from './categories';
 import type { Layer } from './layers';
+import type { Line } from './legend';
 
 /** Lignes lues d'un coup. Il y en a deux fois plus à chaque suite. */
 const PAGE = 200;

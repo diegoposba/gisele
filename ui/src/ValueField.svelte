@@ -76,6 +76,10 @@
     user-select: text;
   }
 
+  input:hover {
+    border-color: var(--couleur-filet-fort);
+  }
+
   input:focus {
     outline: none;
     border-color: var(--couleur-accent-texte);

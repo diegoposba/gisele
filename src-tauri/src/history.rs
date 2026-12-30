@@ -23,7 +23,9 @@ pub enum Series {
     Style(u32),
     /// Une ligne de la légende, d'après son rang.
     Entry(u32, Option<u32>),
-    /// Limites d'une choroplèthe.
+    /// Nombre de classes d'une choroplèthe.
+    Classes(u32),
+    /// Ses limites.
     Limits(u32),
     /// Valeurs cochées l'une après l'autre dans un filtre.
     Filter(u32),

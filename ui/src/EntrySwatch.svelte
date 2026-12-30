@@ -1,16 +1,16 @@
 <script lang="ts">
-  // Une catégorie telle qu'elle est sur la carte : surface et contour, trait, ou point.
-  import { outlineOf, type Categories, type Entry } from './categories';
+  // Une ligne de légende telle qu'elle est sur la carte : surface et contour, trait, ou point.
   import type { Layer } from './layers';
+  import { outlineOf, type Entry, type LegendStyle } from './legend';
 
-  type Props = { entry: Entry; categories: Categories; kind: Layer['kind'] };
-  let { entry, categories, kind }: Props = $props();
+  type Props = { entry: Entry; legend: LegendStyle; kind: Layer['kind'] };
+  let { entry, legend, kind }: Props = $props();
 </script>
 
 <span
   class={[kind, { hidden: entry.hidden }]}
   style:--fond="rgb({entry.color.join(' ')})"
-  style:--contour="rgb({outlineOf(entry, categories).join(' ')})"
+  style:--contour="rgb({outlineOf(entry, legend).join(' ')})"
 ></span>
 
 <style>
