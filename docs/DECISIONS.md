@@ -421,3 +421,17 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Limites** :
   - Au-delà de sept classes environ, deux classes voisines se distinguent mal d'une seule teinte. Le choix va jusqu'à vingt, comme demandé.
   - Sur des valeurs très étalées, les limites se serrent d'un côté de l'histogramme : les écrire est alors plus précis que les déplacer.
+
+## D035. Choroplèthe bivariée : deux nombres, une grille (à valider par Diego, 2026-12-30)
+- **Contexte** : colorer des polygones d'après deux nombres à la fois. Diego a choisi un type à part dans le menu, « Bivarié », plutôt qu'une option des choroplèthes ; la palette du départ (Ocre et ardoise) ; une grille 3 × 3 ou 2 × 2 ; les quantiles au départ ; et une légende en losange.
+- **Décision, pour les cases** (`src-tauri/src/bivariate.rs`) :
+  - Chaque nombre est classé seul, sur toutes les entités qui l'ont, avec les méthodes de D034 : ses limites sont celles d'une choroplèthe simple. La case est le croisement des deux classes.
+  - Il manque un des deux nombres : l'entité est « sans valeur ».
+  - Moyenne et écart-type : en deux classes, la moyenne ; en trois, un demi-écart-type de part et d'autre, ou un entier. La méthode continue n'est pas proposée.
+  - Des valeurs égales restent ensemble : la grille peut devenir un rectangle. Elle prend alors les couleurs des bords de la palette, pour garder le contraste.
+- **Réglages** : changer un champ garde les limites et le nom de l'autre. Changer la grille ou une méthode remet les couleurs et l'œil des cases, qui n'ont plus le même contenu ; inverser ou changer de palette ne fait que repeindre.
+- **Moteur** : rien de changé. Une case est une classe comme une autre (D033). Aucune dépendance ajoutée.
+- **Légende** (`ui/src/Diamond.svelte`) : une grille tournée de 45°, faite de vrais boutons, donc utilisable au clavier. Survoler une case remplace les noms des champs par ses limites, et donne son nombre d'entités. Une case cachée est vide et barrée : simplement pâlie, elle ressemblait à une autre couleur.
+- **Palettes** : cinq grilles de neuf couleurs dans `design/palettes.json`. Écart CIEDE2000 minimal entre deux couleurs quelconques, daltonismes compris : Ocre et ardoise 13,6, Brique et lagon 12,8, Corail et bleu 11,7, Or et marine 9,1, Grenat et sapin 9,0 ; avec le gris de « Sans valeur », 7,3 au moins.
+- **Vérification** : sur 240 régions d'Europe, les mêmes effectifs par case que R (`classInt`), en 3 × 3 et en 2 × 2, pour les quantiles, Jenks et les intervalles égaux. R n'a servi qu'à obtenir ces valeurs.
+- **Mesures**, sur 690 890 parcelles, en refaisant les mêmes calculs hors de l'application : deux champs en 0,25 s environ, 0,7 s de plus la première fois si l'on divise par la surface, puis 5 ms pour ranger les entités quand une limite bouge.
