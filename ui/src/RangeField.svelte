@@ -12,6 +12,8 @@
     /** Valeur telle qu'on l'écrit. */
     text: string;
     onvalue: (value: number) => void;
+    /** Nombre écrit à la main, et tel qu'il est écrit, quand ce n'est pas `value` que l'on lit. */
+    onwrite?: (value: number, written: string) => void;
     /** Sur une grande étendue, le curseur multiplie au lieu d'ajouter. `min` : plus que zéro. */
     log?: boolean;
     /** Son unité, si elle se choisit. */
@@ -25,6 +27,7 @@
     step = 1,
     text,
     onvalue,
+    onwrite,
     log = false,
     children,
   }: Props = $props();
@@ -57,7 +60,7 @@
     aria-valuetext={text}
     oninput={(event) => onvalue(valueAt(event.currentTarget.valueAsNumber))}
   />
-  <span class="mono"><ValueField {label} {text} onvalue={write} /></span>
+  <span class="mono"><ValueField {label} {text} onvalue={onwrite ?? write} /></span>
   {@render children?.()}
 </div>
 

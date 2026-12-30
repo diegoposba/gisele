@@ -37,7 +37,7 @@ const MANY: usize = 50_000;
 const NOBODY: u32 = u32::MAX;
 
 /// Géométries prêtes pour la carte graphique.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayerMesh {
     pub(crate) groups: Vec<Group>,
     /// Emprise dans le monde de la carte. `None` : toute la couche est hors de la carte.
@@ -47,7 +47,7 @@ pub struct LayerMesh {
 }
 
 /// Entités voisines, d'un même type.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Group {
     pub kind: Shape,
     pub area: FixedArea,
@@ -57,7 +57,7 @@ pub(crate) struct Group {
     pub levels: Vec<Level>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Level {
     /// Côté d'une case de la grille : 2 puissance `grid` unités entières. 0 : version exacte.
     pub grid: u32,
@@ -66,7 +66,7 @@ pub(crate) struct Level {
 }
 
 /// Sommets et ce qui les relie, dans le format de la carte graphique.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Mesh {
     pub area: FixedArea,
     /// Deux entiers de 32 bits par sommet.

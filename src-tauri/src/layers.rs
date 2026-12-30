@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use gisele_core::camera::View;
 use gisele_core::crs::{Crs, Placer};
+use gisele_core::hexagons::Statistic;
 use gisele_core::layer::{GeometryKind, VectorData};
 use gisele_core::pick::PickIndex;
 use gisele_core::projection::Projection;
@@ -29,6 +30,7 @@ use crate::categories::{self, Categories, Sorting};
 use crate::choropleth::{self, Choropleth, Grading, Measure, Plan};
 use crate::filters::{self, Columns, Facts, Kept, Lost, Refusal, Sieve, behind};
 use crate::groups::LayerGroup;
+use crate::h3::{self, Gathered, Grid, Hexagons, Locating};
 use crate::heat::{self, Heatmap, Melted, Spreading, Weighing, Weight};
 use crate::history::{History, Reach, Series};
 use crate::joins::{Basis, Join, Junction, Late};
@@ -153,6 +155,15 @@ pub struct LayerInfo {
     /// Densité de ses points sur la carte.
     #[serde(skip)]
     pub melted: Option<Arc<Melted>>,
+    /// Hexagones, sans leurs couleurs qui se retrouvent d'elles-mêmes.
+    #[serde(rename = "h3", serialize_with = "h3::brief")]
+    pub hexagons: Option<Hexagons>,
+    /// Où compter chaque entité. `None` : on le cherche.
+    #[serde(serialize_with = "filters::write")]
+    pub locating: Option<Arc<Locating>>,
+    /// Ce que contient chaque hexagone. `None` : on les compte.
+    #[serde(serialize_with = "filters::write")]
+    pub gathered: Option<Arc<Gathered>>,
     /// Sa légende est dépliée.
     pub open: bool,
     /// Entités de la table. `None` : toutes.
@@ -281,6 +292,7 @@ impl LayerInfo {
         (self.sorting, self.grading, self.crossing) = (None, None, None);
         (self.sizing, self.arranged) = (None, None);
         (self.weighing, self.melted) = (None, None);
+        (self.locating, self.gathered) = (None, None);
     }
 
     /// Oublie ce que son fichier a donné. La carte doit alors la retirer.
@@ -571,12 +583,26 @@ impl Layers {
     }
 
     /// Change la méthode d'une choroplèthe, ou ses réglages.
-    pub fn plan(&self, app: &AppHandle, id: u32, plan: Plan) -> Result<(), &'static str> {
+    pub fn plan(
+        &self,
+        app: &AppHandle,
+        id: u32,
+        look: Look,
+        plan: Plan,
+    ) -> Result<(), &'static str> {
         let layer = self.layer(id).ok_or("content")?;
-        let before = layer.choropleth.as_ref().map(|choropleth| choropleth.plan);
+        let shades = match look {
+            Look::H3 => layer.hexagons.as_ref().map(|hexagons| &hexagons.shades),
+            _ => layer.choropleth.as_ref().map(|own| &own.shades),
+        };
         // Le curseur du nombre de classes ne laisse qu'une étape à annuler.
-        let counting = before.is_some_and(|before| before.method == plan.method);
+        let counting = shades.is_some_and(|shades| shades.plan.method == plan.method);
         let series = counting.then_some(Series::Classes(id));
+        if look == Look::H3 {
+            self.act(app, series, |list| list.plan_hexagons(id, plan));
+            follow(app.clone());
+            return Ok(());
+        }
         self.grade(app, id, series, self.columns.planned(&layer, plan)?);
         Ok(())
     }
@@ -601,9 +627,12 @@ impl Layers {
     }
 
     /// Déplace les limites d'une choroplèthe.
-    pub fn set_limits(&self, app: &AppHandle, id: u32, limits: Vec<f64>) {
+    pub fn set_limits(&self, app: &AppHandle, id: u32, look: Look, limits: Vec<f64>) {
         let series = Some(Series::Limits(id, 0));
-        self.act(app, series, |list| list.set_limits(id, limits));
+        self.act(app, series, |list| match look {
+            Look::H3 => list.limit_hexagons(id, limits),
+            _ => list.set_limits(id, limits),
+        });
         follow(app.clone());
     }
 
@@ -675,6 +704,25 @@ impl Layers {
         let series = Some(Series::Style(id));
         self.act(app, series, |list| list.set_spreading(id, spreading));
         // Des mètres au lieu de pixels : les taches ne se comptent plus de la même façon.
+        follow(app.clone());
+    }
+
+    /// Change la taille ou l'aspect des hexagones d'une couche, ou montre ses entités.
+    pub fn set_grid(&self, app: &AppHandle, id: u32, grid: Grid) {
+        let series = Some(Series::Style(id));
+        self.act(app, series, |list| list.set_grid(id, grid));
+        follow(app.clone());
+    }
+
+    /// Change ce que donne chaque hexagone d'une couche.
+    pub fn count_hexagons(
+        &self,
+        app: &AppHandle,
+        id: u32,
+        value: Option<Weight>,
+        statistic: Statistic,
+    ) {
+        self.act(app, None, |list| list.count_hexagons(id, value, statistic));
         follow(app.clone());
     }
 
@@ -1313,6 +1361,9 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             heatmap: None,
             weighing: None,
             melted: None,
+            hexagons: None,
+            locating: None,
+            gathered: None,
             open: true,
             kept: None,
             shown: None,
@@ -1667,6 +1718,9 @@ pub mod tests {
             heatmap: None,
             weighing: None,
             melted: None,
+            hexagons: None,
+            locating: None,
+            gathered: None,
             open: true,
             kept: None,
             shown: None,
@@ -1844,7 +1898,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"h3":null,"locating":null,"gathered":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

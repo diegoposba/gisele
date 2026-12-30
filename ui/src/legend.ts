@@ -3,18 +3,27 @@
 import { invoke } from '@tauri-apps/api/core';
 import { axisName, type Bivariate } from './bivariate';
 import type { Categories } from './categories';
-import { ends, measureName, type Choropleth } from './choropleth';
+import { ends, measureName, type Choropleth, type Grading } from './choropleth';
 import { shaded, type Rgb } from './color';
 import { heatColors, weightName, type Heatmap } from './heatmap';
+import { valueName, type Hexagons } from './hexagons';
 import type { Layer } from './layers';
 import { m } from './paraglide/messages.js';
 import { markOf, signsOf, type Size } from './size';
 
 /** Types de représentation. Mêmes noms que `Look`, dans src-tauri/src/legend.rs. */
-export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate' | 'size' | 'heatmap';
+export type Look =
+  | 'simple'
+  | 'categories'
+  | 'choropleth'
+  | 'bivariate'
+  | 'size'
+  | 'heatmap'
+  /** Entités regroupées par hexagone. */
+  | 'h3';
 
 /** Réglages d'un type de représentation, sauf `simple`. */
-export type AnyLegend = Categories | Choropleth | Bivariate | Size | Heatmap;
+export type AnyLegend = Categories | Choropleth | Bivariate | Size | Heatmap | Hexagons;
 
 /** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. `hatched` :
  *  des hachures, de la couleur du contour, sur l'intérieur des polygones. `marked` : la
@@ -50,17 +59,19 @@ export type Line = {
   usual: string;
 };
 
-/** Types de représentation d'une couche. Sans `look` : prévu, pas encore fait (docs/M3.md). */
-export function looksFor(kind: Layer['kind']): { text: string; look?: Look }[] {
+/** Types de représentation d'une couche. */
+export function looksFor(kind: Layer['kind']): { text: string; look: Look }[] {
   const flat = kind === 'polygons' || kind === 'mixed';
+  // Ni une densité ni des hexagones ne comptent des lignes.
+  const counted = flat || kind === 'points';
   return [
     { text: m.look_simple(), look: 'simple' },
     { text: m.look_categories(), look: 'categories' },
     { text: m.look_choropleth(), look: 'choropleth' },
     ...(flat ? [{ text: m.look_bivariate(), look: 'bivariate' as const }] : []),
     { text: m.look_size(), look: 'size' },
-    ...(flat || kind === 'points' ? [{ text: m.look_heatmap(), look: 'heatmap' as const }] : []),
-    ...(kind === 'points' ? [{ text: m.look_h3() }] : []),
+    ...(counted ? [{ text: m.look_heatmap(), look: 'heatmap' as const }] : []),
+    ...(counted ? [{ text: m.look_h3(), look: 'h3' as const }] : []),
   ];
 }
 
@@ -71,12 +82,19 @@ export function legendOf(layer: Layer, look = layer.look): AnyLegend | null {
 }
 
 /** Ce que Rust a trouvé en rangeant les entités. `null` : il les range encore. */
-function foundIn({ sorting, grading, crossing, sizing, weighing }: Layer, look: Look) {
+function foundIn(layer: Layer, look: Look) {
+  const { sorting, grading, crossing, sizing, weighing, locating, gathered } = layer;
+  if (look === 'h3') return locating?.found === false ? locating : gathered;
   if (look === 'categories') return sorting;
   if (look === 'choropleth') return grading;
   if (look === 'bivariate') return crossing;
   if (look === 'size') return sizing;
   return look === 'heatmap' ? weighing : null;
+}
+
+/** Répartition des nombres qui donnent les couleurs d'une choroplèthe, ou d'hexagones. */
+export function gradingOf({ grading, gathered }: Layer, look: Look): Grading | null {
+  return look === 'h3' ? gathered : grading;
 }
 
 /** Légende que la couche montre. `null` aussi si son champ n'existe plus. */
@@ -96,11 +114,12 @@ export function drawnAs(layer: Layer, legend: LegendStyle) {
   const { look, kind, size } = layer;
   return look === 'size' && size
     ? { kind: markOf(kind), outlines: size }
-    : { kind, outlines: legend };
+    : { kind: look === 'h3' ? ('polygons' as const) : kind, outlines: legend };
 }
 
 /** Son titre, tant que l'utilisateur n'en écrit pas un autre. */
-export function usualTitle(legend: AnyLegend): string {
+export function usualTitle(legend: AnyLegend, layer: Layer): string {
+  if ('grid' in legend) return valueName(layer);
   if ('axes' in legend) return legend.axes.map(axisName).join(' × ');
   if ('spreading' in legend) return weightName(legend.weight) ?? m.heatmap_title();
   return 'first' in legend ? legend.field : measureName(legend);

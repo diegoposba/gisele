@@ -12,6 +12,7 @@
   import LayerCrsDialog from './LayerCrsDialog.svelte';
   import { feature, followAnchor, pickAt, reread, unselect } from './feature.svelte';
   import FeatureCard from './FeatureCard.svelte';
+  import { cellFields } from './hexagons';
   import { shortcutKeys } from './keys';
   import {
     duplicateLayer,
@@ -342,7 +343,9 @@
   {#if feature.chosen?.place && featureLayer}
     <FeatureCard
       layer={featureLayer}
-      fields={feature.chosen.fields}
+      fields={feature.chosen.cell
+        ? cellFields(featureLayer, feature.chosen.cell)
+        : feature.chosen.fields}
       error={feature.chosen.error}
       rank={feature.chosen.rank}
       count={feature.chosen.hits.length}

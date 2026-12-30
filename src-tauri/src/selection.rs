@@ -12,6 +12,7 @@ use gisele_io::Field;
 use gisele_render::{LayerMesh, Sizes};
 use serde::Serialize;
 
+use crate::h3::Cell;
 use crate::layers::{LayerInfo, LayerList, LayerState, Layers, guard, prepare};
 use crate::legend::Paint;
 use crate::map_view::{Focus, MapView, Message};
@@ -34,8 +35,9 @@ const SMALLEST: [f32; 2] = [8.0, 2.0];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Hit {
     pub layer: u32,
-    /// Rang de l'entité dans la couche.
+    /// Rang de l'entité dans la couche, ou d'un de ses hexagones.
     pub feature: usize,
+    pub hexagon: bool,
 }
 
 /// Ce que donne un clic sur la carte.
@@ -83,6 +85,7 @@ impl LayerList {
     /// Entités sous un point de l'écran, dans les couches qui se voient.
     pub fn pick(&self, camera: &Camera, view: Viewport, position: [f64; 2]) -> Picked {
         let spot = Spot::new(camera, view, position);
+        let place = camera.screen_to_world(view, position);
         let mut hits = Vec::new();
         for (layer, placed) in self.layers.iter().zip(self.placed()).rev() {
             // Une couche en train d'être replacée n'est plus là où on la voit.
@@ -91,8 +94,25 @@ impl LayerList {
             let (true, Some(crs)) = (placed.is_seen() && ready, Crs::from_code(layer.crs)) else {
                 continue;
             };
-            // Une densité remplace ses entités : il n'y a rien à toucher.
-            if matches!(&placed.paint, Paint::Heat(heat) if !heat.shown) {
+            // Une densité ou des hexagones remplacent ses entités : il n'y a rien d'autre à toucher.
+            let replaced = match &placed.paint {
+                Paint::Heat(heat) => !heat.shown,
+                Paint::Hexagons(cells) => !cells.shown,
+                _ => false,
+            };
+            let hexagon = matches!(placed.paint, Paint::Hexagons(_))
+                .then(|| {
+                    let place = camera.projection.lon_lat(place)?;
+                    layer.hexagon_at(place.into())
+                })
+                .flatten()
+                .map(|feature| Hit {
+                    layer: layer.id,
+                    feature,
+                    hexagon: true,
+                });
+            if replaced {
+                hits.extend(hexagon);
                 continue;
             }
             let placer = Placer::new(crs, camera.projection);
@@ -111,13 +131,12 @@ impl LayerList {
             let hit = |feature| Hit {
                 layer: layer.id,
                 feature,
+                hexagon: false,
             };
-            hits.extend(found.into_iter().map(hit));
+            // Ses entités sont dessinées par-dessus ses hexagones.
+            hits.extend(found.into_iter().map(hit).chain(hexagon));
         }
-        Picked {
-            place: camera.screen_to_world(view, position),
-            hits,
-        }
+        Picked { place, hits }
     }
 }
 
@@ -132,11 +151,11 @@ struct Shown {
 }
 
 impl Layers {
-    fn shown(&self, hit: Hit) -> Result<Shown, &'static str> {
-        let layer = self.layer(hit.layer).ok_or("content")?;
+    fn shown(&self, layer: u32, feature: usize) -> Result<Shown, &'static str> {
+        let layer = self.layer(layer).ok_or("content")?;
         let crs = Crs::from_code(layer.crs).ok_or("content")?;
-        let own = layer.own_size(hit.feature);
-        let shape = layer.data.feature(hit.feature);
+        let own = layer.own_size(feature);
+        let shape = layer.data.feature(feature);
         let shape = match own {
             Some((_, center)) => shape.with_center(center),
             None => shape,
@@ -155,20 +174,43 @@ impl Layers {
     pub fn select(
         &self,
         view: &MapView,
-        hit: Hit,
+        id: u32,
+        feature: usize,
         place: [f64; 2],
     ) -> Result<Vec<Field>, &'static str> {
         let Shown {
             layer, mesh, own, ..
-        } = self.shown(hit)?;
+        } = self.shown(id, feature)?;
         view.send(Message::Select {
-            layer: hit.layer,
+            layer: id,
+            hexagon: false,
             place: Some(place),
             mesh,
             own,
             focus: None,
         });
-        guard(|| layer.attributes.read(hit.feature))
+        guard(|| layer.attributes.read(feature))
+    }
+
+    /// Montre un hexagone d'une couche, et dit ce qu'il contient.
+    pub fn select_hexagon(
+        &self,
+        view: &MapView,
+        id: u32,
+        rank: usize,
+        place: [f64; 2],
+    ) -> Result<Cell, &'static str> {
+        let layer = self.layer(id).ok_or("content")?;
+        let (shape, cell) = layer.hexagon(rank).ok_or("content")?;
+        view.send(Message::Select {
+            layer: id,
+            hexagon: true,
+            place: Some(place),
+            mesh: prepare(&shape, None, Crs::WGS_84, layer.index.projection)?,
+            own: None,
+            focus: None,
+        });
+        Ok(cell)
     }
 
     /// Montre une entité choisie dans la table. Si elle ne se voit pas dans `area`, la carte glisse
@@ -176,11 +218,12 @@ impl Layers {
     pub fn select_row(
         &self,
         view: &MapView,
-        hit: Hit,
+        id: u32,
+        feature: usize,
         area: [f64; 4],
         zoom: bool,
     ) -> Result<(), &'static str> {
-        let shown = self.shown(hit)?;
+        let shown = self.shown(id, feature)?;
         let (camera, viewport) = view.camera().ok_or("content")?;
         let hidden = || {
             let placer = Placer::new(shown.crs, camera.projection);
@@ -190,7 +233,8 @@ impl Layers {
         };
         let focus = (zoom || hidden()).then_some(Focus { area, zoom });
         view.send(Message::Select {
-            layer: hit.layer,
+            layer: id,
+            hexagon: false,
             place: None,
             mesh: shown.mesh,
             own: shown.own,
@@ -334,9 +378,10 @@ mod tests {
             hits: vec![Hit {
                 layer: 3,
                 feature: 42,
+                hexagon: false,
             }],
         };
-        let expected = r#"{"place":[0.5,0.25],"hits":[{"layer":3,"feature":42}]}"#;
+        let expected = r#"{"place":[0.5,0.25],"hits":[{"layer":3,"feature":42,"hexagon":false}]}"#;
         assert_eq!(serde_json::to_string(&picked).unwrap(), expected);
     }
 

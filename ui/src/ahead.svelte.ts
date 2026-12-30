@@ -17,7 +17,10 @@ export class Ahead {
       const legend = legendOf(this.#layer(), look);
       // Une densité n'a pas de lignes.
       if (!legend || 'spreading' in legend) return;
-      const fields = 'axes' in legend ? JSON.stringify(legend.axes) : legend.field;
+      let fields: string;
+      if ('axes' in legend) fields = JSON.stringify(legend.axes);
+      else if ('grid' in legend) fields = JSON.stringify([legend.value, legend.statistic]);
+      else fields = legend.field;
       void [this.#layer().edition, fields, legend.palette, legend.reversed];
       this.#entries = {};
     });

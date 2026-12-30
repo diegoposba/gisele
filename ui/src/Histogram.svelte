@@ -15,10 +15,20 @@
     /** Celles que l'on déplace, avant que Rust ne les rende. */
     limits: number[];
     onlimits: (limits: number[]) => void;
+    /** Ce que compte une barre. */
+    count?: (count: number) => string;
     /** Ce qui est écrit dessous, au lieu des valeurs extrêmes. */
     children?: Snippet;
   };
-  let { background, gradient = false, grading, limits, onlimits, children }: Props = $props();
+  let {
+    background,
+    gradient = false,
+    grading,
+    limits,
+    onlimits,
+    count = formatFeatures,
+    children,
+  }: Props = $props();
 
   /** Distance à laquelle une limite se laisse prendre, en pixels. */
   const REACH = 9;
@@ -30,7 +40,7 @@
   const bins = $derived(grading.histogram);
   const heights = $derived.by(() => {
     const most = Math.max(...bins);
-    return bins.map((count) => (count ? Math.max(LEAST, count / most) : 0));
+    return bins.map((bar) => (bar ? Math.max(LEAST, bar / most) : 0));
   });
   /** Haut des barres, de gauche à droite. */
   const skyline = $derived(
@@ -66,7 +76,7 @@
     const [from, to] = [min + bin * width, min + (bin + 1) * width];
     const write = writer([from, to]);
     const range = m.class_range({ from: write(from), to: write(to) });
-    return { place: over, text: `${range} : ${formatFeatures(bins[bin])}` };
+    return { place: over, text: `${range} : ${count(bins[bin])}` };
   });
 
   function across(event: PointerEvent): number {

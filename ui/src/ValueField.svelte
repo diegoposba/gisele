@@ -7,7 +7,8 @@
     label: string;
     /** Valeur telle qu'on la lit. */
     text: string;
-    onvalue: (value: number) => void;
+    /** `written` : la même, telle qu'elle est écrite. */
+    onvalue: (value: number, written: string) => void;
   };
   let { label, text, onvalue }: Props = $props();
 
@@ -23,9 +24,10 @@
 
   /** Valide, ou revient à la valeur d'avant si ce n'est pas un nombre. */
   function finish() {
-    const value = draft === null || draft === first ? null : readNumber(draft);
+    const written = draft === null || draft === first ? '' : draft;
+    const value = readNumber(written);
     draft = null;
-    if (value !== null) onvalue(value);
+    if (value !== null) onvalue(value, written);
   }
 
   function keydown(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {

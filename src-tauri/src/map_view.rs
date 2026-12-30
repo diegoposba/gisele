@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::h3::Cells;
 use crate::measure::{Recorder, now_ms};
 use crate::selection::{highlight, highlight_sized};
 use crate::size::Own;
@@ -139,6 +140,8 @@ pub enum Message {
     /// choisie dans la table n'en a pas.
     Select {
         layer: u32,
+        /// C'est un des hexagones de cette couche.
+        hexagon: bool,
         place: Option<[f64; 2]>,
         mesh: LayerMesh,
         /// Sa propre taille, si les entités de sa couche ont chacune la leur.
@@ -318,6 +321,9 @@ fn start_loader(folder: PathBuf, sender: Sender<Message>) -> Result<TileLoader, 
 #[derive(Clone)]
 struct MapLayer {
     drawn: DrawnLayer,
+    /// Hexagones qui la remplacent, ou qui sont dessinés dessous. Pour la carte graphique, c'est une
+    /// couche de plus : voir [`beneath`].
+    cells: Option<Cells>,
     /// `None` : la couche est entièrement hors de la carte.
     bounds: Option<WorldBounds>,
     visible: bool,
@@ -329,9 +335,16 @@ impl MapLayer {
     }
 }
 
+/// Identifiant de la couche des hexagones d'une couche.
+fn beneath(id: u32) -> u32 {
+    id | 1 << 31
+}
+
 /// Entité choisie.
 struct Selection {
     layer: u32,
+    /// C'est un hexagone de cette couche.
+    hexagon: bool,
     /// Lieu du clic. `None` : l'entité vient de la table, sans fiche sur la carte.
     place: Option<[f64; 2]>,
     /// Centre de la vue, d'est en ouest, à la dernière image.
@@ -395,8 +408,25 @@ impl MapState {
             let sizes = layer.drawn.sizes.as_ref();
             sizes.is_none_or(|sizes| sizes.circles.projection == self.camera.projection)
         };
-        let seen = layers.filter(|layer| layer.is_seen()).filter(placed);
-        seen.map(|layer| layer.drawn.clone()).collect()
+        let mut drawn = Vec::new();
+        for layer in layers.filter(|layer| layer.is_seen()).filter(placed) {
+            if let Some(cells) = &layer.cells {
+                // Eux aussi.
+                if cells.projection == self.camera.projection {
+                    drawn.push(DrawnLayer {
+                        id: beneath(layer.drawn.id),
+                        style: cells.style,
+                        classes: Some(cells.classes.clone()),
+                        ..layer.drawn.clone()
+                    });
+                }
+                if !cells.shown {
+                    continue;
+                }
+            }
+            drawn.push(layer.drawn.clone());
+        }
+        drawn
     }
 
     /// Entité choisie, à dessiner à la place de l'originale.
@@ -404,13 +434,22 @@ impl MapState {
         let selection = self.selection.as_ref()?;
         let mut layers = self.layers.iter();
         let layer = layers.find(|layer| layer.drawn.id == selection.layer)?;
-        let style = &layer.drawn.style;
+        let cells = layer.cells.as_ref();
+        let style = match cells.filter(|_| selection.hexagon) {
+            Some(cells) => &cells.style,
+            None => &layer.drawn.style,
+        };
         let (style, opacity) = match layer.drawn.sizes.as_ref().zip(selection.own) {
             Some((sizes, own)) => highlight_sized(style, sizes, own),
             None => (highlight(style), 100),
         };
+        // Une entité que ses hexagones remplacent se montre parmi eux.
+        let replaced = cells.is_some_and(|cells| selection.hexagon || !cells.shown);
         Some(Chosen {
-            layer: selection.layer,
+            layer: match replaced {
+                true => beneath(selection.layer),
+                false => selection.layer,
+            },
             id: HIGHLIGHT,
             style,
             opacity,
@@ -419,11 +458,42 @@ impl MapState {
 
     /// Cercles de la couche dont une entité est choisie, reconnus à leur adresse.
     fn chosen_circles(&self) -> Option<*const Circles> {
+        let sizes = self.chosen_layer()?.drawn.sizes.as_ref()?;
+        Some(Arc::as_ptr(&sizes.circles))
+    }
+
+    /// Hexagones de la couche, si l'un d'eux est choisi.
+    fn chosen_cells(&self) -> Option<Cells> {
+        let hexagon = self.selection.as_ref()?.hexagon;
+        self.chosen_layer()?.cells.clone().filter(|_| hexagon)
+    }
+
+    fn chosen_layer(&self) -> Option<&MapLayer> {
         let selection = self.selection.as_ref()?;
         let mut layers = self.layers.iter();
-        let layer = layers.find(|layer| layer.drawn.id == selection.layer)?;
-        let sizes = layer.drawn.sizes.as_ref()?;
-        Some(Arc::as_ptr(&sizes.circles))
+        layers.find(|layer| layer.drawn.id == selection.layer)
+    }
+
+    /// Donne des hexagones à une couche, ou les lui retire.
+    fn set_cells(&mut self, rank: usize, cells: Option<Cells>, upload: &mut impl FnMut(Upload)) {
+        let layer = &self.layers[rank];
+        let id = beneath(layer.drawn.id);
+        let mesh = |cells: &Option<Cells>| cells.as_ref().map(|cells| Arc::as_ptr(&cells.mesh));
+        let (before, now) = (mesh(&layer.cells), mesh(&cells));
+        if before != now {
+            // Une copie a déjà les mêmes : la carte graphique les garde une seule fois.
+            let mut others = self.layers.iter();
+            let twin = others.find(|other| mesh(&other.cells) == now);
+            match (&cells, twin) {
+                (None, _) => upload(Upload::RemoveLayer(id)),
+                (Some(_), Some(twin)) => upload(Upload::DuplicateLayer {
+                    id: beneath(twin.drawn.id),
+                    copy: id,
+                }),
+                (Some(cells), None) => upload(Upload::Layer(id, cells.mesh.as_ref().clone())),
+            }
+        }
+        self.layers[rank].cells = cells;
     }
 
     /// Oublie l'entité choisie.
@@ -656,6 +726,7 @@ impl MapState {
                         heat: None,
                         opacity: 100,
                     },
+                    cells: None,
                     bounds: mesh.bounds,
                     visible: true,
                 });
@@ -687,6 +758,8 @@ impl MapState {
                 if let Some(rank) = self.layers.iter().position(|l| l.drawn.id == id) {
                     let mut layer = self.layers[rank].clone();
                     layer.drawn.id = copy;
+                    // Les siens arrivent avec son aspect.
+                    layer.cells = None;
                     match self.layers.iter_mut().find(|l| l.drawn.id == copy) {
                         Some(there) => there.bounds = layer.bounds,
                         None => self.layers.insert(rank + 1, layer),
@@ -696,33 +769,47 @@ impl MapState {
                 }
             }
             Message::RemoveLayer(id) => {
-                self.layers.retain(|l| l.drawn.id != id);
+                if let Some(rank) = self.layers.iter().position(|l| l.drawn.id == id) {
+                    self.set_cells(rank, None, &mut upload);
+                    self.layers.remove(rank);
+                }
                 upload(Upload::RemoveLayer(id));
             }
             Message::ArrangeLayers(placed) => {
                 let before = self.drawn_layers();
-                let circles = self.chosen_circles();
+                let (circles, cells) = (self.chosen_circles(), self.chosen_cells());
                 let rank = |id| placed.iter().position(|place| place.id == id);
                 self.layers.sort_by_key(|layer| rank(layer.drawn.id));
-                for layer in &mut self.layers {
-                    if let Some(rank) = rank(layer.drawn.id) {
-                        let place = placed[rank].clone();
-                        layer.visible = place.visible;
-                        layer.drawn.opacity = place.opacity;
-                        let (classes, sizes, heat) = match place.paint {
-                            Paint::Plain => (None, None, None),
-                            Paint::Classes(classes) => (Some(classes), None, None),
-                            Paint::Sized(classes, sizes) => (Some(classes), Some(sizes), None),
-                            Paint::Heat(heat) => (None, None, Some(heat)),
-                            Paint::Awaited => continue,
-                        };
-                        layer.drawn.style = place.style;
-                        (layer.drawn.classes, layer.drawn.sizes) = (classes, sizes);
-                        layer.drawn.heat = heat;
+                for own in 0..self.layers.len() {
+                    let layer = &mut self.layers[own];
+                    let Some(rank) = rank(layer.drawn.id) else {
+                        continue;
+                    };
+                    let place = placed[rank].clone();
+                    layer.visible = place.visible;
+                    layer.drawn.opacity = place.opacity;
+                    let (mut classes, mut sizes, mut heat, mut cells) = (None, None, None, None);
+                    match place.paint {
+                        Paint::Plain => {}
+                        Paint::Classes(all) => classes = Some(all),
+                        Paint::Sized(all, own) => (classes, sizes) = (Some(all), Some(own)),
+                        Paint::Heat(own) => heat = Some(own),
+                        Paint::Hexagons(own) => cells = Some(own),
+                        Paint::Awaited => continue,
                     }
+                    layer.drawn.style = place.style;
+                    (layer.drawn.classes, layer.drawn.sizes) = (classes, sizes);
+                    layer.drawn.heat = heat;
+                    self.set_cells(own, cells, &mut upload);
                 }
-                // Une entité choisie est dessinée d'après les cercles d'avant.
-                if self.chosen_circles() != circles {
+                // Une entité choisie est dessinée d'après les cercles d'avant, et la fiche d'un
+                // hexagone dit ce qu'il contenait.
+                let same = match (&cells, self.chosen_cells()) {
+                    (Some(before), Some(now)) => before.same(&now),
+                    (None, None) => true,
+                    _ => false,
+                };
+                if self.chosen_circles() != circles || !same {
                     self.unselect(&mut upload);
                 }
                 self.dirty |= self.drawn_layers() != before;
@@ -742,6 +829,7 @@ impl MapState {
             }
             Message::Select {
                 layer,
+                hexagon,
                 place,
                 mesh,
                 own,
@@ -752,6 +840,7 @@ impl MapState {
                 }
                 self.selection = Some(Selection {
                     layer,
+                    hexagon,
                     place,
                     center: self.camera.center[0],
                     own,
@@ -1003,6 +1092,7 @@ mod tests {
     use super::*;
     use gisele_core::crs::{Crs, Placer};
     use gisele_core::layer::VectorData;
+    use gisele_render::Classes;
 
     fn mesh(data: &VectorData, projection: Projection) -> LayerMesh {
         LayerMesh::new(data, None, &Placer::new(Crs::WGS_84, projection)).unwrap()
@@ -1145,6 +1235,121 @@ mod tests {
         map.animate(0.1);
         map.apply(Message::NorthUp { anchor }, |_| {});
         assert_eq!(finish(&mut map), (0.0, MAX_PITCH));
+    }
+
+    #[test]
+    fn hexagons_are_drawn_as_a_layer_beneath_their_own() {
+        let mut map = MapState::new(1.0);
+        map.resize(1280, 800, 1.0);
+        let shape = VectorData {
+            points: vec![[2.0, 47.0]],
+            ..VectorData::default()
+        };
+        let mercator = Projection::WebMercator;
+        let style = LayerStyle::new([0; 3]);
+        let new = mesh(&shape, mercator);
+        let message = Message::AddLayer {
+            id: 4,
+            style,
+            mesh: new,
+        };
+        map.apply(message, |_| {});
+        map.apply(Message::DuplicateLayer { id: 4, copy: 7 }, |_| {});
+        let cells = Cells {
+            mesh: Arc::new(mesh(&shape, mercator)),
+            values: Arc::new(vec![1.0]),
+            classes: Classes {
+                of: Arc::new(vec![0]),
+                tints: Arc::new(Vec::new()),
+            },
+            style: LayerStyle::new([9; 3]),
+            shown: false,
+            projection: mercator,
+        };
+        let show = |map: &mut MapState, paints: [Paint; 2]| {
+            let placed = [4, 7].into_iter().zip(paints).map(|(id, paint)| Placed {
+                id,
+                style,
+                paint,
+                visible: true,
+                opacity: 100,
+            });
+            let mut sent = Vec::new();
+            map.apply(Message::ArrangeLayers(placed.collect()), |upload| {
+                sent.push(match upload {
+                    Upload::Layer(id, _) => ("new", id),
+                    Upload::DuplicateLayer { copy, .. } => ("copy", copy),
+                    Upload::RemoveLayer(id) => ("gone", id),
+                    Upload::Tile(_) => panic!("aucune tuile"),
+                });
+            });
+            let drawn = map.drawn_layers();
+            (sent, drawn.iter().map(|layer| layer.id).collect::<Vec<_>>())
+        };
+        let both = [cells.clone(), cells.clone()].map(Paint::Hexagons);
+        let (sent, drawn) = show(&mut map, both.clone());
+        assert_eq!(sent, [("new", beneath(4)), ("copy", beneath(7))]);
+        assert_eq!(
+            drawn,
+            [beneath(4), beneath(7)],
+            "à la place de leurs points"
+        );
+        assert_eq!(map.drawn_layers()[0].style, cells.style);
+
+        // Une entité choisie dans la table se montre parmi eux.
+        let select = |map: &mut MapState, hexagon| {
+            let message = Message::Select {
+                layer: 4,
+                hexagon,
+                place: None,
+                mesh: mesh(&shape, mercator),
+                own: None,
+                focus: None,
+            };
+            map.apply(message, |_| {});
+            map.chosen().unwrap()
+        };
+        assert_eq!(select(&mut map, false).layer, beneath(4));
+        let shown = Cells {
+            shown: true,
+            style: LayerStyle::new([7; 3]),
+            ..cells.clone()
+        };
+        let (sent, drawn) = show(&mut map, [Paint::Hexagons(shown), Paint::Awaited]);
+        assert_eq!(sent, [], "les mêmes hexagones, dans un autre aspect");
+        assert_eq!(drawn, [beneath(4), 4, beneath(7)]);
+        assert_eq!(map.chosen().unwrap().layer, 4);
+        assert_eq!(select(&mut map, true).layer, beneath(4));
+
+        // D'autres nombres : la fiche de l'hexagone choisi se ferme.
+        let counted = Cells {
+            values: Arc::new(vec![2.0]),
+            ..cells.clone()
+        };
+        let (sent, _) = show(&mut map, [Paint::Hexagons(counted), both[1].clone()]);
+        assert_eq!(sent, [("gone", HIGHLIGHT)]);
+        assert!(map.chosen().is_none());
+
+        // Placés pour une autre projection, ils attendent.
+        let lambert = Cells {
+            projection: Projection::Lambert93,
+            ..cells.clone()
+        };
+        let (_, drawn) = show(&mut map, [Paint::Hexagons(lambert), both[1].clone()]);
+        assert_eq!(drawn, [beneath(7)]);
+
+        let (sent, drawn) = show(&mut map, [Paint::Plain, both[1].clone()]);
+        assert_eq!(
+            (sent, drawn),
+            (vec![("gone", beneath(4))], vec![4, beneath(7)])
+        );
+        let mut gone = Vec::new();
+        map.apply(Message::RemoveLayer(7), |upload| {
+            if let Upload::RemoveLayer(id) = upload {
+                gone.push(id);
+            }
+        });
+        assert_eq!(gone, [beneath(7), 7]);
     }
 
     #[test]
@@ -1291,6 +1496,7 @@ mod tests {
         let select = |map: &mut MapState, layer| {
             let select = Message::Select {
                 layer,
+                hexagon: false,
                 place: Some(place),
                 mesh: mesh(),
                 own: None,
@@ -1393,6 +1599,7 @@ mod tests {
         let mut select = |zoom: Option<bool>| {
             let select = Message::Select {
                 layer: 4,
+                hexagon: false,
                 place: None,
                 mesh: mesh(),
                 own: None,

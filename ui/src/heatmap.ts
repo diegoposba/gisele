@@ -4,7 +4,9 @@ import { invoke } from '@tauri-apps/api/core';
 import source from '../../design/palettes.json';
 import { ramps } from './choropleth';
 import { fromHex, type Rgb } from './color';
-import type { LegendStyle } from './legend';
+import type { Layer } from './layers';
+import { readFields, type LegendStyle } from './legend';
+import type { Group } from './menus';
 import { m } from './paraglide/messages.js';
 import type { RenderStats } from './stats';
 
@@ -59,6 +61,33 @@ export function heatColors({ palette, reversed }: Pick<LegendStyle, 'palette' | 
   const { own, shared } = heatPalettes();
   const { colors } = [...own, ...shared].find(({ id }) => id === palette) ?? own[0];
   return reversed ? colors.toReversed() : colors;
+}
+
+/** Ce que contient une couche : à compter, et à montrer par-dessus. */
+export function wordsFor(kind: Layer['kind']): { all: string; show: string } {
+  if (kind === 'points') return { all: m.heatmap_points(), show: m.heatmap_dots() };
+  if (kind === 'polygons') return { all: m.heatmap_polygons(), show: m.size_ground() };
+  return { all: m.heatmap_features(), show: m.heatmap_show() };
+}
+
+/** Choix de ce que compte une entité : elle-même, sa surface, ou un champ. */
+export async function weightChoices(
+  { id, kind }: Layer,
+  chosen: Weight | null,
+  run: (weight: Weight | null) => void,
+): Promise<Group[]> {
+  const fields = (await readFields(id)).filter(({ numeric }) => numeric);
+  const known = typeof chosen === 'object' ? chosen?.field : null;
+  const item = (text: string, next: Weight | null, checked: boolean) => ({
+    text,
+    checked,
+    run: () => run(next),
+  });
+  const area = item(m.heatmap_area(), 'area', chosen === 'area');
+  return [
+    { items: [item(wordsFor(kind).all, null, !chosen), ...(kind === 'points' ? [] : [area])] },
+    { items: fields.map(({ name }) => item(name, { field: name }, name === known)) },
+  ].filter(({ items }) => items.length > 0);
 }
 
 /** Ce que l'on compte, en un mot. `null` : les entités. */

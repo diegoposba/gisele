@@ -160,6 +160,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         bivariate: then.bivariate,
         size: then.size,
         heatmap: then.heatmap,
+        hexagons: then.hexagons,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

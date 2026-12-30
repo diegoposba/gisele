@@ -16,9 +16,8 @@ export type Method = 'continuous' | 'jenks' | 'quantiles' | 'equal' | 'deviation
 /** `half` : pour la moyenne et l'écart-type, un demi-écart-type par classe. */
 export type Plan = { method: Method; classes: number; half?: boolean };
 
-/** Mêmes champs que `Brief`, dans src-tauri/src/choropleth.rs. */
-export type Choropleth = LegendStyle &
-  Measure &
+/** Couleurs d'un nombre. Mêmes champs que `ShadesBrief`, dans src-tauri/src/choropleth.rs. */
+export type Shades = LegendStyle &
   Plan & {
     /** Les bouts du dégradé ont été choisis. Sinon, ce sont les valeurs extrêmes. */
     byHand: boolean;
@@ -28,7 +27,9 @@ export type Choropleth = LegendStyle &
     items: Entry[];
   };
 
-/** Mêmes champs que `Grading`, dans src-tauri/src/choropleth.rs. */
+export type Choropleth = Shades & Measure;
+
+/** Mêmes champs que `GradingBrief`, dans src-tauri/src/choropleth.rs. */
 export type Grading = {
   /** Faux : le champ n'existe plus. */
   found: boolean;
@@ -88,7 +89,7 @@ export function measureName({ field, divisor }: Measure): string {
 }
 
 /** Limites des classes et valeurs extrêmes, dans l'ordre. */
-export function bounds({ limits, method }: Choropleth, { range }: Grading): number[] {
+export function bounds({ limits, method }: Shades, { range }: Grading): number[] {
   if (!range) return [];
   return method === 'continuous' ? limits : [range[0], ...limits, range[1]];
 }
@@ -134,14 +135,14 @@ export function rangeTexts(limits: number[], range: Grading['range']): string[] 
 }
 
 /** Une ligne par classe. Aucune pour un dégradé, ou si aucune entité n'a de valeur. */
-export function classLines({ items, limits }: Choropleth, { range }: Grading): Line[] {
+export function classLines({ items, limits }: Shades, { range }: Grading): Line[] {
   if (!range || !items.length) return [];
   const texts = rangeTexts(limits, range);
   return items.map((entry, rank) => ({ rank, entry, usual: texts[rank] }));
 }
 
 /** Bouts du dégradé, et son milieu, tels que la légende les écrit. */
-export function endTexts({ limits }: Choropleth, { range }: Grading): string[] {
+export function endTexts({ limits }: Shades, { range }: Grading): string[] {
   if (!range) return [];
   const write = writer(limits);
   return limits.map((limit, i) => {
@@ -167,13 +168,13 @@ export function steps(colors: Rgb[], limits: number[], range: [number, number]):
 }
 
 /** Couleurs de la carte du minimum au maximum, en CSS. `limits` : celles que l'on déplace. */
-export function scale(choropleth: Choropleth, limits: number[], range: [number, number]): string {
-  if (choropleth.method !== 'continuous') {
-    const colors = choropleth.items.map(({ color }) => color);
+export function scale(shades: Shades, limits: number[], range: [number, number]): string {
+  if (shades.method !== 'continuous') {
+    const colors = shades.items.map(({ color }) => color);
     return steps(colors, limits, range);
   }
   const at = placer(range);
-  const colors = ends(choropleth);
+  const colors = ends(shades);
   const [low, high] = [limits[0], limits[limits.length - 1]];
   const middle = limits.length === 3 ? limits[1] : (low + high) / 2;
   const stops = colors.map((color, i) => {
@@ -188,12 +189,15 @@ export function gradeBy(id: number, measure: Measure): Promise<void> {
   return invoke('grade_by', { id, measure });
 }
 
-export function setClasses(id: number, plan: Plan): Promise<void> {
-  return invoke('set_classes', { id, plan });
+/** Ce qui a de telles couleurs : une choroplèthe, ou des hexagones. */
+export type Shaded = 'choropleth' | 'h3';
+
+export function setClasses(id: number, look: Shaded, plan: Plan): Promise<void> {
+  return invoke('set_classes', { id, look, plan });
 }
 
-export function setLimits(id: number, limits: number[]): Promise<void> {
-  return invoke('set_limits', { id, limits });
+export function setLimits(id: number, look: Shaded, limits: number[]): Promise<void> {
+  return invoke('set_limits', { id, look, limits });
 }
 
 /** Fait une chose à la fois, et saute les demandes déjà dépassées : un curseur en envoie plus que
