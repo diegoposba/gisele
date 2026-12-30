@@ -158,6 +158,24 @@ export const directions = [
         '#633a40',
         '#e4db87',
       ],
+      // Proposées en plus de la première, « Terroir ». Trouvées en cherchant le plus grand écart
+      // entre leurs couleurs, toutes visions confondues (verifier.mjs).
+      autresQualitatives: [
+        [
+          'Marché',
+          ['#d97511', '#0d5d79', '#bc3d2d', '#6b9f5e', '#f2d846', '#93cfec', '#ffada1', '#1c3338'],
+        ],
+        [
+          'Lavis',
+          ['#cf8447', '#66899d', '#ac543f', '#809273', '#f8d984', '#caf1ee', '#fab0a1', '#825558'],
+        ],
+        [
+          'Vitrail',
+          ['#b77716', '#0f628d', '#760800', '#596d41', '#cdad45', '#388d97', '#925267', '#0b3741'],
+        ],
+      ],
+      // Entités sans valeur.
+      sansValeur: '#d6d2c8',
     },
   },
   {

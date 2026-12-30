@@ -30,9 +30,27 @@ export type Field = { text: string } & (
   | { type: 'color'; key: ColorKey }
   | { type: 'opacity'; key: 'fillOpacity' }
   | { type: 'size'; key: SizeKey; min: number; max: number }
+  /** Contour des catégories : une couleur chacune, ou la même pour toutes. */
+  | { type: 'shared'; key: 'sameOutline' }
 );
 
 export type Section = { title: string; fields: Field[] };
+
+/** Ce qui reste à régler quand chaque catégorie a ses couleurs. */
+export function sharedSections(kind: Layer['kind']): Section[] {
+  const shared: Field = { type: 'shared', key: 'sameOutline', text: m.category_same_outline() };
+  const outline = m.style_outline();
+  const sections = sectionsFor(kind).map(({ title, fields }) => ({
+    title,
+    fields: [
+      ...(title === outline ? [shared] : []),
+      ...fields.filter((field) => field.type !== 'color'),
+    ],
+  }));
+  // Une couche qui mélange les géométries n'a pas de section pour ses contours.
+  if (kind === 'mixed') sections.unshift({ title: outline, fields: [shared] });
+  return sections.filter(({ fields }) => fields.length > 0);
+}
 
 /** Réglages utiles, selon ce que contient la couche. Mêmes bornes que dans Rust. */
 export function sectionsFor(kind: Layer['kind']): Section[] {

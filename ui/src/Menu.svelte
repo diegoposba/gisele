@@ -3,6 +3,7 @@
   import { tick } from 'svelte';
   import Icon from './Icon.svelte';
   import type { Group, Item } from './menus';
+  import PaletteBands from './PaletteBands.svelte';
   import { m } from './paraglide/messages.js';
 
   type Props = {
@@ -159,6 +160,9 @@
           {#if item.color}
             <span class="color" style:background="rgb({item.color.join(' ')})"></span>
           {/if}
+          {#if item.bands}
+            <span class="bands"><PaletteBands colors={item.bands} /></span>
+          {/if}
           <span class="text">{item.text}</span>
           {#if item.keys}<span class="detail">{item.keys}</span>{/if}
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}
@@ -259,6 +263,11 @@
     flex: none;
     width: 4px;
     height: 18px;
+  }
+
+  .bands {
+    flex: none;
+    width: 136px;
   }
 
   .next {

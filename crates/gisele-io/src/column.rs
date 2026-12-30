@@ -3,7 +3,7 @@
 //! même pour des centaines de milliers de parcelles.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -335,11 +335,7 @@ impl ColumnValues {
     /// Contenu de la colonne, pour les entités `kept` ou toutes. `search` : ce que les valeurs
     /// doivent contenir. `page` : celles à donner, parmi les valeurs trouvées.
     pub fn summary(&self, kept: Option<&[u32]>, search: &str, page: Range<usize>) -> ColumnSummary {
-        let mut counts = vec![0; self.distinct.len()];
-        match kept {
-            Some(kept) => (kept.iter()).for_each(|f| counts[self.code(*f as usize)] += 1),
-            None => (self.codes.iter()).for_each(|code| counts[*code as usize] += 1),
-        }
+        let counts = self.counts(kept);
         let mut summary = ColumnSummary {
             numeric: self.numeric,
             ..ColumnSummary::default()
@@ -360,13 +356,7 @@ impl ColumnValues {
         }
         let search = fold(search.trim());
         let wanted = |rank: &u32| {
-            let found = match &self.distinct[*rank as usize] {
-                Value::Empty => false,
-                Value::Text(text) => search.is_empty() || fold(text).contains(&search),
-                Value::Number(number) => number.to_string().contains(&search),
-                _ => search.is_empty(),
-            };
-            found && counts[*rank as usize] > 0
+            counts[*rank as usize] > 0 && found(&self.distinct[*rank as usize], &search)
         };
         let ranks = self.sorted().iter().copied();
         let mut found = ranks.filter(wanted).skip(page.start);
@@ -380,6 +370,89 @@ impl ColumnValues {
         summary.more = found.next().is_some();
         summary
     }
+}
+
+/// Rang de chaque entité parmi des valeurs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ranked {
+    /// Valeurs de la colonne qui manquaient, les plus fréquentes d'abord. À égalité, l'ordre
+    /// habituel. Leurs rangs suivent ceux des autres.
+    pub missing: Vec<Value>,
+    /// Un rang par entité. Après ceux des valeurs, un dernier pour les cases vides.
+    pub of: Vec<u32>,
+    /// Des cases sont vides.
+    pub empty: bool,
+}
+
+impl ColumnValues {
+    /// Range les entités d'après leur valeur. Une image n'en est pas une : elle va avec les cases
+    /// vides.
+    pub fn ranked(&self, values: &[Value]) -> Ranked {
+        let named =
+            |rank: usize| !matches!(self.distinct[rank], Value::Empty | Value::Binary { .. });
+        let places: HashMap<_, _> = values.iter().map(Key::of).zip(0..).collect();
+        let place = |rank: usize| places.get(&Key::of(&self.distinct[rank])).copied();
+        let counts = self.counts(None);
+        let absent = |rank: &usize| named(*rank) && counts[*rank] > 0 && place(*rank).is_none();
+        let sorted = self.sorted().iter().map(|rank| *rank as usize);
+        let mut absent: Vec<usize> = sorted.filter(absent).collect();
+        absent.sort_by_key(|rank| std::cmp::Reverse(counts[*rank]));
+        let last = (values.len() + absent.len()) as u32;
+        let mut ranks: Vec<u32> = (0..self.distinct.len())
+            .map(|rank| place(rank).filter(|_| named(rank)).unwrap_or(last))
+            .collect();
+        for (place, rank) in (values.len() as u32..).zip(&absent) {
+            ranks[*rank] = place;
+        }
+        let of = self.codes.iter().map(|code| ranks[*code as usize]);
+        Ranked {
+            of: of.collect(),
+            missing: (absent.iter())
+                .map(|rank| self.distinct[*rank].clone())
+                .collect(),
+            empty: (0..self.distinct.len()).any(|rank| !named(rank) && counts[rank] > 0),
+        }
+    }
+
+    /// Nombre d'entités de chaque valeur, parmi `kept` ou toutes.
+    fn counts(&self, kept: Option<&[u32]>) -> Vec<usize> {
+        let mut counts = vec![0; self.distinct.len()];
+        match kept {
+            Some(kept) => (kept.iter()).for_each(|f| counts[self.code(*f as usize)] += 1),
+            None => (self.codes.iter()).for_each(|code| counts[*code as usize] += 1),
+        }
+        counts
+    }
+}
+
+/// Une valeur contient le texte cherché, déjà passé par [`fold`]. Une case vide ne contient rien.
+pub fn found(value: &Value, search: &str) -> bool {
+    match value {
+        Value::Empty => false,
+        Value::Text(text) => search.is_empty() || fold(text).contains(search),
+        Value::Number(number) => number.to_string().contains(search),
+        _ => search.is_empty(),
+    }
+}
+
+/// Une liste commence par toutes les valeurs d'une autre, dans le même ordre.
+pub fn starts_with(list: &[Value], first: &[Value]) -> bool {
+    let mut pairs = list.iter().zip(first);
+    list.len() >= first.len() && pairs.all(|(a, b)| Key::of(a) == Key::of(b))
+}
+
+/// Les deux listes ont les mêmes valeurs, sans tenir compte de l'ordre.
+pub fn same_values(a: &[Value], b: &[Value]) -> bool {
+    let [a, b] = [a, b].map(|values| values.iter().map(Key::of).collect::<HashSet<_>>());
+    a == b
+}
+
+/// Pour chaque valeur, si on la voit pour la première fois. Une case vide ne compte pas.
+pub fn firsts<'a>(values: impl IntoIterator<Item = &'a Value>) -> Vec<bool> {
+    let mut seen = HashSet::new();
+    let keys = values.into_iter().map(Key::of);
+    keys.map(|key| key != Key::Empty && seen.insert(key))
+        .collect()
 }
 
 #[cfg(test)]
@@ -420,6 +493,43 @@ pub(crate) mod tests {
         let short = builder.finish(false, 3);
         assert_eq!(short.codes, [0, 1, 1]);
         assert_eq!(short.distinct, [text("Apt"), Value::Empty]);
+    }
+
+    #[test]
+    fn features_are_ranked_by_value_the_most_frequent_first() {
+        let values = ["Eu", "Gap", "", "Gap", "Apt", "Eu", "Gap", "Dax"].map(text);
+        let towns = column(false, &values);
+        // À égalité, dans l'ordre alphabétique.
+        let ranked = towns.ranked(&[]);
+        assert_eq!(ranked.missing, ["Gap", "Eu", "Apt", "Dax"].map(text));
+        assert_eq!(ranked.of, [1, 0, 4, 0, 2, 1, 0, 3]);
+        assert!(ranked.empty);
+        // Celles que l'on connaît gardent leur rang, même absentes de la colonne.
+        let ranked = towns.ranked(&["Eu", "Lure", "Gap"].map(text));
+        assert_eq!(ranked.missing, ["Apt", "Dax"].map(text));
+        assert_eq!(ranked.of, [0, 2, 5, 2, 3, 0, 2, 4]);
+        // Une image n'est pas une catégorie.
+        let images = column(false, &[Value::Binary { size: 3 }, text("Apt")]);
+        let ranked = images.ranked(&[]);
+        assert_eq!(ranked.missing, [text("Apt")]);
+        assert_eq!((ranked.of, ranked.empty), (vec![1, 0], true));
+        assert!(!column(false, &[text("Apt")]).ranked(&[]).empty);
+    }
+
+    #[test]
+    fn values_are_compared_as_cells_are() {
+        let two = [Value::Number(0.0), text("Apt")];
+        assert!(same_values(&two, &[text("Apt"), Value::Number(-0.0)]));
+        assert!(!same_values(&two, &two[..1]));
+        // Un nombre qui n'en est pas un est égal à lui-même : sinon, on attendrait pour toujours.
+        assert!(same_values(
+            &[Value::Number(f64::NAN)],
+            &[Value::Number(f64::NAN)]
+        ));
+        let values = [text("Eu"), text(""), text("Apt"), Value::Empty, text("Eu")];
+        assert_eq!(firsts(&values), [true, false, true, false, false]);
+        assert!(starts_with(&two, &two[..1]) && starts_with(&two, &[Value::Number(-0.0)]));
+        assert!(!starts_with(&two, &two[1..]) && !starts_with(&two[..1], &two));
     }
 
     #[test]

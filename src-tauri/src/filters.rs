@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use gisele_io::{
     Attributes, ColumnSummary, ColumnValues, Filter, Query, QueryError, Rule, Value, keep,
+    same_values,
 };
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -16,7 +17,7 @@ use crate::layers::{LayerInfo, LayerList, LayerState, guard};
 /// Colonnes gardées en mémoire, au plus.
 const COLUMNS: usize = 8;
 /// Valeurs proposées à la fois pour un filtre, au plus.
-const VALUES: usize = 200;
+pub const VALUES: usize = 200;
 
 /// Ce qui choisit les entités d'une couche. Une entité reste si elle passe tout.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -46,6 +47,8 @@ pub struct Kept {
     /// Différent à chaque choix : l'interface sait que la table est à relire.
     turn: u32,
     sieve: Sieve,
+    /// Catégories cachées, qui en ont retiré d'autres : voir [`LayerInfo::hidden`].
+    hidden: Option<Filter>,
     /// Attributs qui ont permis ce choix.
     attributes: Weak<Attributes>,
     /// Leurs rangs dans la couche, par ordre croissant.
@@ -58,14 +61,18 @@ impl Kept {
         Self {
             turn: NEXT.fetch_add(1, Ordering::Relaxed),
             sieve,
+            hidden: None,
             attributes: Arc::downgrade(attributes),
             features,
         }
     }
 
-    /// Le même choix, à garder tel quel avec d'autres attributs.
-    pub fn moved(&self, attributes: &Arc<Attributes>) -> Self {
-        Self::new(self.sieve.clone(), attributes, self.features.clone())
+    /// Le même choix, à garder tel quel avec d'autres attributs ou d'autres catégories cachées.
+    pub fn moved(&self, attributes: &Arc<Attributes>, hidden: Option<Filter>) -> Self {
+        Self {
+            hidden,
+            ..Self::new(self.sieve.clone(), attributes, self.features.clone())
+        }
     }
 }
 
@@ -79,9 +86,32 @@ impl Serialize for Kept {
     }
 }
 
-/// Écrit ce qu'en dit [`Kept`], ou rien.
-pub fn write<S: Serializer>(kept: &Option<Arc<Kept>>, serializer: S) -> Result<S::Ok, S::Error> {
-    kept.as_deref().serialize(serializer)
+/// Écrit ce que l'interface en sait, ou rien.
+pub fn write<T: Serialize, S: Serializer>(
+    part: &Option<Arc<T>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    part.as_deref().serialize(serializer)
+}
+
+/// Les mêmes catégories sont cachées, dans un ordre ou un autre.
+pub fn same_hidden(a: &Option<Filter>, b: &Option<Filter>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            a.column == b.column
+                && match (&a.rule, &b.rule) {
+                    (
+                        Rule::Values { values, exclude },
+                        Rule::Values {
+                            values: others,
+                            exclude: other,
+                        },
+                    ) => exclude == other && same_values(values, others),
+                    (a, b) => a == b,
+                }
+        }
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 /// Tamis dont vient un choix d'entités. Vide : toute la couche.
@@ -182,6 +212,31 @@ impl Columns {
         Ok(Some(Arc::new(Kept::new(sieve.clone(), attributes, kept))))
     }
 
+    /// Entités à dessiner : celles que gardent les filtres, sans celles des catégories cachées.
+    /// `None` : toutes. Un champ qui n'existe plus ne cache rien.
+    pub fn hide(
+        &self,
+        attributes: &Arc<Attributes>,
+        count: usize,
+        kept: &Option<Arc<Kept>>,
+        hidden: Option<Filter>,
+    ) -> Result<Option<Arc<Kept>>, &'static str> {
+        let Some(Filter { column, rule }) = &hidden else {
+            return Ok(kept.clone());
+        };
+        let column = self.get(attributes, count, column)?;
+        let mut left = keep(column.iter().map(|column| (rule, &**column)), count);
+        if let Some(kept) = kept {
+            let mut among = vec![false; count];
+            (kept.features.iter()).for_each(|feature| among[*feature as usize] = true);
+            left.retain(|feature| among[*feature as usize]);
+        }
+        Ok(Some(Arc::new(Kept {
+            hidden,
+            ..Kept::new(behind(kept).clone(), attributes, left)
+        })))
+    }
+
     /// Requête prête à être calculée, et les colonnes dont elle dépend.
     pub fn query(
         &self,
@@ -249,7 +304,21 @@ pub enum Refusal {
 impl LayerInfo {
     /// La table et la carte montrent bien ce que garde son tamis.
     pub fn is_sifted(&self) -> bool {
-        self.agrees(&self.kept) && self.agrees(&self.shown)
+        self.agrees(&self.kept) && self.is_drawn_right()
+    }
+
+    /// La carte montre ce que garde son tamis, sans ses catégories cachées.
+    fn is_drawn_right(&self) -> bool {
+        let hidden = self.shown.as_ref().and_then(|shown| shown.hidden.clone());
+        self.agrees(&self.shown) && same_hidden(&hidden, &self.hidden())
+    }
+
+    /// Ce que la carte peut montrer sans attendre : le choix le plus récent qu'elle connaisse.
+    pub fn drawable(&self) -> Option<Arc<Kept>> {
+        match self.hidden() {
+            Some(_) => self.shown.clone(),
+            None => self.kept.clone(),
+        }
     }
 
     /// Ce choix est bien celui de ses filtres, d'après ses attributs actuels.

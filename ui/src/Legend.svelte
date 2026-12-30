@@ -1,0 +1,189 @@
+<script lang="ts">
+  // Légende d'une couche : ses catégories, en retrait sous son nom.
+  import { emptyLine, setCategory, setLegendTitle, type Categories, type Line } from './categories';
+  import { CategoryLines } from './categoryLines.svelte';
+  import CategorySwatch from './CategorySwatch.svelte';
+  import Icon from './Icon.svelte';
+  import { openGroup, type Layer } from './layers';
+  import NameInput from './NameInput.svelte';
+  import { m } from './paraglide/messages.js';
+  import { getLocale } from './paraglide/runtime.js';
+
+  type Props = { layer: Layer; categories: Categories; selected: boolean; onstyle: () => void };
+  let { layer, categories, selected, onstyle }: Props = $props();
+
+  /** Lignes montrées au repos. Une ou deux de plus se montrent toutes : le bouton prendrait la
+   *  même place. */
+  const FEW = 5;
+
+  const read = new CategoryLines(() => layer);
+  const few = $derived(categories.count <= FEW + 1 ? FEW + 1 : FEW);
+  const lines = $derived(read.whole ? read.lines : read.lines.slice(0, few));
+  const empty = $derived(emptyLine(layer));
+  const left = $derived(categories.count - lines.length);
+</script>
+
+{#snippet row({ rank, entry, usual }: Line)}
+  {const name = $derived(entry.name ?? usual)}
+  <div class={['line', { hidden: entry.hidden }]}>
+    <button
+      class="swatch"
+      aria-label={m.style_open({ name })}
+      title={m.layer_style()}
+      onclick={onstyle}
+    >
+      <CategorySwatch {entry} {categories} kind={layer.kind} />
+    </button>
+    <NameInput
+      label={m.category_name({ name: usual })}
+      name={entry.name ?? null}
+      {usual}
+      onname={(name) => setCategory(layer.id, rank, { ...entry, name })}
+    />
+    <button
+      class="eye"
+      aria-label={entry.hidden ? m.category_show({ name }) : m.category_hide({ name })}
+      title={entry.hidden ? m.layer_show() : m.layer_hide()}
+      onclick={() => setCategory(layer.id, rank, { ...entry, hidden: !entry.hidden })}
+    >
+      <Icon name={entry.hidden ? 'oeil-barre' : 'oeil'} size={18} />
+    </button>
+  </div>
+{/snippet}
+
+<div class={['legend', { selected }]} role="group" aria-label={m.legend_of({ name: layer.name })}>
+  <div class="line title">
+    <button
+      class={['turn', { open: layer.open }]}
+      aria-expanded={layer.open}
+      aria-label={layer.open ? m.legend_fold() : m.legend_unfold()}
+      title={layer.open ? m.legend_fold() : m.legend_unfold()}
+      onclick={() => openGroup(layer.id, !layer.open)}
+    >
+      <Icon name="chevron-bas" size={14} />
+    </button>
+    <NameInput
+      label={m.legend_title()}
+      name={categories.title}
+      usual={categories.field}
+      onname={(title) => setLegendTitle(layer.id, title)}
+    />
+  </div>
+  {#if layer.open}
+    {#each lines as line (line.rank)}
+      {@render row(line)}
+    {/each}
+    {#if empty}{@render row(empty)}{/if}
+    {#if left > 0 || read.whole}
+      <div class="fold">
+        {#if left > 0}
+          <button onclick={() => (read.whole ? read.more() : (read.whole = true))}>
+            {m.category_more({ count: left.toLocaleString(getLocale()) })}
+          </button>
+        {/if}
+        {#if read.whole}
+          <button onclick={() => read.fold()}>{m.category_less()}</button>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  /* En retrait sous le nom de sa couche, dont la colonne de couleur la borde à gauche. */
+  .legend {
+    padding: 0 0 8px 62px;
+    font: 400 var(--texte-legende) var(--police-texte);
+  }
+
+  .selected {
+    background: var(--couleur-choix);
+  }
+
+  .line {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 26px;
+    padding-right: 14px;
+  }
+
+  .title {
+    color: var(--couleur-texte-2);
+  }
+
+  .turn {
+    position: absolute;
+    top: 3px;
+    left: -20px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    transform: rotate(-90deg);
+  }
+
+  .turn.open {
+    transform: none;
+  }
+
+  .turn:hover {
+    color: var(--couleur-texte);
+  }
+
+  button:focus-visible {
+    outline-offset: -1px;
+  }
+
+  .swatch {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    height: 16px;
+  }
+
+  .swatch:hover {
+    outline: 1px solid var(--couleur-texte);
+    outline-offset: 1px;
+  }
+
+  .hidden {
+    color: var(--couleur-texte-2);
+  }
+
+  .eye {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    color: var(--couleur-texte-2);
+    opacity: 0;
+  }
+
+  .line:is(:hover, :focus-within) .eye,
+  .hidden .eye {
+    opacity: 1;
+  }
+
+  .eye:hover {
+    background: var(--couleur-retrait);
+    color: var(--couleur-texte);
+  }
+
+  .fold {
+    display: flex;
+    gap: 16px;
+    padding-top: 4px;
+  }
+
+  .fold button {
+    color: var(--couleur-accent-texte);
+  }
+
+  .fold button:hover {
+    text-decoration: underline;
+  }
+</style>

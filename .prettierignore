@@ -6,6 +6,7 @@ ui/project.inlang/cache/
 src-tauri/gen/
 # Documents rédigés à la main
 *.md
-# Planches générées par design/source/planche.mjs, et géométries
+# Planches et couleurs générées, et géométries
 design/*.html
 design/source/carte.json
+design/suites.json

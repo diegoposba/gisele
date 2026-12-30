@@ -65,9 +65,9 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 |---|---|---|
 | `couches` | Panneau des couches | A |
 | `couche-ajouter` | Ajouter une couche | A |
-| `oeil` | Couche visible | A |
-| `oeil-barre` | Couche masquée | A |
-| `poignee` | Déplacer une couche dans la liste | A |
+| `oeil` | Couche ou catégorie visible | A |
+| `oeil-barre` | Couche ou catégorie masquée | A |
+| `poignee` | Déplacer une couche ou une catégorie dans la liste | A |
 | `geometrie-point` | Couche de points | A |
 | `geometrie-ligne` | Couche de lignes | A |
 | `geometrie-polygone` | Couche de polygones | A |

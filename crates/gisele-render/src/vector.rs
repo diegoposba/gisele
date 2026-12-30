@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gisele_core::camera::{FixedArea, GroundView};
@@ -24,14 +25,38 @@ const TOLERANCES: [f64; 5] = [1.0, 1.5, 2.0, 3.0, 6.0];
 /// Triangles que la plus modeste des cartes graphiques visées dessine en une image, soixante
 /// fois par seconde.
 const MAX_WORK: f64 = 3e6;
+/// Rapport entre le côté d'un polygone et l'épaisseur de son contour. Quand on s'éloigne, entre le
+/// second et le premier, le contour prend la couleur de l'entité : sinon, il la cacherait.
+const OUTLINE_FADE: [f64; 2] = [4.0, 10.0];
+/// Épaisseur d'un contour, en pixels, à partir de laquelle on voit ses coins : ils demandent alors un
+/// second dessin quand la couleur change d'un côté à l'autre.
+const THICK_OUTLINE: f32 = 2.0;
 /// Valeur du pochoir là où l'entité choisie est découpée ; zéro ailleurs.
 const CUT: u32 = 1;
 
+/// Couleurs d'une entité.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tint {
+    pub fill: [u8; 3],
+    /// Contour des polygones et des points.
+    pub outline: [u8; 3],
+}
+
+/// Teinte de chaque entité d'une couche.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Classes {
+    /// Rang de la teinte de chaque entité.
+    pub of: Arc<Vec<u32>>,
+    pub tints: Arc<Vec<Tint>>,
+}
+
 /// Couche à dessiner.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DrawnLayer {
     pub id: u32,
     pub style: LayerStyle,
+    /// Remplacent les couleurs du style, si les entités ont chacune les leurs.
+    pub classes: Option<Classes>,
     /// En pour cent, pour la couche entière. À 100, elle garde ses propres transparences.
     pub opacity: u8,
 }
@@ -77,7 +102,8 @@ impl Part {
     }
 
     /// Couleur, contour, taille et épaisseur du contour, comme `Paint` dans vector.wgsl.
-    fn paint(self, style: &LayerStyle) -> [f64; 12] {
+    /// `outline` : part du contour des polygones qui garde sa propre couleur.
+    fn paint(self, style: &LayerStyle, outline: f64) -> [f64; 12] {
         let (color, opacity, size) = match self {
             Self::Fill => (style.color, f64::from(style.fill_opacity) / 100.0, 0.0),
             Self::Outline => (style.outline, 1.0, style.outline_width),
@@ -93,17 +119,19 @@ impl Part {
         let [r, g, b] = srgb_to_linear(color);
         let [ring_r, ring_g, ring_b] = srgb_to_linear(ring);
         let (size, ring_size) = (f64::from(size), f64::from(style.ring_width));
+        let faded = 1.0 - outline;
         [
-            r, g, b, opacity, ring_r, ring_g, ring_b, 1.0, size, ring_size, 0.0, 0.0,
+            r, g, b, opacity, ring_r, ring_g, ring_b, 1.0, size, ring_size, faded, 0.0,
         ]
     }
 }
 
-/// Maillages envoyés ensemble : leurs sommets, puis leurs traits, puis leurs triangles.
+/// Maillages envoyés ensemble : leurs sommets, leurs traits, leurs triangles, l'entité de chaque
+/// sommet, puis celles de chaque trait.
 struct Packet {
     buffer: wgpu::Buffer,
     /// Où commence chaque liste, en octets.
-    starts: [u64; 3],
+    starts: [u64; 5],
     /// Sommets et traits, tels que les lit le dessin des traits.
     strokes: wgpu::BindGroup,
 }
@@ -172,6 +200,8 @@ fn coarsest(kind: Shape, style: &LayerStyle) -> f64 {
 /// Géométries d'une couche, partagées avec ses copies.
 struct Geometry {
     groups: Vec<GpuGroup>,
+    /// Côté habituel d'un polygone, en unités entières.
+    side: f64,
     packets: Vec<Packet>,
     /// La version la plus simple de chaque groupe est à la fin, et part en premier : la couche
     /// apparaît tout de suite en entier, puis se précise.
@@ -182,6 +212,7 @@ impl Geometry {
     fn new(mesh: LayerMesh) -> Self {
         let mut waiting = Vec::new();
         let mut groups = Vec::new();
+        let side = usual_side(mesh.groups.iter().map(|group| group.polygons).collect());
         for (group, shapes) in mesh.groups.into_iter().enumerate() {
             let mut levels = Vec::new();
             let simplest = shapes.levels.len() - 1;
@@ -209,6 +240,7 @@ impl Geometry {
         waiting.sort_by_key(|waiting| waiting.order);
         Self {
             groups,
+            side,
             packets: Vec::new(),
             waiting,
         }
@@ -258,7 +290,13 @@ impl Geometry {
             waiting.base = base;
             waiting.mesh.shift((start - base) as u16);
         }
-        let lists: [fn(&Mesh) -> &[u8]; 3] = [|m| &m.corners, |m| &m.strokes, |m| &m.triangles];
+        let lists: [fn(&Mesh) -> &[u8]; 5] = [
+            |m| &m.corners,
+            |m| &m.strokes,
+            |m| &m.triangles,
+            |m| &m.owners,
+            |m| &m.sides,
+        ];
         let mut size = 0;
         let ranges = lists.map(|list| {
             let start = size;
@@ -292,18 +330,18 @@ impl Geometry {
                 }
             }
         }
-        let entry = |binding: usize| wgpu::BindGroupEntry {
-            binding: binding as u32,
+        let entry = |binding: u32, list: usize| wgpu::BindGroupEntry {
+            binding,
             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                 buffer: &buffer,
-                offset: ranges[binding].start,
-                size: wgpu::BufferSize::new((ranges[binding].end - ranges[binding].start).max(8)),
+                offset: ranges[list].start,
+                size: wgpu::BufferSize::new((ranges[list].end - ranges[list].start).max(8)),
             }),
         };
         let strokes = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("traits"),
             layout,
-            entries: &[entry(0), entry(1)],
+            entries: &[entry(0, 0), entry(1, 1), entry(2, 4)],
         });
         let mut ends = [0; 3];
         for waiting in meshes {
@@ -333,11 +371,99 @@ impl Geometry {
     }
 }
 
+/// Côté du polygone du milieu d'une couche, d'après ses groupes : nombre de polygones, et côté.
+fn usual_side(mut groups: Vec<(usize, f64)>) -> f64 {
+    groups.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut left = groups.iter().map(|(count, _)| count).sum::<usize>() / 2;
+    let middle = groups.iter().find(|(count, _)| {
+        let found = left < *count;
+        left = left.saturating_sub(*count);
+        found
+    });
+    middle.map_or(0.0, |(_, side)| *side)
+}
+
+/// Part que garde le contour de polygones de ce côté, en pixels : voir [`Part::paint`].
+fn outline_share(side: f64, width: f32) -> f64 {
+    let [none, whole] = OUTLINE_FADE.map(|times| times * f64::from(width));
+    ((side - none) / (whole - none).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0)
+}
+
+/// Teintes des entités, sur la carte graphique.
+struct GpuClasses {
+    source: Classes,
+    tints: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
+impl GpuClasses {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        source: &Classes,
+    ) -> Self {
+        let list = |label, bytes: &[u8]| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (bytes.len() as u64).max(32),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buffer, 0, bytes);
+            buffer
+        };
+        let of: Vec<u8> = source.of.iter().flat_map(|c| c.to_le_bytes()).collect();
+        let of = list("classes", &of);
+        let tints = list("teintes", &tint_bytes(&source.tints));
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("classes"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: of.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: tints.as_entire_binding(),
+                },
+            ],
+        });
+        Self {
+            source: source.clone(),
+            tints,
+            group,
+        }
+    }
+
+    /// Changer une couleur ne renvoie qu'elles. Faux s'il faut tout refaire.
+    fn follow(&mut self, queue: &wgpu::Queue, source: &Classes) -> bool {
+        if self.source.tints.len() != source.tints.len() || self.source.of != source.of {
+            return false;
+        }
+        if self.source.tints != source.tints {
+            queue.write_buffer(&self.tints, 0, &tint_bytes(&source.tints));
+            self.source.tints = source.tints.clone();
+        }
+        true
+    }
+}
+
+fn tint_bytes(tints: &[Tint]) -> Vec<u8> {
+    let colors = tints.iter().flat_map(|tint| [tint.fill, tint.outline]);
+    let linear = colors.map(srgb_to_linear);
+    linear
+        .flat_map(|[r, g, b]| floats(&[r, g, b, 1.0]))
+        .collect()
+}
+
 struct GpuLayer {
     /// Numéro de ses géométries.
     geometry: u32,
     paints: wgpu::Buffer,
     paint_group: wgpu::BindGroup,
+    classes: Option<GpuClasses>,
 }
 
 /// Maillage à dessiner sur cette image.
@@ -386,23 +512,41 @@ impl Shown {
     }
 }
 
-pub struct VectorLayers {
+/// Programmes d'une couche : polygones, traits, points.
+struct Pipelines {
     fill: wgpu::RenderPipeline,
-    /// Découpe un polygone dans le pochoir, sans rien peindre.
-    stencil: wgpu::RenderPipeline,
+    /// Si les polygones ont chacun leur contour : ce qui le dessine, puis ce qui reprend ses coins.
+    outline: Option<[wgpu::RenderPipeline; 2]>,
     line: wgpu::RenderPipeline,
     point: wgpu::RenderPipeline,
+}
+
+/// Ce qu'il y a d'une couche à l'écran.
+struct Ready {
+    layer: DrawnLayer,
+    shown: Vec<Shown>,
+    /// Voir [`Part::paint`].
+    outline: f64,
+}
+
+pub struct VectorLayers {
+    plain: Pipelines,
+    /// Quand chaque entité a sa couleur.
+    own: Pipelines,
+    /// Découpe un polygone dans le pochoir, sans rien peindre.
+    stencil: wgpu::RenderPipeline,
     view_layout: wgpu::BindGroupLayout,
     paint_layout: wgpu::BindGroupLayout,
     strokes_layout: wgpu::BindGroupLayout,
+    classes_layout: wgpu::BindGroupLayout,
     /// Un réglage de vue par copie visible du monde.
     views: wgpu::Buffer,
     view_group: wgpu::BindGroup,
     layers: HashMap<u32, GpuLayer>,
     geometries: HashMap<u32, Geometry>,
     next_geometry: u32,
-    /// Couches à dessiner, de bas en haut, et leurs maillages à l'écran.
-    order: Vec<(DrawnLayer, Vec<Shown>)>,
+    /// Couches à dessiner, de bas en haut.
+    order: Vec<Ready>,
     chosen: Option<(Chosen, Vec<Shown>)>,
 }
 
@@ -414,32 +558,25 @@ impl VectorLayers {
         });
         let view_layout = uniform_layout(device, VIEW_SIZE);
         let paint_layout = uniform_layout(device, PAINT_SIZE);
-        let strokes_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("traits"),
-            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }),
+        let strokes_layout = lists_layout(device, "traits", 3);
+        let classes_layout = lists_layout(device, "classes", 2);
+        let groups = [
+            Some(&view_layout),
+            Some(&paint_layout),
+            Some(&strokes_layout),
+            Some(&classes_layout),
+        ];
+        let [plain, own] = [3, 4].map(|count| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("vecteur"),
+                bind_group_layouts: &groups[..count],
+                immediate_size: 0,
+            })
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("vecteur"),
-            bind_group_layouts: &[
-                Some(&view_layout),
-                Some(&paint_layout),
-                Some(&strokes_layout),
-            ],
-            immediate_size: 0,
-        });
-        let pipeline = |vertex, fragment, topology, buffers: &[_], stencil, write_mask| {
+        let pipeline = |layout, vertex, fragment, topology, buffers: &[_], stencil, write_mask| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vertex),
-                layout: Some(&layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vertex),
@@ -486,6 +623,14 @@ impl VectorLayers {
                 attributes: &place,
             })
         };
+        let owner = wgpu::vertex_attr_array![1 => Uint32];
+        let owners = |step_mode| {
+            Some(wgpu::VertexBufferLayout {
+                array_stride: 4,
+                step_mode,
+                attributes: &owner,
+            })
+        };
         let (each, shared) = (wgpu::VertexStepMode::Vertex, wgpu::VertexStepMode::Instance);
         let (list, strip) = (
             wgpu::PrimitiveTopology::TriangleList,
@@ -502,8 +647,54 @@ impl VectorLayers {
         };
         let (views, view_group) = uniforms(device, &view_layout, VIEW_SIZE, 4);
         Self {
-            fill: pipeline("vs_fill", "fs_fill", list, &[places(each)], inside, all),
+            plain: Pipelines {
+                fill: pipeline(
+                    &plain,
+                    "vs_fill",
+                    "fs_fill",
+                    list,
+                    &[places(each)],
+                    inside,
+                    all,
+                ),
+                outline: None,
+                line: pipeline(&plain, "vs_line", "fs_line", list, &[], ignore, all),
+                point: pipeline(
+                    &plain,
+                    "vs_point",
+                    "fs_point",
+                    strip,
+                    &[places(shared)],
+                    ignore,
+                    all,
+                ),
+            },
+            own: Pipelines {
+                fill: pipeline(
+                    &own,
+                    "vs_own_fill",
+                    "fs_own_fill",
+                    list,
+                    &[places(each), owners(each)],
+                    inside,
+                    all,
+                ),
+                outline: Some(["fs_outline", "fs_outline_body"].map(|fragment| {
+                    pipeline(&own, "vs_own_outline", fragment, list, &[], ignore, all)
+                })),
+                line: pipeline(&own, "vs_own_line", "fs_line", list, &[], ignore, all),
+                point: pipeline(
+                    &own,
+                    "vs_own_point",
+                    "fs_point",
+                    strip,
+                    &[places(shared), owners(shared)],
+                    ignore,
+                    all,
+                ),
+            },
             stencil: pipeline(
+                &plain,
                 "vs_fill",
                 "fs_fill",
                 list,
@@ -511,18 +702,10 @@ impl VectorLayers {
                 cut,
                 wgpu::ColorWrites::empty(),
             ),
-            line: pipeline("vs_line", "fs_line", list, &[], ignore, all),
-            point: pipeline(
-                "vs_point",
-                "fs_point",
-                strip,
-                &[places(shared)],
-                ignore,
-                all,
-            ),
             view_layout,
             paint_layout,
             strokes_layout,
+            classes_layout,
             views,
             view_group,
             layers: HashMap::new(),
@@ -555,6 +738,7 @@ impl VectorLayers {
             geometry,
             paints,
             paint_group,
+            classes: None,
         };
         self.layers.insert(id, layer);
         self.forget_unused();
@@ -601,12 +785,18 @@ impl VectorLayers {
         for tolerance in TOLERANCES {
             let known = layers.iter().filter_map(|layer| {
                 let geometry = &self.geometries[&self.layers.get(&layer.id)?.geometry];
-                Some((*layer, geometry.shown(ground, &layer.style, tolerance)))
+                let side = geometry.side * ground.fixed_size / 32f64.exp2();
+                Some(Ready {
+                    layer: layer.clone(),
+                    shown: geometry.shown(ground, &layer.style, tolerance),
+                    outline: outline_share(side, layer.style.outline_width),
+                })
             });
             // Une couche hors de l'écran ne coûte rien, même transparente.
-            self.order = known.filter(|(_, shown)| !shown.is_empty()).collect();
-            let work = |(layer, shown): &(DrawnLayer, Vec<Shown>)| -> f64 {
-                shown.iter().map(|shown| shown.work(&layer.style)).sum()
+            self.order = known.filter(|ready| !ready.shown.is_empty()).collect();
+            let work = |ready: &Ready| -> f64 {
+                let shown = ready.shown.iter();
+                shown.map(|shown| shown.work(&ready.layer.style)).sum()
             };
             // Une seule entité : son travail ne compte pas.
             self.chosen = chosen.and_then(|chosen| {
@@ -617,15 +807,31 @@ impl VectorLayers {
                 break;
             }
         }
-        let styles = layers.iter().map(|layer| (&layer.id, &layer.style));
-        let chosen = chosen.iter().map(|chosen| (&chosen.id, &chosen.style));
-        for (id, style) in styles.chain(chosen) {
-            let Some(layer) = self.layers.get(id) else {
+        let drawn = self.order.iter();
+        let drawn = drawn.map(|ready| (&ready.layer, ready.outline));
+        let styles = drawn.map(|(layer, outline)| (layer.id, &layer.style, outline));
+        let chosen = chosen.iter().map(|chosen| (chosen.id, &chosen.style, 1.0));
+        for (id, style, outline) in styles.chain(chosen) {
+            let Some(layer) = self.layers.get(&id) else {
                 continue;
             };
             for (i, part) in PARTS.iter().enumerate() {
-                let paint = floats(&part.paint(style));
+                let paint = floats(&part.paint(style, outline));
                 queue.write_buffer(&layer.paints, i as u64 * UNIFORM_STEP, &paint);
+            }
+        }
+        for Ready { layer: drawn, .. } in &self.order {
+            let Some(layer) = self.layers.get_mut(&drawn.id) else {
+                continue;
+            };
+            let Some(classes) = &drawn.classes else {
+                layer.classes = None;
+                continue;
+            };
+            let known = layer.classes.as_mut();
+            if !known.is_some_and(|known| known.follow(queue, classes)) {
+                let new = GpuClasses::new(device, queue, &self.classes_layout, classes);
+                layer.classes = Some(new);
             }
         }
         if self.order.is_empty() {
@@ -653,16 +859,21 @@ impl VectorLayers {
 
     /// Opacité des couches à dessiner, de bas en haut.
     pub fn opacities(&self) -> Vec<u8> {
-        self.order.iter().map(|(layer, _)| layer.opacity).collect()
+        let layers = self.order.iter().map(|ready| &ready.layer);
+        layers.map(|layer| layer.opacity).collect()
     }
 
     /// Dessine des couches, désignées par leur rang dans [`Self::opacities`], sans tenir compte
     /// de leur opacité.
     pub fn draw(&self, pass: &mut wgpu::RenderPass, ranks: Range<usize>) {
-        for (layer, shown) in &self.order[ranks] {
+        for Ready { layer, shown, .. } in &self.order[ranks] {
+            let pipelines = match layer.classes {
+                Some(_) => &self.own,
+                None => &self.plain,
+            };
             let chosen = self.chosen.as_ref();
             let Some((chosen, own)) = chosen.filter(|(chosen, _)| chosen.layer == layer.id) else {
-                self.draw_parts(pass, layer.id, &layer.style, shown);
+                self.draw_parts(pass, layer.id, &layer.style, shown, pipelines);
                 continue;
             };
             // L'intérieur de la couche s'arrête au bord de l'entité choisie : le sien n'est pas
@@ -673,10 +884,10 @@ impl VectorLayers {
             };
             cut(pass, CUT);
             pass.set_stencil_reference(0);
-            self.draw_parts(pass, layer.id, &layer.style, shown);
+            self.draw_parts(pass, layer.id, &layer.style, shown, pipelines);
             pass.set_stencil_reference(CUT);
             // Un trait ou un point est opaque : il recouvre l'original.
-            self.draw_parts(pass, chosen.id, &chosen.style, own);
+            self.draw_parts(pass, chosen.id, &chosen.style, own, &self.plain);
             cut(pass, 0);
         }
     }
@@ -687,12 +898,21 @@ impl VectorLayers {
         id: u32,
         style: &LayerStyle,
         shown: &[Shown],
+        pipelines: &Pipelines,
     ) {
         for part in PARTS.into_iter().filter(|part| part.is_seen(style)) {
-            let pipeline = match part {
-                Part::Fill => &self.fill,
-                Part::Outline | Part::Line => &self.line,
-                Part::Point => &self.point,
+            let pipeline = match (part, &pipelines.outline) {
+                (Part::Fill, _) => &pipelines.fill,
+                (Part::Outline, Some([outline, body])) => {
+                    if style.outline_width > THICK_OUTLINE {
+                        self.draw_part(pass, id, shown, part, outline);
+                        body
+                    } else {
+                        outline
+                    }
+                }
+                (Part::Outline | Part::Line, _) => &pipelines.line,
+                (Part::Point, _) => &pipelines.point,
             };
             self.draw_part(pass, id, shown, part, pipeline);
         }
@@ -717,6 +937,9 @@ impl VectorLayers {
         let packets = &self.geometries[&layer.geometry].packets;
         pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &layer.paint_group, &[part as u32 * UNIFORM_STEP as u32]);
+        if let Some(classes) = &layer.classes {
+            pass.set_bind_group(3, &classes.group, &[]);
+        }
         let (mut copy, mut packet) = (None, None);
         for Shown {
             mesh, copy: turn, ..
@@ -736,9 +959,10 @@ impl VectorLayers {
 
 impl Packet {
     fn bind(&self, pass: &mut wgpu::RenderPass, part: Part) {
-        let [corners, _, triangles] = self.starts;
+        let [corners, _, triangles, owners, _] = self.starts;
         pass.set_bind_group(2, &self.strokes, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(corners..));
+        pass.set_vertex_buffer(1, self.buffer.slice(owners..));
         if let Part::Fill = part {
             pass.set_index_buffer(self.buffer.slice(triangles..), wgpu::IndexFormat::Uint16);
         }
@@ -784,6 +1008,24 @@ fn uniform_layout(device: &wgpu::Device, size: u64) -> wgpu::BindGroupLayout {
     })
 }
 
+/// Listes que lit le programme des sommets.
+fn lists_layout(device: &wgpu::Device, label: &str, count: u32) -> wgpu::BindGroupLayout {
+    let entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &(0..count).map(entry).collect::<Vec<_>>(),
+    })
+}
+
 /// Tampon de `count` versions d'un réglage.
 fn uniforms(
     device: &wgpu::Device,
@@ -826,6 +1068,20 @@ mod tests {
         assert_eq!(coarsest(Shape::Polygons, &style), 3.0);
         style.outline_width = 10.0;
         assert_eq!(coarsest(Shape::Polygons, &style), 6.0);
+    }
+
+    #[test]
+    fn an_outline_gives_way_before_it_hides_the_colors() {
+        // Beaucoup de petits polygones et quelques grands : ce sont les petits qui comptent.
+        let side = usual_side(vec![(3, 500.0), (90, 20.0), (40, 10.0), (0, 0.0)]);
+        assert_eq!(side, 20.0);
+        assert_eq!(usual_side(Vec::new()), 0.0);
+        assert_eq!(
+            [3.0, 7.0, 20.0].map(|s| outline_share(s, 1.0)),
+            [0.0, 0.5, 1.0]
+        );
+        assert_eq!(outline_share(20.0, 5.0), 0.0, "un trait épais cache plus");
+        assert_eq!(outline_share(20.0, 0.0), 1.0);
     }
 
     #[test]

@@ -1,12 +1,22 @@
 <script lang="ts">
-  // Symbologie : aspect de la couche choisie. La carte suit chaque réglage.
+  // Symbologie : façon de représenter la couche choisie, puis son aspect. La carte suit chaque
+  // réglage.
   import { untrack } from 'svelte';
+  import CategoriesPanel from './CategoriesPanel.svelte';
+  import { looksFor, setCategoryOutline, setLook } from './categories';
   import type { Rgb } from './color';
   import ColorField from './ColorField.svelte';
   import { formatPercent, formatSize, type Layer } from './layers';
+  import MenuField from './MenuField.svelte';
   import { m } from './paraglide/messages.js';
   import RangeField from './RangeField.svelte';
-  import { sectionsFor, setLayerStyle, type ColorKey, type LayerStyle } from './style';
+  import {
+    sectionsFor,
+    setLayerStyle,
+    sharedSections,
+    type ColorKey,
+    type LayerStyle,
+  } from './style';
 
   let { layer }: { layer: Layer } = $props();
 
@@ -17,10 +27,19 @@
     void edition;
     return untrack(() => layer.style);
   });
+  /** Contour commun à toutes les catégories, pour la même raison. */
+  let outline = $derived.by(() => {
+    void [edition, layer.categories?.sameOutline];
+    return untrack(() => layer.categories?.outline);
+  });
   /** Couleur dont le choix est déplié. */
   let open = $state<ColorKey | null>(null);
-  const sections = $derived(sectionsFor(layer.kind));
-  const changed = $derived(JSON.stringify(layer.style) !== JSON.stringify(layer.firstStyle));
+  const simple = $derived(layer.look === 'simple');
+  const looks = $derived(looksFor(layer.kind));
+  // Sans champ choisi, il n'y a pas encore de contours à accorder.
+  const sections = $derived(
+    simple || !layer.categories ? sectionsFor(layer.kind) : sharedSections(layer.kind),
+  );
 
   function set(change: Partial<LayerStyle>) {
     style = { ...style, ...change };
@@ -35,9 +54,28 @@
   function colorOf(key: ColorKey): Rgb {
     return key === 'outline' && style.outlineMatched ? layer.style.outline : style[key];
   }
+
+  function toggle(key: ColorKey) {
+    open = open === key ? null : key;
+  }
 </script>
 
 <p class="detail" title={layer.name}>{layer.name}</p>
+<div class="look">
+  <MenuField
+    label={m.look_label()}
+    read={() =>
+      looks.map(({ text, look }) => ({
+        text,
+        soon: !look,
+        checked: look && look === layer.look,
+        run: look && (() => setLook(layer.id, look)),
+      }))}
+  >
+    <span>{looks.find(({ look }) => look === layer.look)?.text}</span>
+  </MenuField>
+  {#if !simple}<CategoriesPanel {layer} />{/if}
+</div>
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>
     <h3>{title}</h3>
@@ -49,10 +87,34 @@
           color={colorOf(field.key)}
           open={open === field.key}
           matched={field.key === 'outline' ? style.outlineMatched : undefined}
-          ontoggle={() => (open = open === field.key ? null : field.key)}
+          ontoggle={() => toggle(field.key)}
           oncolor={(color) => setColor(field.key, color)}
           onmatch={(outlineMatched) => set({ outline: colorOf('outline'), outlineMatched })}
         />
+      {:else if field.type === 'shared' && outline}
+        {const same = $derived(layer.categories?.sameOutline ?? false)}
+        <label class="same">
+          <input
+            type="checkbox"
+            checked={same}
+            onchange={(event) =>
+              setCategoryOutline(layer.id, event.currentTarget.checked, outline!)}
+          />
+          {field.text}
+        </label>
+        {#if same}
+          <ColorField
+            label={m.style_color()}
+            section={title}
+            color={outline}
+            open={open === 'outline'}
+            ontoggle={() => toggle('outline')}
+            oncolor={(color) => {
+              outline = color;
+              setCategoryOutline(layer.id, true, color);
+            }}
+          />
+        {/if}
       {:else if field.type === 'opacity'}
         <RangeField
           label={field.text}
@@ -61,7 +123,7 @@
           text={formatPercent(style.fillOpacity)}
           onvalue={(fillOpacity) => set({ fillOpacity })}
         />
-      {:else}
+      {:else if field.type === 'size'}
         <RangeField
           label={field.text}
           value={style[field.key]}
@@ -75,9 +137,6 @@
     {/each}
   </section>
 {/each}
-<button class="button" disabled={!changed} onclick={() => set(layer.firstStyle)}>
-  {m.style_reset()}
-</button>
 
 <style>
   p {
@@ -88,9 +147,16 @@
     white-space: nowrap;
   }
 
+  .look,
   section {
     --nom-largeur: 62px;
+  }
 
+  .look {
+    padding-bottom: 12px;
+  }
+
+  section {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 9px;
@@ -98,7 +164,12 @@
     border-top: 1px solid var(--couleur-filet);
   }
 
-  .button {
-    margin-top: 2px;
+  .same {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    gap: 8px;
+    font: 400 var(--texte-legende) var(--police-texte);
+    cursor: pointer;
   }
 </style>

@@ -1,6 +1,9 @@
-// Écrit design/tokens.css, les variables CSS de la direction retenue.
+// Écrit design/tokens.css, les variables CSS de la direction retenue, design/palettes.json, les
+// palettes que l'application propose, et design/suites.json, leurs couleurs suivantes, pour les
+// champs qui ont plus de valeurs qu'une palette n'a de couleurs.
 // Usage : node design/source/tokens.mjs
 import { writeFileSync } from 'node:fs';
+import { suite } from './couleur.mjs';
 import { directions, rampe } from './directions.mjs';
 
 const d = directions.find((x) => x.id === 'gisele');
@@ -20,7 +23,7 @@ const theme = (nom) => ({
   ...Object.fromEntries(Object.entries(d.themes[nom]).map(([k, v]) => [`couleur-${k}`, oklch(v)])),
   'ombre-panneau': d.ombre[nom],
 });
-const { sequentielles, divergente, qualitative } = d.carto;
+const { sequentielles, divergente, qualitative, autresQualitatives, sansValeur } = d.carto;
 const numerote = (nom, liste) =>
   Object.fromEntries(liste.map((c, i) => [`carto-${slug(nom)}-${i + 1}`, c]));
 
@@ -91,3 +94,20 @@ ${lignes(theme('sombre'))}
 `,
 );
 console.log('design/tokens.css');
+
+const categories = [['Terroir', qualitative], ...autresQualitatives].map(([nom, colors]) => ({
+  id: slug(nom),
+  colors,
+}));
+writeFileSync(
+  new URL('../palettes.json', import.meta.url),
+  `${JSON.stringify({ categories, empty: sansValeur }, null, 2)}\n`,
+);
+
+/** Couleurs différentes d'une palette et de sa suite. Au-delà, l'application recommence. */
+const TOTAL = 1024;
+const suites = categories.map(({ id, colors }) => [id, suite(colors, TOTAL, [sansValeur])]);
+writeFileSync(
+  new URL('../suites.json', import.meta.url),
+  `${JSON.stringify(Object.fromEntries(suites))}\n`,
+);

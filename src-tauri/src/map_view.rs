@@ -26,6 +26,8 @@ use gisele_render::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
+use crate::categories::Paint;
+
 /// Identifie Gisèle auprès des serveurs, comme l'exige OpenStreetMap.
 const USER_AGENT: &str = concat!(
     "Gisele/",
@@ -151,10 +153,11 @@ pub struct Focus {
 }
 
 /// Façon de montrer une couche.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub id: u32,
     pub style: LayerStyle,
+    pub paint: Paint,
     pub visible: bool,
     /// En pour cent.
     pub opacity: u8,
@@ -308,7 +311,7 @@ fn start_loader(folder: PathBuf, sender: Sender<Message>) -> Result<TileLoader, 
 }
 
 /// Couche vecteur, telle que la carte la connaît.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct MapLayer {
     drawn: DrawnLayer,
     /// `None` : la couche est entièrement hors de la carte.
@@ -382,7 +385,7 @@ impl MapState {
     fn drawn_layers(&self) -> Vec<DrawnLayer> {
         let layers = self.layers.iter();
         let seen = layers.filter(|layer| layer.is_seen());
-        seen.map(|layer| layer.drawn).collect()
+        seen.map(|layer| layer.drawn.clone()).collect()
     }
 
     /// Entité choisie, à dessiner à la place de l'originale.
@@ -622,6 +625,7 @@ impl MapState {
                     drawn: DrawnLayer {
                         id,
                         style,
+                        classes: None,
                         opacity: 100,
                     },
                     bounds: mesh.bounds,
@@ -653,7 +657,7 @@ impl MapState {
             }
             Message::DuplicateLayer { id, copy } => {
                 if let Some(rank) = self.layers.iter().position(|l| l.drawn.id == id) {
-                    let mut layer = self.layers[rank];
+                    let mut layer = self.layers[rank].clone();
                     layer.drawn.id = copy;
                     match self.layers.iter_mut().find(|l| l.drawn.id == copy) {
                         Some(there) => there.bounds = layer.bounds,
@@ -673,11 +677,16 @@ impl MapState {
                 self.layers.sort_by_key(|layer| rank(layer.drawn.id));
                 for layer in &mut self.layers {
                     if let Some(rank) = rank(layer.drawn.id) {
-                        let place = placed[rank];
+                        let place = placed[rank].clone();
                         layer.visible = place.visible;
                         layer.drawn = DrawnLayer {
                             id: place.id,
                             style: place.style,
+                            classes: match place.paint {
+                                Paint::Plain => None,
+                                Paint::Classes(classes) => Some(classes),
+                                Paint::Awaited => layer.drawn.classes.take(),
+                            },
                             opacity: place.opacity,
                         };
                     }
@@ -1017,6 +1026,7 @@ mod tests {
             let placed = places.map(|(id, visible, opacity)| Placed {
                 id,
                 style: LayerStyle::new([id as u8 % 2; 3]),
+                paint: Paint::Plain,
                 visible,
                 opacity,
             });
@@ -1054,6 +1064,7 @@ mod tests {
             } else {
                 layer.drawn.style
             },
+            paint: Paint::Plain,
             visible: true,
             opacity: 100,
         });
@@ -1228,6 +1239,7 @@ mod tests {
         let placed = |visible, style| Placed {
             id: 4,
             style,
+            paint: Paint::Plain,
             visible,
             opacity: 100,
         };
@@ -1369,6 +1381,7 @@ mod tests {
         let hidden = Placed {
             id: 4,
             style,
+            paint: Paint::Plain,
             visible: false,
             opacity: 100,
         };

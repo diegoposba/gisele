@@ -1,7 +1,8 @@
 <script lang="ts">
   // Une couleur : son code, et de quoi la changer juste en dessous.
-  import { defaultColors, fromHex, sameColor, toHex, type Rgb } from './color';
-  import ColorPicker from './ColorPicker.svelte';
+  import { defaultColors, toHex, type Rgb } from './color';
+  import ColorCode from './ColorCode.svelte';
+  import ColorChooser from './ColorChooser.svelte';
   import Icon from './Icon.svelte';
   import { m } from './paraglide/messages.js';
 
@@ -11,40 +12,29 @@
     section: string;
     color: Rgb;
     open: boolean;
-    /** Présent si la couleur peut suivre celle de la couche. */
+    /** Couleurs proposées. Sans elles, celles des nouvelles couches. */
+    ready?: Rgb[];
+    /** Présent si la couleur peut se choisir toute seule, comme le dit `matchText`. */
     matched?: boolean;
+    matchText?: string;
     ontoggle: () => void;
     oncolor: (color: Rgb) => void;
     onmatch?: (matched: boolean) => void;
   };
-  let { label, section, color, open, matched, ontoggle, oncolor, onmatch }: Props = $props();
+  let {
+    label,
+    section,
+    color,
+    open,
+    ready = defaultColors(),
+    matched,
+    matchText = m.style_match(),
+    ontoggle,
+    oncolor,
+    onmatch,
+  }: Props = $props();
 
   const id = $props.id();
-  const defaults = defaultColors();
-  /** Code en cours de saisie. */
-  let draft = $state<string | null>(null);
-  const code = $derived(draft ?? toHex(color));
-
-  function type(event: Event & { currentTarget: HTMLInputElement }) {
-    draft = event.currentTarget.value;
-    // Trois chiffres peuvent être le début de six : ils attendent la fin de la saisie.
-    const typed = draft.replace('#', '').trim().length === 6 ? fromHex(draft) : null;
-    if (typed) oncolor(typed);
-  }
-
-  function typed() {
-    const color = draft === null ? null : fromHex(draft);
-    draft = null;
-    if (color) oncolor(color);
-  }
-
-  function keydown(event: KeyboardEvent) {
-    if (event.key === 'Enter') typed();
-    if (event.key !== 'Escape' || draft === null) return;
-    // Échap abandonne la saisie, sans fermer aussi le panneau.
-    event.stopPropagation();
-    draft = null;
-  }
 </script>
 
 <div class="row">
@@ -60,24 +50,19 @@
       <span class={['chevron', { open }]}><Icon name="chevron-bas" size={14} /></span>
     </button>
     <!-- Posé sur le bouton : le clic déplie aussi le choix. -->
-    <input
-      class="mono"
-      aria-label={m.color_code({ section })}
-      value={code}
-      maxlength="9"
-      spellcheck="false"
-      autocomplete="off"
-      onclick={() => open || ontoggle()}
-      onfocus={(event) => event.currentTarget.select()}
-      oninput={type}
-      onblur={typed}
-      onkeydown={keydown}
-    />
+    <div class="code">
+      <ColorCode
+        label={m.color_code({ section })}
+        {color}
+        {oncolor}
+        onclick={() => open || ontoggle()}
+      />
+    </div>
   </div>
 </div>
 
 {#if open}
-  <div id="{id}-chooser" class="chooser" role="group" aria-label={section}>
+  <ColorChooser id="{id}-chooser" label={section} {color} {ready} {oncolor}>
     {#if matched !== undefined}
       <label class="match">
         <input
@@ -85,21 +70,10 @@
           checked={matched}
           onchange={(event) => onmatch?.(event.currentTarget.checked)}
         />
-        {m.style_match()}
+        {matchText}
       </label>
     {/if}
-    <div class="defaults" role="group" aria-label={m.color_defaults()}>
-      {#each defaults as choice, i (i)}
-        <button
-          aria-label={m.color_default({ rank: i + 1, code: toHex(choice) })}
-          aria-pressed={sameColor(choice, color)}
-          style:background="rgb({choice.join(' ')})"
-          onclick={() => oncolor(choice)}
-        ></button>
-      {/each}
-    </div>
-    <ColorPicker {color} {oncolor} />
-  </div>
+  </ColorChooser>
 {/if}
 
 <style>
@@ -133,15 +107,10 @@
     background: var(--couleur-retrait);
   }
 
-  .field input {
+  .code {
     position: absolute;
     inset: 1px 30px 1px 46px;
-    padding: 0 6px;
-    border: 0;
-    background: none;
-    color: inherit;
-    font-size: 12px;
-    user-select: text;
+    display: grid;
   }
 
   .sample {
@@ -159,45 +128,11 @@
     transform: rotate(180deg);
   }
 
-  .chooser {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-    padding: 10px;
-    background: var(--couleur-retrait);
-    font: 400 var(--texte-legende) var(--police-texte);
-  }
-
   .match {
     display: flex;
     align-items: center;
     gap: 8px;
     cursor: pointer;
-  }
-
-  .defaults {
-    display: flex;
-    gap: 4px;
-  }
-
-  .defaults button {
-    flex: 1;
-    height: 22px;
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
-  }
-
-  .defaults button:hover {
-    outline: 1px solid var(--couleur-texte);
-  }
-
-  .defaults [aria-pressed='true'],
-  .defaults button:focus-visible {
-    outline: 2px solid var(--couleur-texte);
-    outline-offset: 1px;
-  }
-
-  .defaults button:focus-visible {
-    outline-color: var(--couleur-accent-texte);
   }
 
   @media (prefers-reduced-motion: reduce) {

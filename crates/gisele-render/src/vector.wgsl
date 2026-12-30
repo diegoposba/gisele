@@ -23,6 +23,8 @@ struct Paint {
     // Épaisseur d'un trait ou diamètre d'un point.
     size: f32,
     ring_size: f32,
+    // Part de la couleur de l'entité dans son contour, quand chacune a la sienne.
+    faded: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -31,6 +33,16 @@ struct Paint {
 // comptés depuis le premier sommet de leur maillage.
 @group(2) @binding(0) var<storage, read> corners: array<vec2<u32>>;
 @group(2) @binding(1) var<storage, read> strokes: array<u32>;
+// Rangs des entités à gauche et à droite de chaque trait.
+@group(2) @binding(2) var<storage, read> sides: array<vec2<u32>>;
+// Couches où chaque entité a ses couleurs : numéro de teinte de chaque entité, puis les teintes.
+@group(3) @binding(0) var<storage, read> classes: array<u32>;
+@group(3) @binding(1) var<storage, read> tints: array<Tint>;
+
+struct Tint {
+    fill: vec4<f32>,
+    outline: vec4<f32>,
+}
 
 // En dessous, un point est derrière l'observateur ou tout contre lui.
 const NEAR: f32 = 0.05;
@@ -53,6 +65,21 @@ fn to_screen(p: vec2<u32>) -> vec4<f32> {
     return view.matrix * vec4<f32>(x, south * view.unit, 0.0, 1.0);
 }
 
+// Teinte d'une entité. Le rang d'un sommet qui n'est le premier d'aucune forme n'a pas de sens, et
+// ce qu'il donne ne sert à rien.
+fn own_tint(feature: u32) -> Tint {
+    return tints[classes[min(feature, arrayLength(&classes) - 1u)]];
+}
+
+fn own_color(feature: u32) -> vec4<f32> {
+    return vec4<f32>(own_tint(feature).fill.rgb, paint.color.a);
+}
+
+fn own_outline(feature: u32) -> vec4<f32> {
+    let tint = own_tint(feature);
+    return mix(tint.outline, tint.fill, paint.faded);
+}
+
 @vertex
 fn vs_fill(@location(0) position: vec2<u32>) -> @builtin(position) vec4<f32> {
     return to_screen(position);
@@ -63,21 +90,35 @@ fn fs_fill() -> @location(0) vec4<f32> {
     return paint.color;
 }
 
+struct Surface {
+    @builtin(position) position: vec4<f32>,
+    // `flat` : la couleur du premier sommet vaut pour tout le triangle.
+    @location(0) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex
+fn vs_own_fill(@location(0) position: vec2<u32>, @location(1) owner: u32) -> Surface {
+    return Surface(to_screen(position), own_color(owner));
+}
+
+@fragment
+fn fs_own_fill(in: Surface) -> @location(0) vec4<f32> {
+    return in.color;
+}
+
 struct Stroke {
     @builtin(position) position: vec4<f32>,
     // Le long du trait et en travers, en pixels logiques.
     @location(0) offset: vec2<f32>,
     @location(1) @interpolate(flat) length: f32,
+    @location(2) @interpolate(flat) color: vec4<f32>,
+    // À droite du trait, si la couleur change d'un côté à l'autre.
+    @location(3) @interpolate(flat) right: vec4<f32>,
 }
 
 // Un triangle par trait, deux fois plus rapide à dessiner qu'un rectangle. Il contient celui du
 // trait, assez large pour des bouts ronds : ils font aussi les angles.
-@vertex
-fn vs_line(
-    @builtin(vertex_index) index: u32,
-    // Premier sommet du maillage.
-    @builtin(instance_index) first: u32,
-) -> Stroke {
+fn stroke(index: u32, first: u32) -> Stroke {
     let ends = strokes[index / 3u];
     let corner = index % 3u;
     var out: Stroke;
@@ -113,25 +154,82 @@ fn vs_line(
     return out;
 }
 
+@vertex
+fn vs_line(
+    @builtin(vertex_index) index: u32,
+    // Premier sommet du maillage.
+    @builtin(instance_index) first: u32,
+) -> Stroke {
+    var out = stroke(index, first);
+    out.color = paint.color;
+    return out;
+}
+
+@vertex
+fn vs_own_line(
+    @builtin(vertex_index) index: u32,
+    @builtin(instance_index) first: u32,
+) -> Stroke {
+    var out = stroke(index, first);
+    out.color = own_color(sides[index / 3u].x);
+    return out;
+}
+
+// Contour d'un polygone : de chaque côté, celui de l'entité qui s'y trouve.
+@vertex
+fn vs_own_outline(
+    @builtin(vertex_index) index: u32,
+    @builtin(instance_index) first: u32,
+) -> Stroke {
+    var out = stroke(index, first);
+    out.color = own_outline(sides[index / 3u].x);
+    out.right = own_outline(sides[index / 3u].y);
+    return out;
+}
+
 // Part du pixel couverte par une forme dont le bord est à `distance` : bords lisses.
 fn coverage(distance: f32) -> f32 {
     return clamp(0.5 - distance / view.pixel, 0.0, 1.0);
 }
 
+// Distance au bord d'un trait à bouts ronds.
+fn to_edge(in: Stroke) -> f32 {
+    let nearest = clamp(in.offset.x, 0.0, in.length);
+    return length(in.offset - vec2<f32>(nearest, 0.0)) - paint.size / 2.0;
+}
+
 @fragment
 fn fs_line(in: Stroke) -> @location(0) vec4<f32> {
-    let nearest = clamp(in.offset.x, 0.0, in.length);
-    let distance = length(in.offset - vec2<f32>(nearest, 0.0)) - paint.size / 2.0;
-    return vec4<f32>(paint.color.rgb, paint.color.a * coverage(distance));
+    return vec4<f32>(in.color.rgb, in.color.a * coverage(to_edge(in)));
+}
+
+fn side_color(in: Stroke) -> vec3<f32> {
+    return mix(in.color.rgb, in.right.rgb, coverage(in.offset.y));
+}
+
+@fragment
+fn fs_outline(in: Stroke) -> @location(0) vec4<f32> {
+    return vec4<f32>(side_color(in), coverage(to_edge(in)));
+}
+
+// Le même sans ses bouts, dessiné ensuite : au coin d'un polygone, le bout rond d'un côté déborde
+// sur la moitié de l'autre qui revient au voisin. Un pixel plus étroit, pour laisser les bords
+// lisses.
+@fragment
+fn fs_outline_body(in: Stroke) -> @location(0) vec4<f32> {
+    let across = abs(in.offset.y) - paint.size / 2.0 + view.pixel;
+    let ends = max(-in.offset.x, in.offset.x - in.length);
+    return vec4<f32>(side_color(in), coverage(max(across, ends)));
 }
 
 struct Disc {
     @builtin(position) position: vec4<f32>,
     @location(0) offset: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) ring: vec4<f32>,
 }
 
-@vertex
-fn vs_point(@builtin(vertex_index) corner: u32, @location(0) center: vec2<u32>) -> Disc {
+fn disc(corner: u32, center: vec2<u32>) -> Disc {
     var out: Disc;
     out.position = NOWHERE;
     let p = to_screen(center);
@@ -147,9 +245,33 @@ fn vs_point(@builtin(vertex_index) corner: u32, @location(0) center: vec2<u32>) 
     return out;
 }
 
+@vertex
+fn vs_point(@builtin(vertex_index) corner: u32, @location(0) center: vec2<u32>) -> Disc {
+    var out = disc(corner, center);
+    out.color = paint.color;
+    out.ring = paint.ring;
+    return out;
+}
+
+@vertex
+fn vs_own_point(
+    @builtin(vertex_index) corner: u32,
+    @location(0) center: vec2<u32>,
+    @location(1) owner: u32,
+) -> Disc {
+    var out = disc(corner, center);
+    out.color = own_color(owner);
+    out.ring = out.color;
+    // Sans épaisseur, le contour teinterait quand même le bord lissé du point.
+    if paint.ring_size > 0.0 {
+        out.ring = own_tint(owner).outline;
+    }
+    return out;
+}
+
 @fragment
 fn fs_point(in: Disc) -> @location(0) vec4<f32> {
     let distance = length(in.offset) - paint.size / 2.0;
-    let color = mix(paint.ring, paint.color, coverage(distance));
+    let color = mix(in.ring, in.color, coverage(distance));
     return vec4<f32>(color.rgb, color.a * coverage(distance - paint.ring_size));
 }

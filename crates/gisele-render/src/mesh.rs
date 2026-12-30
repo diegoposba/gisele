@@ -5,7 +5,8 @@
 //! est gardé par case d'une grille, à sa vraie place. Il vaut pour toutes les entités du groupe :
 //! leurs limites communes le restent. Les données de la couche ne changent pas.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
@@ -32,6 +33,8 @@ const MAX_GRID: u32 = 24;
 const SMALL: usize = 500;
 /// Au-delà, le partage du travail entre les cœurs en vaut la peine.
 const MANY: usize = 50_000;
+/// Sommet qui ne dit l'entité d'aucune forme.
+const NOBODY: u32 = u32::MAX;
 
 /// Géométries prêtes pour la carte graphique.
 #[derive(Debug, Default, PartialEq)]
@@ -48,6 +51,8 @@ pub struct LayerMesh {
 pub(crate) struct Group {
     pub kind: Shape,
     pub area: FixedArea,
+    /// Nombre de polygones, et côté de celui du milieu, en unités entières.
+    pub polygons: (usize, f64),
     /// De la version exacte à la plus simple. Chacune a au plus 60 % des traits de la précédente.
     pub levels: Vec<Level>,
 }
@@ -66,10 +71,16 @@ pub(crate) struct Mesh {
     pub area: FixedArea,
     /// Deux entiers de 32 bits par sommet.
     pub corners: Vec<u8>,
+    /// Rang d'une entité par sommet, sur 32 bits. Le premier sommet d'un triangle ou d'un point dit
+    /// à laquelle il appartient : les autres peuvent servir à plusieurs.
+    pub owners: Vec<u8>,
     /// Trois numéros de sommet par triangle, sur 16 bits.
     pub triangles: Vec<u8>,
     /// Deux numéros de sommet par trait. Les mêmes, le trait est un point.
     pub strokes: Vec<u8>,
+    /// Rangs des entités à gauche puis à droite de chaque trait, sur 32 bits. Deux polygones voisins
+    /// se partagent leur limite commune ; ailleurs, c'est deux fois la même.
+    pub sides: Vec<u8>,
 }
 
 impl Mesh {
@@ -83,7 +94,8 @@ impl Mesh {
     }
 
     pub fn size(&self) -> usize {
-        self.corners.len() + self.triangles.len() + self.strokes.len()
+        let lists = [&self.corners, &self.owners, &self.triangles, &self.strokes];
+        lists.map(Vec::len).iter().sum::<usize>() + self.sides.len()
     }
 }
 
@@ -173,7 +185,6 @@ impl Hasher for Mix {
 }
 
 type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
-type FastSet<K> = HashSet<K, BuildHasherDefault<Mix>>;
 
 fn key([x, y]: [u32; 2]) -> u64 {
     u64::from(x) << 32 | u64::from(y)
@@ -290,6 +301,8 @@ struct Shapes {
     paths: Vec<Range<usize>>,
     /// Pour chaque polygone, sa part de `paths`.
     polygons: Vec<Range<usize>>,
+    /// Pour chaque polygone, ligne ou point, le rang de son entité.
+    owners: Vec<u32>,
 }
 
 impl Shapes {
@@ -314,6 +327,8 @@ impl Shapes {
         };
         for &rank in members {
             let rank = rank as usize;
+            let owner = data.owner(kind, rank).map_or(NOBODY, |owner| owner as u32);
+            shapes.owners.push(owner);
             match kind {
                 Shape::Polygons => {
                     let first = shapes.paths.len();
@@ -367,6 +382,7 @@ impl Shapes {
             route: Vec::new(),
             paths: Vec::new(),
             polygons: Vec::new(),
+            owners: Vec::new(),
         }
     }
 
@@ -389,6 +405,7 @@ impl Shapes {
             shapes.add_path(corners.filter_map(|corner| replace(*corner)));
         }
         shapes.polygons.clone_from(&self.polygons);
+        shapes.owners.clone_from(&self.owners);
         shapes
     }
 
@@ -397,6 +414,7 @@ impl Shapes {
         let mut levels = vec![self.level(0)];
         let areas = levels[0].meshes.iter().map(|mesh| mesh.area);
         let area = areas.reduce(FixedArea::union)?;
+        let polygons = (self.polygons.len(), self.side());
         let mut last = self.weight(0);
         for grid in 1..=MAX_GRID {
             if last <= SMALL {
@@ -412,8 +430,39 @@ impl Shapes {
         Some(Group {
             kind: self.kind,
             area,
+            polygons,
             levels,
         })
+    }
+
+    /// Deux fois la surface d'un anneau. Négative s'il tourne à l'inverse des aiguilles d'une montre :
+    /// l'intérieur est alors à gauche. Le sud est vers le bas.
+    fn turn(&self, ring: &[u32]) -> f64 {
+        let place = |corner: &u32| self.corners[*corner as usize].at.map(f64::from);
+        let first = ring.first().map_or([0.0; 2], place);
+        let from = |corner: &u32| {
+            let at = place(corner);
+            [at[0] - first[0], at[1] - first[1]]
+        };
+        let pairs = ring.windows(2).map(|pair| (from(&pair[0]), from(&pair[1])));
+        pairs.map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum()
+    }
+
+    /// Côté du polygone du milieu, du plus petit au plus grand, comme s'il était carré.
+    fn side(&self) -> f64 {
+        let surface = |rings: &Range<usize>| {
+            let ring = &self.route[self.paths.get(rings.start)?.clone()];
+            (!ring.is_empty()).then(|| self.turn(ring).abs() / 2.0)
+        };
+        let mut surfaces: Vec<f64> = self.polygons.iter().filter_map(surface).collect();
+        if surfaces.is_empty() {
+            return 0.0;
+        }
+        let middle = surfaces.len() / 2;
+        surfaces
+            .select_nth_unstable_by(middle, f64::total_cmp)
+            .1
+            .sqrt()
     }
 
     /// Nombre de traits et de points à dessiner sur une grille, limites communes comptées deux fois.
@@ -458,12 +507,15 @@ impl Shapes {
         if self.kind == Shape::Points {
             // Le dernier de chaque case : c'est lui qui cache les autres.
             let mut seen = vec![false; shapes.corners.len()];
-            shapes.paths.reverse();
-            (shapes.paths).retain(|path| {
-                let corner = shapes.route[path.clone()].first();
-                corner.is_some_and(|c| !std::mem::replace(&mut seen[*c as usize], true))
-            });
-            shapes.paths.reverse();
+            let points = shapes.paths.drain(..).zip(shapes.owners.drain(..)).rev();
+            let mut last: Vec<_> = points
+                .filter(|(path, _)| {
+                    let corner = shapes.route[path.clone()].first();
+                    corner.is_some_and(|c| !std::mem::replace(&mut seen[*c as usize], true))
+                })
+                .collect();
+            last.reverse();
+            (shapes.paths, shapes.owners) = last.into_iter().unzip();
         }
         shapes
     }
@@ -474,12 +526,11 @@ impl Shapes {
             Shape::Polygons => {
                 let mut earcut = Earcut::new();
                 let mut triangles: Vec<u32> = Vec::new();
-                for rings in &self.polygons {
+                for (rings, owner) in self.polygons.iter().zip(&self.owners) {
                     let mut corners: Vec<u32> = Vec::new();
                     let mut holes: Vec<u32> = Vec::new();
                     for rank in rings.clone() {
                         let ring = &self.route[self.paths[rank].clone()];
-                        builder.path(ring, true);
                         // Le dernier sommet répète le premier : inutile pour les triangles.
                         let ring = match ring {
                             [start @ .., last] if start.first() == Some(last) => start,
@@ -500,19 +551,31 @@ impl Shapes {
                     earcut.earcut(corners.iter().map(place), &holes, &mut triangles);
                     let (triangles, _) = triangles.as_chunks();
                     for triangle in triangles {
-                        builder.triangle(triangle.map(|i| corners[i as usize]));
+                        builder.triangle(triangle.map(|i| corners[i as usize]), *owner);
+                    }
+                }
+                for (rings, owner) in self.polygons.iter().zip(&self.owners) {
+                    for rank in rings.clone() {
+                        let ring = &self.route[self.paths[rank].clone()];
+                        // Autour d'un trou, l'intérieur du polygone est de l'autre côté.
+                        let inner = if (self.turn(ring) < 0.0) == (rank == rings.start) {
+                            Side::Left
+                        } else {
+                            Side::Right
+                        };
+                        builder.path(ring, *owner, Some(inner));
                     }
                 }
             }
             Shape::Lines => {
-                for path in &self.paths {
-                    builder.path(&self.route[path.clone()], false);
+                for (path, owner) in self.paths.iter().zip(&self.owners) {
+                    builder.path(&self.route[path.clone()], *owner, None);
                 }
             }
             Shape::Points => {
-                for path in &self.paths {
+                for (path, owner) in self.paths.iter().zip(&self.owners) {
                     for corner in &self.route[path.clone()] {
-                        builder.point(*corner);
+                        builder.point(*corner, *owner);
                     }
                 }
             }
@@ -524,6 +587,13 @@ impl Shapes {
     }
 }
 
+/// Côté d'un trait, en allant de son premier bout au second.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Left,
+    Right,
+}
+
 /// Assemble des maillages. Chaque trait n'y figure qu'une fois.
 struct Builder<'a> {
     source: &'a [Corner],
@@ -531,10 +601,14 @@ struct Builder<'a> {
     ranks: Vec<(u32, u16)>,
     meshes: Vec<Mesh>,
     corners: Vec<u8>,
+    owners: Vec<u32>,
     triangles: Vec<u8>,
-    strokes: Vec<u8>,
+    /// Bouts de chaque trait.
+    strokes: Vec<[u16; 2]>,
+    sides: Vec<[u32; 2]>,
     area: Option<FixedArea>,
-    drawn: FastSet<u64>,
+    /// Place de chaque trait, d'après ses deux bouts.
+    drawn: FastMap<u64, usize>,
 }
 
 impl<'a> Builder<'a> {
@@ -544,10 +618,12 @@ impl<'a> Builder<'a> {
             ranks: vec![(u32::MAX, 0); source.len()],
             meshes: Vec::new(),
             corners: Vec::new(),
+            owners: Vec::new(),
             triangles: Vec::new(),
             strokes: Vec::new(),
+            sides: Vec::new(),
             area: None,
-            drawn: FastSet::default(),
+            drawn: FastMap::default(),
         }
     }
 
@@ -555,7 +631,7 @@ impl<'a> Builder<'a> {
     fn make_room(&mut self) {
         if self.corners.len() / 8 + 3 > MAX_CORNERS
             || self.triangles.len() / 6 >= MAX_ITEMS
-            || self.strokes.len() / 4 >= MAX_ITEMS
+            || self.strokes.len() >= MAX_ITEMS
         {
             self.close();
         }
@@ -567,8 +643,19 @@ impl<'a> Builder<'a> {
             self.meshes.push(Mesh {
                 area,
                 corners: std::mem::take(&mut self.corners),
+                owners: (self.owners.drain(..)).flat_map(u32::to_le_bytes).collect(),
                 triangles: std::mem::take(&mut self.triangles),
-                strokes: std::mem::take(&mut self.strokes),
+                strokes: (self.strokes.drain(..).flatten())
+                    .flat_map(u16::to_le_bytes)
+                    .collect(),
+                sides: (self.sides.drain(..))
+                    .flat_map(|[left, right]| match (left, right) {
+                        (NOBODY, _) => [right; 2],
+                        (_, NOBODY) => [left; 2],
+                        both => both.into(),
+                    })
+                    .flat_map(u32::to_le_bytes)
+                    .collect(),
             });
         }
     }
@@ -583,6 +670,7 @@ impl<'a> Builder<'a> {
         let rank = (self.corners.len() / 8) as u16;
         self.corners
             .extend(at.into_iter().flat_map(u32::to_le_bytes));
+        self.owners.push(NOBODY);
         let place = Some(FixedArea::point(at));
         self.area = unite(self.area, place, FixedArea::union);
         rank
@@ -599,50 +687,80 @@ impl<'a> Builder<'a> {
         rank
     }
 
-    fn triangle(&mut self, corners: [u32; 3]) {
-        self.make_room();
-        let ranks = corners.map(|corner| self.rank(corner));
-        push(&mut self.triangles, ranks);
+    /// Numéros des sommets d'un triangle, dont le premier dit l'entité. Un sommet n'en dit qu'une :
+    /// s'ils sont tous pris, l'un d'eux est copié.
+    fn held(&mut self, corners: [u32; 3], owner: u32) -> [u16; 3] {
+        let mut ranks = corners.map(|corner| self.rank(corner));
+        let holder = |wanted| (ranks.iter()).position(|rank| self.owners[*rank as usize] == wanted);
+        let first = holder(owner).or_else(|| holder(NOBODY));
+        let first = first.unwrap_or_else(|| {
+            ranks[0] = self.add_corner(corners[0]);
+            self.ranks[corners[0] as usize] = (self.meshes.len() as u32, ranks[0]);
+            0
+        });
+        self.owners[ranks[first] as usize] = owner;
+        ranks.rotate_left(first);
+        ranks
     }
 
-    fn path(&mut self, path: &[u32], closed: bool) {
+    fn triangle(&mut self, corners: [u32; 3], owner: u32) {
+        self.make_room();
+        let ranks = self.held(corners, owner);
+        (self.triangles).extend(ranks.into_iter().flat_map(u16::to_le_bytes));
+    }
+
+    /// Traits d'une ligne, ou d'un anneau : `inner` dit alors de quel côté est son polygone.
+    fn path(&mut self, path: &[u32], owner: u32, inner: Option<Side>) {
         let (Some(first), Some(last)) = (path.first(), path.last()) else {
             return;
         };
         for pair in path.windows(2) {
-            self.stroke(pair[0], pair[1]);
+            self.stroke([pair[0], pair[1]], owner, inner);
         }
-        if path.len() == 1 || closed && first != last {
-            self.stroke(*last, *first);
+        if path.len() == 1 || inner.is_some() && first != last {
+            self.stroke([*last, *first], owner, inner);
         }
     }
 
-    fn stroke(&mut self, a: u32, b: u32) {
+    fn stroke(&mut self, [a, b]: [u32; 2], owner: u32, inner: Option<Side>) {
         let beyond = |corner: u32| self.source[corner as usize].beyond;
         if beyond(a) & beyond(b) != 0 {
             return;
         }
         self.make_room();
-        if self.drawn.insert(key([a.min(b), a.max(b)])) {
-            let ends = [self.rank(a), self.rank(b)];
-            push(&mut self.strokes, ends);
+        let ends = [self.rank(a), self.rank(b)];
+        let place = match self.drawn.entry(key([a.min(b), a.max(b)])) {
+            Entry::Vacant(free) => {
+                self.strokes.push(ends);
+                self.sides.push([NOBODY; 2]);
+                *free.insert(self.strokes.len() - 1)
+            }
+            // Un voisin l'a déjà tracé, ou une autre ligne passe là. Comme pour les points, le
+            // dernier cache les autres, mais seulement de son côté si c'est un polygone.
+            Entry::Occupied(taken) => *taken.get(),
+        };
+        let sides = &mut self.sides[place];
+        match inner {
+            None => *sides = [owner; 2],
+            Some(inner) => {
+                let left = (inner == Side::Left) == (self.strokes[place] == ends);
+                sides[usize::from(!left)] = owner;
+            }
         }
     }
 
-    fn point(&mut self, corner: u32) {
+    fn point(&mut self, corner: u32, owner: u32) {
         if self.source[corner as usize].beyond == 0 {
             self.make_room();
-            self.add_corner(corner);
+            let rank = self.add_corner(corner);
+            self.owners[rank as usize] = owner;
         }
     }
-}
-
-fn push<const N: usize>(bytes: &mut Vec<u8>, values: [u16; N]) {
-    bytes.extend(values.into_iter().flat_map(u16::to_le_bytes));
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::f64::consts::TAU;
 
     use gisele_core::crs::Crs;
@@ -659,12 +777,14 @@ mod tests {
         .unwrap()
     }
 
+    /// Une entité par polygone.
     fn polygons(polygons: Vec<Vec<Vec<Position>>>) -> VectorData {
-        VectorData {
-            features: polygons.len(),
-            polygons,
-            ..VectorData::default()
+        let mut data = VectorData::default();
+        for polygon in polygons {
+            data.polygons.push(polygon);
+            data.close_feature();
         }
+        data
     }
 
     /// Parcelles carrées et jointives, `side` par côté.
@@ -765,6 +885,92 @@ mod tests {
         assert_eq!(corners(&group.levels[0].meshes[0]).len(), 9);
         assert_eq!(strokes(&group.levels[0]), 12);
         assert_eq!(group.levels[0].meshes[0].triangles.len(), 4 * 2 * 6);
+    }
+
+    /// Entité du sommet qui commence chaque triangle.
+    fn owners(mesh: &Mesh) -> Vec<u32> {
+        let owners = mesh.owners.as_chunks().0;
+        let firsts = mesh.triangles.as_chunks().0.iter().step_by(3);
+        let owner = |rank: &[u8; 2]| owners[u16::from_le_bytes(*rank) as usize];
+        firsts.map(|rank| u32::from_le_bytes(owner(rank))).collect()
+    }
+
+    /// Entités à gauche et à droite de chaque trait.
+    fn sides(mesh: &Mesh) -> Vec<[u32; 2]> {
+        let sides: Vec<_> = mesh.sides.as_chunks().0.iter().collect();
+        assert_eq!(mesh.sides.len(), 2 * mesh.strokes.len());
+        let pair = |pair: &[&[u8; 4]]| [pair[0], pair[1]].map(|side| u32::from_le_bytes(*side));
+        sides.chunks(2).map(pair).collect()
+    }
+
+    #[test]
+    fn a_common_border_belongs_to_both_neighbors() {
+        // Quatre parcelles : quatre limites communes, huit au bord, d'une seule entité.
+        let mesh = mesh(&parcels(2));
+        let mut pairs = sides(&mesh.groups[0].levels[0].meshes[0]);
+        pairs.iter_mut().for_each(|pair| pair.sort_unstable());
+        pairs.sort_unstable();
+        let alone = |rank: u32| [[rank; 2]; 2];
+        let mut expected = [alone(0), alone(1), alone(2), alone(3)].concat();
+        expected.extend([[0, 1], [0, 2], [1, 3], [2, 3]]);
+        expected.sort_unstable();
+        assert_eq!(pairs, expected);
+    }
+
+    #[test]
+    fn each_triangle_knows_its_feature() {
+        let side = 120;
+        let mesh = mesh(&parcels(side));
+        let mut triangles = vec![0; side * side];
+        let mut count = 0;
+        for level in mesh.groups.iter().map(|group| &group.levels[0]) {
+            for mesh in &level.meshes {
+                assert_eq!(mesh.owners.len() * 2, mesh.corners.len());
+                count += mesh.owners.len() / 4;
+                for owner in owners(mesh) {
+                    triangles[owner as usize] += 1;
+                }
+            }
+        }
+        assert!(triangles.iter().all(|count| *count == 2));
+        // Les sommets restent communs aux voisines : quatre par parcelle s'ils ne l'étaient pas.
+        assert!(count < side * side * 11 / 10, "{count} sommets");
+        for group in &mesh.groups {
+            let known = |mesh: &Mesh| {
+                let sides = sides(mesh).into_iter().flatten();
+                let mut all = owners(mesh).into_iter().chain(sides);
+                all.all(|owner| (owner as usize) < side * side)
+            };
+            assert!(group.levels.iter().flat_map(|l| &l.meshes).all(known));
+            // Une parcelle d'un millième de degré, au 47e parallèle.
+            let (width, across) = (1e-3 / 360.0 * 32f64.exp2(), 47f64.to_radians().cos());
+            let (polygons, size) = group.polygons;
+            assert!(polygons > 0 && (size / width * across.sqrt() - 1.0).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn the_last_line_covers_the_others() {
+        let mut data = VectorData::default();
+        let place = |x: f64| [2.0 + x * 1e-3, 47.0];
+        for (from, to) in [(0, 3), (1, 2), (2, 4)] {
+            data.lines
+                .push((from..=to).map(|x| place(f64::from(x))).collect());
+            data.close_feature();
+        }
+        let mesh = mesh(&data);
+        let exact = &mesh.groups[0].levels[0].meshes[0];
+        assert_eq!(sides(exact), [[0; 2], [1; 2], [2; 2], [2; 2]]);
+        // Des points très proches : de loin, il n'en reste que les derniers.
+        let mut data = VectorData::default();
+        for rank in 0..2000 {
+            data.points.push(place(f64::from(rank) * 1e-3));
+            data.close_feature();
+        }
+        let mesh = self::mesh(&data);
+        let last = &mesh.groups[0].levels.last().unwrap().meshes[0];
+        assert!(last.owners.len() <= 4 * 1000, "la moitié au plus");
+        assert!(last.owners.ends_with(&1999u32.to_le_bytes()));
     }
 
     #[test]

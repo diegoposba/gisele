@@ -1,6 +1,6 @@
 // Contrôle des directions : contrastes WCAG AA et palettes lisibles par les daltoniens.
 // Usage : node design/source/verifier.mjs
-import { contraste, dansGamut, ecartMin, hex } from './couleur.mjs';
+import { contraste, dansGamut, distanceMin, ecartMin, hex, suite } from './couleur.mjs';
 import { directions, rampe } from './directions.mjs';
 
 // [couleur, fond, seuil] : 4,5 pour le texte, 3 pour les contours utiles et les repères.
@@ -21,7 +21,7 @@ export const PAIRES = [
   ['texte', 'selection-fond', 4.5],
   ['texte-2', 'selection-fond', 4.5],
 ];
-const ECART = { qualitative: 10, rampe: 7 };
+const ECART = { qualitative: 10, rampe: 7, sansValeur: 7, suite: 0.035 };
 
 let echecs = 0;
 const note = (ok, texte) => {
@@ -44,7 +44,7 @@ for (const d of directions) {
     const texte = r.filter((x) => x[3] === 4.5).map((x) => x[0]);
     note(true, `${nom} : ${r.length} paires, texte au minimum à ${Math.min(...texte).toFixed(2)}`);
   }
-  const { sequentielles, divergente, qualitative } = d.carto;
+  const { sequentielles, divergente, qualitative, autresQualitatives = [], sansValeur } = d.carto;
   for (const [n, c] of sequentielles) {
     const e = ecartMin(rampe(c, 6), true);
     note(e >= ECART.rampe, `séquentielle ${n}, 6 classes : écart ${e.toFixed(1)}`);
@@ -52,8 +52,18 @@ for (const d of directions) {
   const div = [...rampe(divergente[1], 4), ...rampe(divergente[2], 4).slice(1)];
   const e = ecartMin(div);
   note(e >= ECART.rampe, `divergente ${divergente[0]}, 7 classes : écart ${e.toFixed(1)}`);
-  const q = ecartMin(qualitative);
-  note(q >= ECART.qualitative, `qualitative, 8 classes : écart ${q.toFixed(1)}`);
+  for (const [n, c] of [['Terroir', qualitative], ...autresQualitatives]) {
+    const q = ecartMin(c);
+    note(q >= ECART.qualitative, `qualitative ${n}, 8 classes : écart ${q.toFixed(1)}`);
+    if (!sansValeur) continue;
+    const g = ecartMin([...c, sansValeur]);
+    note(
+      g >= ECART.sansValeur,
+      `qualitative ${n}, avec le gris « Sans valeur » : écart ${g.toFixed(1)}`,
+    );
+    const s = distanceMin([...c, ...suite(c, 128, [sansValeur])]);
+    note(s >= ECART.suite, `qualitative ${n}, 128 couleurs : distance OKLab ${s.toFixed(3)}`);
+  }
 }
 if (echecs) {
   console.error(`\n${echecs} contrôle(s) en échec`);

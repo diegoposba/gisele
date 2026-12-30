@@ -13,6 +13,7 @@ use gisele_core::style::LayerStyle;
 use gisele_io::{CsvSettings, Filter};
 use serde::{Deserialize, Serialize};
 
+use crate::categories::{Categories, Look};
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
 use crate::joins::{Basis, Junction};
@@ -68,8 +69,6 @@ struct SavedLayer {
     visible: bool,
     opacity: u8,
     style: LayerStyle,
-    /// Couleur à l'ouverture du fichier, pour y revenir.
-    first_color: [u8; 3],
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     filters: Vec<Filter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +77,13 @@ struct SavedLayer {
     csv: CsvSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     joins: Vec<SavedJoin>,
+    #[serde(default, skip_serializing_if = "Look::is_simple")]
+    look: Look,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    categories: Option<Categories>,
+    /// Sa légende est repliée.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    folded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -161,7 +167,6 @@ impl Project {
             visible: layer.visible,
             opacity: layer.opacity,
             style: layer.style,
-            first_color: layer.first_style.color,
             filters: layer.sieve.filters.clone(),
             query: layer.sieve.query.clone(),
             csv: layer.source.csv.clone(),
@@ -173,6 +178,9 @@ impl Project {
                     })
                 })
                 .collect(),
+            look: layer.look,
+            categories: layer.categories.clone(),
+            folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
             name: group.name.clone(),
@@ -203,6 +211,9 @@ impl Project {
         let mut content = Self::new(list, None, None);
         for group in &mut content.groups {
             group.open = true;
+        }
+        for layer in &mut content.layers {
+            layer.folded = false;
         }
         content
     }
@@ -254,7 +265,6 @@ impl Project {
                     csv: layer.csv,
                 },
                 style: layer.style.settled(),
-                first_style: LayerStyle::new(layer.first_color),
                 kind: layer.kind,
                 features: 0,
                 visible: layer.visible,
@@ -269,6 +279,10 @@ impl Project {
                     query: layer.query,
                 },
                 joins: Vec::new(),
+                look: layer.look,
+                categories: layer.categories.map(Categories::settled),
+                sorting: None,
+                open: !layer.folded,
                 kept: None,
                 shown: None,
                 data: Arc::default(),
@@ -435,7 +449,6 @@ mod tests {
         assert_eq!(shown, Some(view));
         assert_eq!(Project::new(&after, shown, Some(folder.path())), saved);
         assert_eq!(after.projection, Projection::Lambert93);
-        assert!(after.layers[0].first_style != after.layers[0].style);
         // Relié, le tableau a quitté le groupe pour le haut de la liste.
         let groups: Vec<_> = after.layers.iter().map(|layer| layer.group).collect();
         assert_eq!(groups, [None, Some(100), None, None]);
@@ -462,7 +475,6 @@ mod tests {
             (layer.style.color, layer.style.line_width),
             ([1, 2, 3], 3.0)
         );
-        assert_eq!(layer.first_style, LayerStyle::new([213, 149, 48]));
         assert_eq!(list.basemap, Some(Basemap::Osm));
         assert_eq!(list.groups[0].name, "Cadastre");
         assert_eq!(layer.state, LayerState::Missing);

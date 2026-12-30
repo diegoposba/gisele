@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { shownCategories } from './categories';
   import EyeButton from './EyeButton.svelte';
   import { addsToSelection } from './keys';
   import { describeLayer, isLost, isTable, type Layer, type LayerGroup } from './layers';
+  import Legend from './Legend.svelte';
   import NameField from './NameField.svelte';
   import OpacityField from './OpacityField.svelte';
   import { m } from './paraglide/messages.js';
@@ -49,10 +51,22 @@
   const flat = $derived(isTable(layer));
   const concealed = $derived(!flat && (!layer.visible || group?.visible === false));
   const detail = $derived(describeLayer(layer));
+  const categories = $derived(shownCategories(layer));
+  /** Une couleur, ou celles de ses premières catégories en bandes égales. */
+  const paint = $derived.by(() => {
+    const shown = categories?.first.filter(({ hidden }) => !hidden) ?? [];
+    if (!shown.length) return `rgb(${layer.style.color.join(' ')})`;
+    const bands = shown.map(({ color }, i) => {
+      const [from, to] = [i, i + 1].map((rank) => `${(100 * rank) / shown.length}%`);
+      return `rgb(${color.join(' ')}) ${from} ${to}`;
+    });
+    // Un disque se partage mieux en parts qu'en bandes.
+    return `${layer.kind === 'points' ? 'conic' : 'linear'}-gradient(${bands.join(', ')})`;
+  });
 
   function contextmenu(event: MouseEvent) {
     // Dans le champ de saisie, le menu du système reste utile pour coller.
-    if (renaming) return;
+    if ((event.target as HTMLElement).matches('input:not([type=range]):focus')) return;
     event.preventDefault();
     onmenu(event.clientX, event.clientY);
   }
@@ -64,8 +78,8 @@
   oncontextmenu={contextmenu}
 >
   <button
-    class={['stratum', layer.kind ?? 'table']}
-    style:--layer="rgb({layer.style.color.join(' ')})"
+    class={['stratum', layer.kind ?? 'table', { bands: categories }]}
+    style:--layer={paint}
     aria-label={flat ? m.table_open({ name: layer.name }) : m.style_open({ name: layer.name })}
     title={flat ? m.tool_table() : m.layer_style()}
     onclick={(event) => (addsToSelection(event) ? onselect(true) : onstyle())}
@@ -93,6 +107,7 @@
     <EyeButton id={layer.id} visible={layer.visible} />
     {#if active}<OpacityField {layer} />{/if}
   {/if}
+  {#if categories}<Legend {layer} {categories} {selected} {onstyle} />{/if}
   {@render children()}
 </li>
 
@@ -129,6 +144,7 @@
   /* Tenue par la souris, elle passe au-dessus des autres. */
   .held {
     z-index: 1;
+    background: var(--couleur-surface);
     box-shadow: var(--ombre-panneau);
   }
 
@@ -165,12 +181,30 @@
     background: var(--layer);
   }
 
+  /* Elle borde aussi la légende, tant que ses bandes restent des bandes. */
+  .bands {
+    max-height: 320px;
+  }
+
   .stratum:hover {
     box-shadow: inset 0 0 0 2px var(--couleur-texte);
   }
 
-  .lines {
-    background: linear-gradient(var(--layer), var(--layer)) center / 4px 100% no-repeat;
+  .lines::before,
+  .points::before {
+    position: absolute;
+    background: var(--layer);
+    content: '';
+  }
+
+  .lines,
+  .points {
+    background: none;
+  }
+
+  .lines::before {
+    inset: 0 auto 0 calc(50% - 2px);
+    width: 4px;
   }
 
   /* Vide : un tableau n'est pas sur la carte. */
@@ -179,7 +213,11 @@
   }
 
   /* En face du nom, même quand la rangée s'allonge. */
-  .points {
-    background: radial-gradient(circle at 50% 27.5px, var(--layer) 6px, transparent 6.5px);
+  .points::before {
+    top: 21.5px;
+    left: calc(50% - 6px);
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
   }
 </style>

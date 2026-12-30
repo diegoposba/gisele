@@ -94,7 +94,8 @@ fn linear_to_srgb(rgb: [f64; 3]) -> [u8; 3] {
     })
 }
 
-fn shaded(color: [u8; 3]) -> [u8; 3] {
+/// Contour assorti à une couleur.
+pub fn shaded(color: [u8; 3]) -> [u8; 3] {
     linear_to_srgb(srgb_to_linear(color).map(|c| c * OUTLINE_SHADE))
 }
 
