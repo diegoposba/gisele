@@ -120,6 +120,19 @@ function oklab(x) {
     0.0259040371 * L + 0.7827717662 * M - 0.808675766 * S,
   ];
 }
+function oklabVersHex([l, a, b]) {
+  const h = (Math.atan2(b, a) / rad + 360) % 360;
+  return linVersHex(oklchVersLin([l, Math.hypot(a, b), h]));
+}
+/** `n` couleurs à pas égaux, en passant par toutes celles de `cles`. */
+export function degrade(cles, n) {
+  const points = cles.map(oklab);
+  return Array.from({ length: n }, (_, i) => {
+    const p = (i / (n - 1)) * (cles.length - 1);
+    const k = Math.min(Math.floor(p), cles.length - 2);
+    return oklabVersHex(points[k].map((v, j) => v + (points[k + 1][j] - v) * (p - k)));
+  });
+}
 const distance = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 
 /**

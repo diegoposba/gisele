@@ -48,6 +48,7 @@ for (const d of directions) {
     sequentielles,
     divergente,
     autresDivergentes = [],
+    densites = [],
     qualitative,
     autresQualitatives = [],
     bivariees = [],
@@ -61,6 +62,10 @@ for (const d of directions) {
     const e = ecartMin([...rampe(a, 4), ...rampe(b, 4).slice(1)]);
     note(e >= ECART.rampe, `divergente ${n}, 7 classes : écart ${e.toFixed(1)}`);
   }
+  // Du bleu au rouge, la clarté monte puis redescend : c'est l'usage pour une carte de chaleur, mais
+  // elle se lit moins bien. Un simple renseignement.
+  for (const [n, c] of densites)
+    console.log(`  info   densité ${n}, couleurs voisines : écart ${ecartMin(c, true).toFixed(1)}`);
   for (const [n, lignes] of bivariees) {
     const c = lignes.flat();
     const e = ecartMin(c);
