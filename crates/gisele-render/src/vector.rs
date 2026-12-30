@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gisele_core::camera::{FixedArea, GroundView};
-use gisele_core::circles::{Circles, Share};
+use gisele_core::circles::{Circles, HIDING, Share};
 use gisele_core::layer::Shape;
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 
@@ -218,8 +218,13 @@ impl GpuCircles {
 
     /// Ceux qui peuvent changer un pixel : les plus grands, puis ceux dont la taille est fixe.
     /// `wide` : place que prend le plus grand cercle sur la carte, en unités entières.
-    fn seen(&self, largest: f32, wide: f64) -> [Range<u32>; 2] {
+    fn seen(&self, sizes: &Sizes, wide: f64) -> [Range<u32>; 2] {
         let Circles { list, thinned, .. } = &*self.source;
+        let thinned = if hides(sizes.opacity) {
+            thinned
+        } else {
+            &[][..]
+        };
         let (mut start, mut chosen) = (0, list);
         let mut next = list.len();
         for thinned in thinned.iter().take_while(|thinned| thinned.from <= wide) {
@@ -227,10 +232,16 @@ impl GpuCircles {
             next += thinned.list.len();
         }
         let fixed = chosen.partition_point(|circle| circle.share > 0.0);
-        let seen = chosen.partition_point(|circle| circle.share * largest >= UNSEEN);
+        let seen = chosen.partition_point(|circle| circle.share * sizes.largest >= UNSEEN);
         [0..seen, fixed..chosen.len()]
             .map(|range| (start + range.start) as u32..(start + range.end) as u32)
     }
+}
+
+/// Vrai si assez de cercles de cette opacité cachent ce qui est dessous. Très pâles, ils le laissent
+/// deviner : il faut alors tout dessiner.
+fn hides(opacity: u8) -> bool {
+    (1.0 - f64::from(opacity) / 100.0).powi(i32::from(HIDING)) < 0.01
 }
 
 /// Maillages envoyés ensemble : leurs sommets, leurs traits, leurs triangles, l'entité de chaque
@@ -1172,7 +1183,7 @@ impl VectorLayers {
         pass.set_vertex_buffer(0, circles.buffer.slice(..));
         for (copy, wide) in copies {
             pass.set_bind_group(0, &self.view_group, &[copy * UNIFORM_STEP as u32]);
-            for range in circles.seen(sizes.largest, *wide) {
+            for range in circles.seen(sizes, *wide) {
                 pass.draw(0..4, range);
             }
         }
@@ -1350,6 +1361,12 @@ fn uniforms(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faint_circles_hide_nothing() {
+        assert!(hides(100) && hides(75) && hides(50));
+        assert!(!hides(40) && !hides(0));
+    }
 
     #[test]
     fn only_a_thick_stroke_hides_a_coarser_version() {

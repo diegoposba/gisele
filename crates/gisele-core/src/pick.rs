@@ -561,8 +561,19 @@ mod tests {
             assert_eq!(at(55.0), [0; 0]);
             // Les polygones comptent s'ils se voient.
             assert_eq!(found(true, (5.45, 43.95), 0.0, 0.0), [1, 0, 2]);
-            assert_eq!(found(false, (5.65, 43.95), 0.0, 13.0), [3]);
-            assert_eq!(found(false, (5.65, 43.95), 0.0, 17.0), [0; 0]);
+            // À cette distance du trait, même si la carte est tournée.
+            let [start, end] = [5.649, 5.651].map(|lon| {
+                let place = camera.projection.to_world(lon, 43.95);
+                camera.world_to_screen(VIEW, place).unwrap()
+            });
+            let along = [end[0] - start[0], end[1] - start[1]];
+            let long = along[0].hypot(along[1]);
+            let beside = |away: f64| {
+                let [dx, dy] = [-along[1], along[0]].map(|by| by / long * away);
+                found(false, (5.65, 43.95), dx, dy)
+            };
+            assert_eq!([beside(13.0), beside(-13.0)], [[3], [3]]);
+            assert_eq!([beside(17.0), beside(-17.0)], [[0; 0]; 2]);
         }
     }
 

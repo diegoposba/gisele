@@ -21,8 +21,8 @@ pub type Share = f32;
 
 /// Centres placés d'un coup.
 const BATCH: usize = 4096;
-/// Cercles par-dessus un autre à partir desquels il ne se voit plus.
-const HIDING: u8 = 8;
+/// Cercles par-dessus un autre à partir desquels il ne se voit plus, sauf s'ils sont très pâles.
+pub const HIDING: u8 = 8;
 /// Cases dans le diamètre du plus grand cercle, pour chercher ce qui est caché. Un cercle qui
 /// dépasse des autres de moins d'une demi-case est compté comme caché.
 const CELLS: f64 = 16.0;
@@ -58,7 +58,7 @@ pub struct Circles {
     /// Emprise des centres. `None` : il n'y a aucun cercle.
     pub area: Option<FixedArea>,
     pub list: Vec<Circle>,
-    /// Les mêmes sans ceux qui sont cachés, de la plus longue liste à la plus courte.
+    /// Les mêmes sans ceux que [`HIDING`] autres cachent, de la plus longue liste à la plus courte.
     pub thinned: Vec<Thinned>,
 }
 
