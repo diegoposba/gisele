@@ -4,6 +4,7 @@
 //! ou une image en mémoire (tests, export). Il ne connaît pas Tauri.
 
 mod blocks;
+mod heat;
 mod mesh;
 mod tiles;
 mod vector;
@@ -20,6 +21,7 @@ use tiles::TileLayer;
 use vector::VectorLayers;
 use veil::Veil;
 
+pub use heat::Heat;
 pub use mesh::LayerMesh;
 pub use tiles::TileFilter;
 pub use vector::{Chosen, Classes, DrawnLayer, MARKED, Sizes, Tint};
@@ -210,16 +212,9 @@ impl Renderer {
     ) {
         queue.write_buffer(&self.matrix, 0, &vector::bytes(&scene.matrix));
         self.tiles.prepare(device, queue, scene.tiles, scene.filter);
-        self.vectors.prepare(
-            device,
-            queue,
-            &scene.matrix,
-            scene.ground,
-            scene.layers,
-            scene.chosen,
-        );
-        self.blocks.prepare(device, queue, scene.blocks);
         let size = view.texture().size();
+        self.vectors.prepare(device, queue, scene, size);
+        self.blocks.prepare(device, queue, scene.blocks);
         let depth = self.depth_view(device, size);
         let [r, g, b] = srgb_to_linear(scene.background);
         let background = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
@@ -231,6 +226,7 @@ impl Renderer {
             self.veil.forget();
         }
         let mut encoder = device.create_command_encoder(&Default::default());
+        self.vectors.spread(&mut encoder);
         // La carte se dessine d'un trait, sauf si plusieurs couches sont transparentes : chacune
         // passe par la même image à part, juste avant d'être posée.
         let mut next = 0;

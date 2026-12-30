@@ -3,7 +3,7 @@
 // champs qui ont plus de valeurs qu'une palette n'a de couleurs.
 // Usage : node design/source/tokens.mjs
 import { writeFileSync } from 'node:fs';
-import { suite } from './couleur.mjs';
+import { degrade, suite } from './couleur.mjs';
 import { directions, rampe } from './directions.mjs';
 
 const d = directions.find((x) => x.id === 'gisele');
@@ -27,6 +27,7 @@ const {
   sequentielles,
   divergente,
   autresDivergentes,
+  densites,
   qualitative,
   autresQualitatives,
   bivariees,
@@ -122,10 +123,17 @@ const degrades = [
     colors: [...rampe(a, (PAS + 1) / 2), ...rampe(b, (PAS + 1) / 2).slice(1)],
   })),
 ];
+const chaleurs = densites.map(([nom, cles]) => ({ id: slug(nom), colors: degrade(cles, PAS) }));
 const grilles = bivariees.map(([nom, lignes]) => ({ id: slug(nom), colors: lignes.flat() }));
 writeFileSync(
   new URL('../palettes.json', import.meta.url),
-  `${JSON.stringify({ categories, ramps: degrades, grids: grilles, empty: sansValeur })}\n`,
+  `${JSON.stringify({
+    categories,
+    ramps: degrades,
+    heats: chaleurs,
+    grids: grilles,
+    empty: sansValeur,
+  })}\n`,
 );
 
 /** Couleurs différentes d'une palette et de sa suite. Au-delà, l'application recommence. */

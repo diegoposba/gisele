@@ -10,13 +10,14 @@ use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
 use gisele_core::center::centers;
 use gisele_core::circles::Circles;
 use gisele_core::crs::{Crs, Placer};
+use gisele_core::density::Density;
 use gisele_core::layer::VectorData;
 use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
-    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, MARKED, Renderer, Scene,
-    Sizes, TileFilter, Tint, render_to_image,
+    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, Heat, LayerMesh, MARKED, Renderer,
+    Scene, Sizes, TileFilter, Tint, render_to_image,
 };
 
 const NW: [u8; 3] = [200, 40, 40];
@@ -94,6 +95,7 @@ impl Gpu {
             style: LayerStyle::new(color),
             classes: None,
             sizes: None,
+            heat: None,
             opacity: 100,
         });
     }
@@ -660,6 +662,7 @@ fn a_layer_shows_at_once_then_sharpens() {
         style: LayerStyle::new(RED),
         classes: None,
         sizes: None,
+        heat: None,
         opacity: 100,
     });
     let send = |gpu: &mut Gpu| {
@@ -900,6 +903,7 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
         style: LayerStyle::new(BLUE),
         classes: None,
         sizes: None,
+        heat: None,
         opacity: 100,
     };
     let camera = above(0.0, 0.0, 6.0);
@@ -1366,4 +1370,139 @@ fn what_is_off_the_map_is_not_drawn() {
             .bounds
             .is_some()
     );
+}
+
+/// Une densité de points qui comptent chacun pour un, du bleu au rouge.
+fn heat(points: &[[f64; 2]], radius: f32) -> Heat {
+    let points: Vec<_> = points.iter().map(|point| (*point, 1.0)).collect();
+    let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
+    Heat {
+        density: Arc::new(Density::new(&points, false, &placer)),
+        radius,
+        intensity: 1.0,
+        ramp: Arc::new(vec![[0, 0, 255], [255, 0, 0]]),
+        shown: false,
+    }
+}
+
+/// Vingt points au même endroit, à gauche, et cinq autres à droite.
+fn two_heaps() -> VectorData {
+    let mut data = VectorData::default();
+    for rank in 0..25 {
+        data.points.push([if rank < 20 { -2.0 } else { 2.0 }, 0.0]);
+        data.close_feature();
+    }
+    data
+}
+
+#[test]
+fn heat_shows_where_points_gather() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = two_heaps();
+    gpu.add_layer(&data, RED);
+    gpu.background = [0; 3];
+    gpu.layers[0].heat = Some(heat(&data.points, 40.0));
+    let camera = above(0.0, 0.0, 6.0);
+    let draw = |gpu: &mut Gpu| gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    let image = draw(&mut gpu);
+    // Un degré mesure 45,5 pixels.
+    let [strong, weak] = [149, 331].map(|x| image.at(x, 160));
+    assert!(
+        strong[0] > 230 && strong[2] < 40,
+        "le plus dense : {strong:?}"
+    );
+    assert!(weak[2] > weak[0] + 60, "quatre fois moins : {weak:?}");
+    // Les points eux-mêmes ne se voient plus, et rien ne se voit au-delà du rayon.
+    assert!(image.is(240, 160, [0; 3]) && image.is(149, 115, [0; 3]));
+    // La couleur baisse régulièrement en s'éloignant du centre.
+    let row: Vec<u8> = (149..185).map(|x| image.at(x, 160)[0]).collect();
+    assert!(row.windows(2).all(|pair| pair[1] <= pair[0]), "{row:?}");
+    // De tous les côtés : l'image à part est bien à la même échelle que l'écran.
+    let around = [(129, 160), (169, 160), (149, 140), (149, 180)].map(|(x, y)| image.at(x, y)[0]);
+    let gap = around.iter().max().unwrap() - around.iter().min().unwrap();
+    assert!(gap < 25, "{around:?}");
+
+    // Se déplacer ne change pas les couleurs, même quand le plus dense n'est plus à l'écran.
+    let away = above(5.0, 0.0, 6.0);
+    let moved = gpu.draw_from(&away, SIZE, LOGICAL, &[], &[]).at(103, 160);
+    assert!(
+        moved[2].abs_diff(weak[2]) < 12,
+        "{moved:?} au lieu de {weak:?}"
+    );
+
+    // Une plus forte intensité, et les points par-dessus.
+    if let Some(heat) = &mut gpu.layers[0].heat {
+        (heat.intensity, heat.shown) = (4.0, true);
+    }
+    let image = draw(&mut gpu);
+    assert!(image.is(331, 160, RED), "{:?}", image.at(331, 160));
+    let around = image.at(343, 160);
+    assert!(around[0] > 120 && around[0] > around[2], "{around:?}");
+}
+
+#[test]
+fn a_faded_heat_lets_the_map_through() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = two_heaps();
+    gpu.add_layer(&data, RED);
+    gpu.layers[0].heat = Some(heat(&data.points, 40.0));
+    let camera = above(0.0, 0.0, 6.0);
+    let mut at = |opacity: u8| {
+        gpu.layers[0].opacity = opacity;
+        gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]).at(149, 160)
+    };
+    let [full, half, none] = [100, 50, 0].map(&mut at);
+    assert_eq!(none, BACKGROUND);
+    assert!(full[1] < half[1] && half[1] < none[1], "{full:?} {half:?}");
+}
+
+/// Une densité remplace aussi des polygones, sauf si l'on demande à les voir.
+#[test]
+fn heat_replaces_polygons_unless_they_are_shown() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let mut data = VectorData {
+        polygons: vec![vec![ring(-2.0, -2.0, 2.0, 2.0)]],
+        ..VectorData::default()
+    };
+    data.close_feature();
+    gpu.add_layer(&data, RED);
+    gpu.layers[0].style.fill_opacity = 100;
+    gpu.layers[0].heat = Some(heat(&[[0.0, 0.0]], 40.0));
+    let camera = above(0.0, 0.0, 6.0);
+    // Un degré mesure 45,5 pixels : le bord du carré est à 91 du centre, bien après la tache.
+    let (center, side) = ([240, 160], [310, 160]);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    let spot = image.at(center[0], center[1]);
+    // Le fond se devine sous la tache.
+    assert!(spot[0] > 240 && spot[1] < 100, "{spot:?}");
+    assert!(image.is(side[0], side[1], BACKGROUND));
+    if let Some(heat) = &mut gpu.layers[0].heat {
+        heat.shown = true;
+    }
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!([center, side].iter().all(|[x, y]| image.is(*x, *y, RED)));
+}
+
+/// En 3D, une tache s'écrase au loin : sa couleur reste la même.
+#[test]
+fn heat_stays_on_the_ground_in_3d() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = VectorData {
+        points: vec![[0.0, 0.0], [0.0, 6.0]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&data, RED);
+    gpu.background = [0; 3];
+    gpu.layers[0].heat = Some(heat(&data.points, 40.0));
+    let camera = Camera {
+        pitch: 1.0,
+        ..above(0.0, 0.0, 6.0)
+    };
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    let lit = |x: u32, y: u32| image.at(x, y)[0] > 60;
+    let wide = (0..SIZE.0).filter(|x| lit(*x, 160)).count();
+    let high = (120..SIZE.1).filter(|y| lit(240, *y)).count();
+    assert!(wide > 40 && high * 10 < wide * 7, "{wide} sur {high}");
+    let far = (0..120).map(|y| image.at(240, y)[0]).max().unwrap();
+    assert!(far > 200, "au loin : {far}");
 }

@@ -10,11 +10,13 @@
     onchoose: (value: T) => void;
     id?: string;
     hint?: string;
+    /** Au bout d'une ligne de réglage. */
+    compact?: boolean;
   };
-  let { label, options, value, onchoose, id, hint }: Props = $props();
+  let { label, options, value, onchoose, id, hint, compact = false }: Props = $props();
 </script>
 
-<div {id} role="group" aria-label={label} title={hint}>
+<div {id} class={{ compact }} role="group" aria-label={label} title={hint}>
   {#each options as option (option.value)}
     <button
       aria-pressed={option.value === value}
@@ -45,6 +47,16 @@
     padding: 3px 12px;
     font-size: 13px;
     line-height: 20px;
+  }
+
+  .compact {
+    gap: 0;
+    padding: 1px;
+  }
+
+  .compact button {
+    padding: 0 6px;
+    font-size: 12px;
   }
 
   img {

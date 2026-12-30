@@ -183,6 +183,11 @@ export const directions = [
           ],
         ],
       ],
+      // Pour une densité de points : la première est celle des cartes de chaleur habituelles, adoucie.
+      densites: [
+        ['Spectre', ['#3d6cb4', '#4fb0c6', '#86cb84', '#f7dd62', '#ee9546', '#c4322b']],
+        ['Crépuscule', ['#fcf4c0', '#fadcaa', '#f2bdb0', '#d9a3c3', '#b48fcb', '#9079bd']],
+      ],
       qualitative: [
         '#d59530',
         '#94422d',

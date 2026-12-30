@@ -64,6 +64,8 @@ fn light(list: &LayerList) -> LayerList {
         crossing: None,
         sizing: None,
         arranged: None,
+        weighing: None,
+        melted: None,
         ..layer.clone()
     });
     LayerList {
@@ -157,6 +159,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         choropleth: then.choropleth,
         bivariate: then.bivariate,
         size: then.size,
+        heatmap: then.heatmap,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

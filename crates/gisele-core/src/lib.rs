@@ -7,6 +7,7 @@ pub mod center;
 pub mod circles;
 pub mod classes;
 pub mod crs;
+pub mod density;
 pub mod layer;
 pub mod pick;
 pub mod projection;

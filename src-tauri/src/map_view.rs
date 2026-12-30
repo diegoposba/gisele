@@ -653,6 +653,7 @@ impl MapState {
                         style,
                         classes: None,
                         sizes: None,
+                        heat: None,
                         opacity: 100,
                     },
                     bounds: mesh.bounds,
@@ -708,14 +709,16 @@ impl MapState {
                         let place = placed[rank].clone();
                         layer.visible = place.visible;
                         layer.drawn.opacity = place.opacity;
-                        let (classes, sizes) = match place.paint {
-                            Paint::Plain => (None, None),
-                            Paint::Classes(classes) => (Some(classes), None),
-                            Paint::Sized(classes, sizes) => (Some(classes), Some(sizes)),
+                        let (classes, sizes, heat) = match place.paint {
+                            Paint::Plain => (None, None, None),
+                            Paint::Classes(classes) => (Some(classes), None, None),
+                            Paint::Sized(classes, sizes) => (Some(classes), Some(sizes), None),
+                            Paint::Heat(heat) => (None, None, Some(heat)),
                             Paint::Awaited => continue,
                         };
                         layer.drawn.style = place.style;
                         (layer.drawn.classes, layer.drawn.sizes) = (classes, sizes);
+                        layer.drawn.heat = heat;
                     }
                 }
                 // Une entité choisie est dessinée d'après les cercles d'avant.

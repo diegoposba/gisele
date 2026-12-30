@@ -10,12 +10,13 @@ use gisele_core::circles::{Circles, HIDING, Share};
 use gisele_core::layer::Shape;
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 
-use crate::DEPTH_FORMAT;
+use crate::heat::{GpuHeat, Heat, HeatTools, Seen};
 use crate::mesh::{LayerMesh, MAX_CORNERS, Mesh};
+use crate::{DEPTH_FORMAT, Scene};
 
 /// Écart entre deux réglages, ou deux listes, dans un même tampon : les cartes graphiques
 /// l'imposent.
-const UNIFORM_STEP: u64 = 256;
+pub(crate) const UNIFORM_STEP: u64 = 256;
 const VIEW_SIZE: u64 = 128;
 const PAINT_SIZE: u64 = 48;
 /// Les maillages partagent des tampons de cette taille, au moins.
@@ -98,6 +99,8 @@ pub struct DrawnLayer {
     pub classes: Option<Classes>,
     /// Demandent aussi des `classes`.
     pub sizes: Option<Sizes>,
+    /// Remplace les points par leur densité.
+    pub heat: Option<Heat>,
     /// En pour cent, pour la couche entière. À 100, elle garde ses propres transparences.
     pub opacity: u8,
 }
@@ -636,6 +639,7 @@ struct GpuLayer {
     paint_group: wgpu::BindGroup,
     classes: Option<GpuClasses>,
     circles: Option<GpuCircles>,
+    heat: Option<GpuHeat>,
 }
 
 /// Vrai si une couche dont les entités ont chacune leur taille montre ces géométries.
@@ -709,6 +713,7 @@ struct Ready {
     /// Copies du monde où ses cercles sont à l'écran, et place qu'y prend le plus grand, en unités
     /// entières.
     circles: Vec<(u32, f64)>,
+    heat: Option<Seen>,
     /// Voir [`Part::paint`].
     outline: f64,
 }
@@ -722,6 +727,7 @@ pub struct VectorLayers {
     /// Filet des lignes marquées, posé sur elles.
     sized_core: wgpu::RenderPipeline,
     circle: wgpu::RenderPipeline,
+    heat: HeatTools,
     /// Découpe un polygone dans le pochoir, sans rien peindre.
     stencil: wgpu::RenderPipeline,
     view_layout: wgpu::BindGroupLayout,
@@ -743,7 +749,9 @@ impl VectorLayers {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("vecteur"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("vector.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("view.wgsl"), include_str!("vector.wgsl")).into(),
+            ),
         });
         let view_layout = uniform_layout(device, VIEW_SIZE);
         let paint_layout = uniform_layout(device, PAINT_SIZE);
@@ -838,6 +846,7 @@ impl VectorLayers {
         };
         let (views, view_group) = uniforms(device, &view_layout, VIEW_SIZE, 4);
         Self {
+            heat: HeatTools::new(device, format, &view_layout),
             plain: Pipelines {
                 fill: pipeline(
                     &plain,
@@ -950,6 +959,7 @@ impl VectorLayers {
             paint_group,
             classes: None,
             circles: None,
+            heat: None,
         };
         self.layers.insert(id, layer);
         self.forget_unused();
@@ -983,16 +993,16 @@ impl VectorLayers {
         }
     }
 
-    /// Envoie la vue et les couleurs à la carte graphique.
+    /// Envoie la vue et les couleurs à la carte graphique. `size` : celle de l'écran, en pixels.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        matrix: &[[f32; 4]; 4],
-        ground: &GroundView,
-        layers: &[DrawnLayer],
-        chosen: Option<Chosen>,
+        scene: &Scene,
+        size: wgpu::Extent3d,
     ) {
+        let Scene { matrix, ground, .. } = scene;
+        let (layers, chosen) = (scene.layers, scene.chosen);
         for tolerance in TOLERANCES {
             let known = layers.iter().filter_map(|layer| {
                 let geometry = &self.geometries[&self.layers.get(&layer.id)?.geometry];
@@ -1001,6 +1011,9 @@ impl VectorLayers {
                 if layer.sizes.is_some() {
                     // Les cercles remplacent les points.
                     shown.retain(|shown| is_seen(shown.kind, &layer.style));
+                }
+                if layer.heat.as_ref().is_some_and(|heat| !heat.shown) {
+                    shown.clear();
                 }
                 let sizes = layer.sizes.as_ref();
                 let circles = sizes.and_then(|sizes| Some((sizes.circles.area?, sizes.largest)));
@@ -1015,12 +1028,14 @@ impl VectorLayers {
                     layer: layer.clone(),
                     shown,
                     circles: circles.collect(),
+                    heat: layer.heat.as_ref().and_then(|heat| heat.seen(ground)),
                     outline: outline_share(side, layer.style.outline_width),
                 })
             });
             // Une couche hors de l'écran ne coûte rien, même transparente.
-            self.order = (known
-                .filter(|ready| !ready.shown.is_empty() || !ready.circles.is_empty()))
+            self.order = (known.filter(|ready| {
+                !ready.shown.is_empty() || !ready.circles.is_empty() || ready.heat.is_some()
+            }))
             .collect();
             let work = |ready: &Ready| -> f64 {
                 let shown = ready.shown.iter();
@@ -1055,10 +1070,21 @@ impl VectorLayers {
             let place = Part::Point as u64 * UNIFORM_STEP;
             queue.write_buffer(&layer.paints, place, &floats(&paint));
         }
-        for Ready { layer: drawn, .. } in &self.order {
+        for ready in &self.order {
+            let drawn = &ready.layer;
             let Some(layer) = self.layers.get_mut(&drawn.id) else {
                 continue;
             };
+            if let (Some(heat), Some(seen)) = (&drawn.heat, &ready.heat) {
+                if !(layer.heat.as_ref()).is_some_and(|known| known.is_from(&heat.density)) {
+                    layer.heat = Some(GpuHeat::new(device, queue, &self.heat, &heat.density));
+                }
+                if let Some(own) = &mut layer.heat {
+                    own.prepare(device, queue, &self.heat, (heat, seen), ground, size);
+                }
+            } else {
+                layer.heat = None;
+            }
             let sizes = drawn.sizes.as_ref();
             if let Some(sizes) = sizes {
                 let known = layer.circles.as_ref();
@@ -1108,6 +1134,18 @@ impl VectorLayers {
         }
     }
 
+    /// Prépare les cartes de densité, avant le dessin des couches.
+    pub fn spread(&self, encoder: &mut wgpu::CommandEncoder) {
+        for heat in self.order.iter().filter_map(|ready| self.heat_of(ready)) {
+            self.heat.spread(encoder, &self.view_group, heat);
+        }
+    }
+
+    fn heat_of(&self, ready: &Ready) -> Option<&GpuHeat> {
+        ready.heat.as_ref()?;
+        self.layers.get(&ready.layer.id)?.heat.as_ref()
+    }
+
     /// Opacité des couches à dessiner, de bas en haut.
     pub fn opacities(&self) -> Vec<u8> {
         let layers = self.order.iter().map(|ready| &ready.layer);
@@ -1119,6 +1157,9 @@ impl VectorLayers {
     pub fn draw(&self, pass: &mut wgpu::RenderPass, ranks: Range<usize>) {
         for ready in &self.order[ranks] {
             let Ready { layer, shown, .. } = ready;
+            if let Some(heat) = self.heat_of(ready) {
+                self.heat.lay(pass, &self.view_group, heat);
+            }
             let sized = layer.sizes.is_some() && layer.classes.is_some();
             let pipelines = match layer.classes {
                 // Ses polygones ne sont qu'un fond, de la même couleur partout.
@@ -1299,7 +1340,7 @@ pub(crate) fn bytes(matrix: &[[f32; 4]; 4]) -> Vec<u8> {
     values.flat_map(|v| v.to_le_bytes()).collect()
 }
 
-fn floats(values: &[f64]) -> Vec<u8> {
+pub(crate) fn floats(values: &[f64]) -> Vec<u8> {
     values
         .iter()
         .flat_map(|v| (*v as f32).to_le_bytes())

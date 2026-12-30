@@ -4,6 +4,7 @@ import type { Categories, Sorting } from './categories';
 import type { Bivariate, Crossing } from './bivariate';
 import type { Choropleth, Grading } from './choropleth';
 import type { Filter } from './filters';
+import type { Heatmap, Weighing } from './heatmap';
 import type { Join } from './joins';
 import type { Look } from './legend';
 import { m } from './paraglide/messages.js';
@@ -56,6 +57,9 @@ export type Layer = {
   size: Size | null;
   /** Valeurs dont dépendent les tailles. `null` : elles se calculent. */
   sizing: Sizing | null;
+  heatmap: Heatmap | null;
+  /** Ce que compte chacune de ses entités. `null` : cela se calcule. */
+  weighing: Weighing | null;
   /** Sa légende est dépliée. */
   open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */

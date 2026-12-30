@@ -1,14 +1,14 @@
 <script lang="ts">
-  // Le dégradé d'une choroplèthe, et ses valeurs juste en dessous : le bas, le milieu, le haut.
+  // Un dégradé, et ce qu'il dit juste en dessous : le bas, le milieu, le haut.
   import type { Snippet } from 'svelte';
-  import { ends, type Choropleth } from './choropleth';
+  import type { Rgb } from './color';
 
-  let { choropleth, children }: { choropleth: Choropleth; children: Snippet } = $props();
-  const colors = $derived(ends(choropleth).map((color) => `rgb(${color.join(' ')})`));
+  let { colors, children }: { colors: Rgb[]; children: Snippet } = $props();
+  const stops = $derived(colors.map((color) => `rgb(${color.join(' ')})`));
 </script>
 
 <div class="band">
-  <span class="colors" style:background="linear-gradient(to right, {colors.join(', ')})"></span>
+  <span class="colors" style:background="linear-gradient(to right, {stops.join(', ')})"></span>
   <div class="values">{@render children()}</div>
 </div>
 

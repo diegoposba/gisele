@@ -7,6 +7,7 @@
   import ChoroplethPanel from './ChoroplethPanel.svelte';
   import type { Rgb } from './color';
   import ColorField from './ColorField.svelte';
+  import HeatmapPanel from './HeatmapPanel.svelte';
   import { formatPercent, formatSize, type Layer } from './layers';
   import { legendOf, looksFor, setLegendOutline, setLook } from './legend';
   import MenuField from './MenuField.svelte';
@@ -41,8 +42,10 @@
   let open = $state<ColorKey | null>(null);
   const looks = $derived(looksFor(layer.kind));
   // Sans champ choisi, il n'y a pas encore de contours à accorder. Une taille a ses propres sections.
+  // Une densité remplace ses entités, sauf si elle les montre.
   const sections = $derived.by(() => {
     if (!legend) return sectionsFor(layer.kind);
+    if ('spreading' in legend) return legend.spreading.shown ? sectionsFor(layer.kind) : [];
     return layer.look === 'size' ? [] : sharedSections(layer.kind);
   });
 
@@ -86,6 +89,7 @@
   {#if layer.look === 'choropleth'}<ChoroplethPanel {layer} />{/if}
   {#if layer.look === 'bivariate'}<BivariatePanel {layer} />{/if}
   {#if layer.look === 'size'}<SizePanel {layer} />{/if}
+  {#if layer.look === 'heatmap' && layer.heatmap}<HeatmapPanel {layer} />{/if}
 </div>
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>

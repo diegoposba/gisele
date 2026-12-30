@@ -165,6 +165,7 @@ function cartographie(d) {
     sequentielles,
     divergente,
     autresDivergentes = [],
+    densites = [],
     qualitative,
     autresQualitatives = [],
     bivariees = [],
@@ -183,6 +184,7 @@ function cartographie(d) {
       [...rampe(a, 4), ...rampe(b, 4).slice(1)],
       false,
     ]),
+    ...densites.map(([n, c]) => ['Densité', n, c, true]),
     ...[['Terroir', qualitative], ...autresQualitatives].map(([n, c]) => [
       'Catégories',
       n,

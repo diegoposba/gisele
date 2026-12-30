@@ -467,3 +467,25 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - De très grands cercles (150 pixels) sur une très grosse couche vue de loin restent moins fluides.
   - Très pâles (moins de 44 % d'opacité), les cercles laissent deviner ceux du dessous : tous se dessinent alors. Sur la même couche, une image vue de loin peut demander 0,1 à 0,3 s si les valeurs se ressemblent.
   - Une entité choisie se montre toujours, à 8 pixels au moins, même si son cercle est plus petit.
+
+## D037. Heatmap : densité de points et de polygones (validé par Diego, 2026-12-30)
+- **Contexte** : voir où les points se concentrent. Diego a choisi un rayon en pixels au départ, ou en mètres ; une couleur la plus forte fixée sur toute la couche ; et deux palettes, bleu à rouge adoucie et jaune à violet pâle.
+- **Décision, pour le calcul** (`crates/gisele-core/src/density.rs`) :
+  - Chaque point s'étale en une tache qui s'annule au rayon choisi (noyau quartique, celui des SIG), et les taches s'ajoutent.
+  - La couleur la plus forte revient à l'endroit le plus dense de toute la couche, pour ce rayon à ce zoom. Il est cherché d'avance, pour toute une suite de rayons : zoomer ou bouger le curseur ne recalcule rien.
+  - Loin, les points voisins sont réunis par cases, plus petites que la tache : on ne voit pas la différence, et il y en a bien moins à dessiner.
+  - L'intensité multiplie la densité. Au-delà de l'endroit le plus dense, tout garde la dernière couleur.
+- **Ce que compte une entité** (`src-tauri/src/heat.rs`) : un, ou la valeur d'un champ. Vide, nulle ou négative, elle ne compte pas. Une entité faite de plusieurs points partage sa valeur entre eux.
+- **Polygones** (demande de Diego, pour ne pas avoir à créer une couche de points) : chacun compte à son centre, celui de la taille (D036). Il peut compter pour sa surface, calculée comme pour les choroplèthes (D034), sans colonne à créer. Dans une couche mélangée, les lignes ne comptent pas.
+- **Filtres** : la densité ne compte que les entités gardées, et la couleur la plus forte est cherchée parmi elles. C'est différent des choroplèthes et des tailles, dont un filtre ne change jamais l'échelle : une densité n'a pas de valeurs à lire, et une couche très filtrée serait presque invisible.
+- **Rayon en mètres** : vrai au sol, donc plus grand à l'écran vers les pôles en Mercator, et ovale en degrés. Changer d'unité convertit le rayon à l'échelle de la carte.
+- **Dessin** (`crates/gisele-render/src/heat.rs`) : les taches s'additionnent dans une image à part, en nombres à virgule sur 16 bits, plus petite que l'écran ; elle est ensuite posée sur la carte avec les couleurs. Une carte graphique ordinaire suffit, sans calcul particulier.
+  - Transparente là où il n'y a rien, elle devient opaque à 90 % dès 12 % de la densité la plus forte. L'opacité de la couche s'y ajoute.
+  - En 3D, elle est couchée au sol. Au loin, une tache trop écrasée est élargie et pâlie d'autant, pour ne pas disparaître entre deux pixels.
+- **Entités** : cachées au départ, et impossibles à cliquer tant qu'elles ne se voient pas. Affichées, elles sont posées par-dessus, avec l'aspect du type « Simple ».
+- **Dépendances** : aucune ajoutée. Les palettes sont dans `design/palettes.json` (`heats`), à part de celles des choroplèthes.
+- **Vérification** : la densité la plus forte est comparée à un calcul direct, point par point.
+- **Mesures**, en Full HD sur une puce graphique intégrée : une image en 1,5 à 6 ms le plus souvent, 10 ms au pire, pour 700 000 points, 3D comprise. Préparation, à chaque changement de champ, de filtre ou d'unité : 0,3 à 0,5 s pour 393 000 points, 0,7 à 0,8 s pour 700 000. Sur 690 890 parcelles : 3 ms par image au plus, 8 ms si elles sont affichées ; 0,05 s de plus pour les centres, et 0,6 s pour les surfaces.
+- **Limites** :
+  - De nombreux doublons au même endroit prennent la couleur la plus forte et pâlissent le reste de la carte : l'intensité est là pour cela.
+  - Un très grand polygone fait une tache à son centre, pas sur toute sa forme. Selon la surface, une grande forêt peut donc l'emporter sur une ville.

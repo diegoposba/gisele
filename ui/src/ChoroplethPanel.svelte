@@ -205,7 +205,7 @@
     {/if}
     <div class="lines">
       {#if gradient && range}
-        <GradientBand {choropleth}>
+        <GradientBand colors={ends(choropleth)}>
           {#each limits as limit, rank (rank)}
             <ValueField
               label={rank === 0

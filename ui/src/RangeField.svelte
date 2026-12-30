@@ -1,5 +1,6 @@
 <script lang="ts">
   // Curseur entre deux valeurs, avec son nom et la valeur écrite, que l'on peut aussi réécrire.
+  import type { Snippet } from 'svelte';
   import ValueField from './ValueField.svelte';
 
   type Props = {
@@ -11,9 +12,31 @@
     /** Valeur telle qu'on l'écrit. */
     text: string;
     onvalue: (value: number) => void;
+    /** Sur une grande étendue, le curseur multiplie au lieu d'ajouter. `min` : plus que zéro. */
+    log?: boolean;
+    /** Son unité, si elle se choisit. */
+    children?: Snippet;
   };
-  let { label, value, min = 0, max, step = 1, text, onvalue }: Props = $props();
+  let {
+    label,
+    value,
+    min = 0,
+    max,
+    step = 1,
+    text,
+    onvalue,
+    log = false,
+    children,
+  }: Props = $props();
   const id = $props.id();
+
+  /** Rang du curseur pour une valeur, et l'inverse, arrondi à deux chiffres. */
+  const place = $derived(log ? Math.log10 : (value: number) => value);
+  function valueAt(rank: number): number {
+    if (!log) return rank;
+    const round = Number((10 ** rank).toPrecision(2));
+    return Math.min(max, Math.max(min, Number(round.toFixed(step < 1 ? 1 : 0))));
+  }
 
   /** Une valeur écrite peut tomber entre deux crans du curseur. */
   function write(value: number) {
@@ -27,14 +50,15 @@
   <input
     {id}
     type="range"
-    {min}
-    {max}
-    {step}
-    {value}
+    min={place(min)}
+    max={place(max)}
+    step={log ? 0.01 : step}
+    value={place(value)}
     aria-valuetext={text}
-    oninput={(event) => onvalue(event.currentTarget.valueAsNumber)}
+    oninput={(event) => onvalue(valueAt(event.currentTarget.valueAsNumber))}
   />
   <span class="mono"><ValueField {label} {text} onvalue={write} /></span>
+  {@render children?.()}
 </div>
 
 <style>
