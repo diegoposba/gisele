@@ -14,6 +14,9 @@ struct View {
     world_size: f32,
     // Taille d'un pixel de l'écran, en pixels logiques.
     pixel: f32,
+    // Rang d'une hachure à un endroit de l'écran : le premier produit divisé par le second.
+    hatch_across: vec3<f32>,
+    hatch_depth: vec3<f32>,
 }
 
 struct Paint {
@@ -40,6 +43,7 @@ struct Paint {
 @group(3) @binding(1) var<storage, read> tints: array<Tint>;
 
 struct Tint {
+    // Couleur, puis 1 si des hachures sont posées dessus.
     fill: vec4<f32>,
     outline: vec4<f32>,
 }
@@ -48,6 +52,8 @@ struct Tint {
 const NEAR: f32 = 0.05;
 // Hors de l'écran : la carte graphique abandonne la forme.
 const NOWHERE: vec4<f32> = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+// Part de la surface que couvrent les hachures.
+const HATCHED: f32 = 0.22;
 
 // Soustraire des entiers est exact : la précision reste bonne à fort zoom, partout sur Terre.
 fn to_screen(p: vec2<u32>) -> vec4<f32> {
@@ -94,16 +100,41 @@ struct Surface {
     @builtin(position) position: vec4<f32>,
     // `flat` : la couleur du premier sommet vaut pour tout le triangle.
     @location(0) @interpolate(flat) color: vec4<f32>,
+    // Couleur des hachures. Transparente : il n'y en a pas.
+    @location(1) @interpolate(flat) lines: vec4<f32>,
 }
 
 @vertex
 fn vs_own_fill(@location(0) position: vec2<u32>, @location(1) owner: u32) -> Surface {
-    return Surface(to_screen(position), own_color(owner));
+    let tint = own_tint(owner);
+    let lines = vec4<f32>(tint.outline.rgb, tint.fill.a);
+    return Surface(to_screen(position), own_color(owner), lines);
+}
+
+// Part d'un pixel de l'écran couverte par une hachure. Elles sont tracées au sol : elles suivent la
+// carte, tournent et s'inclinent avec elle.
+fn hatched(pixel: vec2<f32>) -> f32 {
+    let step = view.pixel / view.half_size;
+    let place = vec3<f32>(pixel.x * step.x - 1.0, 1.0 - pixel.y * step.y, 1.0);
+    let depth = dot(view.hatch_depth, place);
+    let across = dot(view.hatch_across, place) / depth;
+    // Hachures par pixel, à cet endroit.
+    let slope = (view.hatch_across.xy - across * view.hatch_depth.xy) / depth;
+    let dense = length(slope * step);
+    let away = abs(fract(across) - 0.5) - HATCHED / 2.0;
+    // Au loin, trop serrées pour se distinguer, elles deviennent un ton uni.
+    return mix(clamp(0.5 - away / dense, 0.0, 1.0), HATCHED, smoothstep(0.3, 0.6, dense));
 }
 
 @fragment
 fn fs_own_fill(in: Surface) -> @location(0) vec4<f32> {
-    return in.color;
+    if in.lines.a == 0.0 {
+        return in.color;
+    }
+    // Moins transparentes que le fond : elles doivent rester visibles.
+    let share = hatched(in.position.xy) * min(2.0 * in.color.a, 1.0);
+    let alpha = mix(in.color.a, 1.0, share);
+    return vec4<f32>(mix(in.color.rgb * in.color.a, in.lines.rgb, share) / alpha, alpha);
 }
 
 struct Stroke {

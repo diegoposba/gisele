@@ -32,6 +32,8 @@
 
   const { entry, usual } = $derived(line);
   const name = $derived(entry.name ?? usual);
+  /** Aucune couleur ne se confond avec un motif : utile pour ce qui n'a pas de valeur. */
+  const hatchable = $derived(line.rank === null && (kind === 'polygons' || kind === 'mixed'));
 </script>
 
 <div class={['line', { hidden: entry.hidden }]}>
@@ -56,6 +58,16 @@
 </div>
 {#if part !== undefined}
   <div id="{id}-colors" class="colors" role="group" aria-label={m.category_colors({ name })}>
+    {#if hatchable}
+      <label class="hatched">
+        <input
+          type="checkbox"
+          checked={entry.hatched ?? false}
+          onchange={({ currentTarget }) => onchange({ hatched: currentTarget.checked })}
+        />
+        {m.category_hatched()}
+      </label>
+    {/if}
     <ColorField
       label={kind === 'lines' ? m.style_color() : m.category_fill()}
       section={name}
@@ -137,6 +149,15 @@
 
   .colors :global(.field) {
     background: var(--couleur-surface);
+  }
+
+  .hatched {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    gap: 8px;
+    margin-left: calc(var(--nom-largeur) + 10px);
+    cursor: pointer;
   }
 
   /* Au repos, la liste ne montre que ses couleurs et ses noms. */

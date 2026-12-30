@@ -2,6 +2,7 @@
   // Symbologie : façon de représenter la couche choisie, puis son aspect. La carte suit chaque
   // réglage.
   import { untrack } from 'svelte';
+  import BivariatePanel from './BivariatePanel.svelte';
   import CategoriesPanel from './CategoriesPanel.svelte';
   import ChoroplethPanel from './ChoroplethPanel.svelte';
   import type { Rgb } from './color';
@@ -79,6 +80,7 @@
   </MenuField>
   {#if layer.look === 'categories'}<CategoriesPanel {layer} />{/if}
   {#if layer.look === 'choropleth'}<ChoroplethPanel {layer} />{/if}
+  {#if layer.look === 'bivariate'}<BivariatePanel {layer} />{/if}
 </div>
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>

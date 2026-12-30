@@ -25,8 +25,8 @@ pub enum Series {
     Entry(u32, Option<u32>),
     /// Nombre de classes d'une choroplèthe.
     Classes(u32),
-    /// Ses limites.
-    Limits(u32),
+    /// Ses limites, ou celles d'un des deux nombres d'une bivariée, d'après son rang.
+    Limits(u32, usize),
     /// Valeurs cochées l'une après l'autre dans un filtre.
     Filter(u32),
     /// Fichiers ouverts ensemble : numéro du travail qui les lit.
@@ -60,6 +60,7 @@ fn light(list: &LayerList) -> LayerList {
         shown: None,
         sorting: None,
         grading: None,
+        crossing: None,
         ..layer.clone()
     });
     LayerList {
@@ -151,6 +152,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         look: then.look,
         categories: then.categories,
         choropleth: then.choropleth,
+        bivariate: then.bivariate,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

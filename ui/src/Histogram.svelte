@@ -1,18 +1,24 @@
 <script lang="ts">
   // Répartition des valeurs d'une choroplèthe, aux couleurs de la carte. Ses limites sont posées
   // dessus : on les déplace à la souris, ou avec les flèches du clavier.
-  import { scale, writer, type Choropleth, type Grading } from './choropleth';
+  import type { Snippet } from 'svelte';
+  import { writer } from './choropleth';
   import { formatFeatures } from './layers';
   import { m } from './paraglide/messages.js';
 
   type Props = {
-    choropleth: Choropleth;
-    grading: Grading & { range: [number, number]; histogram: number[] };
+    /** Couleurs du minimum au maximum, en CSS. */
+    background: string;
+    /** Les limites sont les bouts d'un dégradé, et son milieu. */
+    gradient?: boolean;
+    grading: { range: [number, number]; histogram: number[] };
     /** Celles que l'on déplace, avant que Rust ne les rende. */
     limits: number[];
     onlimits: (limits: number[]) => void;
+    /** Ce qui est écrit dessous, au lieu des valeurs extrêmes. */
+    children?: Snippet;
   };
-  let { choropleth, grading, limits, onlimits }: Props = $props();
+  let { background, gradient = false, grading, limits, onlimits, children }: Props = $props();
 
   /** Distance à laquelle une limite se laisse prendre, en pixels. */
   const REACH = 9;
@@ -38,7 +44,6 @@
       .map(([x, y]) => `${(100 * x) / bins.length}% ${100 * y}%`)
       .join(', '),
   );
-  const gradient = $derived(choropleth.method === 'continuous');
 
   let plot = $state<HTMLElement>();
   /** Limite tenue, et son écart avec la souris. */
@@ -131,7 +136,7 @@
     role="img"
     aria-label={m.histogram()}
     style:clip-path="polygon({clip})"
-    style:background={scale(choropleth, limits, [min, max])}
+    style:background
   ></div>
   <svg viewBox="0 0 {bins.length} 1" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 1 {skyline.map(([x, y]) => `L${x} ${y}`).join(' ')} L{bins.length} 1" />
@@ -158,7 +163,9 @@
     </span>
   {/if}
 </div>
-{#if !gradient}
+{#if children}
+  {@render children()}
+{:else if !gradient}
   <div class="ends" aria-hidden="true">
     {#each [min, max] as value (value)}<span>{writer([min, max])(value)}</span>{/each}
   </div>

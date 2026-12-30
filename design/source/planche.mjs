@@ -167,6 +167,7 @@ function cartographie(d) {
     autresDivergentes = [],
     qualitative,
     autresQualitatives = [],
+    bivariees = [],
   } = d.carto;
   const NOMS = {
     normale: 'Vision normale',
@@ -188,6 +189,7 @@ function cartographie(d) {
       c,
       false,
     ]),
+    ...bivariees.map(([n, lignes]) => ['Bivariée', n, lignes.flat(), false]),
   ];
   return `<section><h2>Palettes cartographiques</h2><p class="intro">Indépendantes du thème : une carte exportée garde ses couleurs. Les trois lignes fines simulent les daltonismes ; l’écart est la plus petite différence CIEDE2000 mesurée, toutes visions confondues.</p>
 <div class="palettes">${bandes

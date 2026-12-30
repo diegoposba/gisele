@@ -118,21 +118,26 @@ export function writer(values: number[]): (value: number) => string {
   return (value) => format.format(value).replace(/^-/, '−');
 }
 
-/** Une ligne par classe. Aucune pour un dégradé, ou si aucune entité n'a de valeur. */
-export function classLines(choropleth: Choropleth, grading: Grading): Line[] {
-  if (!grading.range) return [];
-  const all = bounds(choropleth, grading);
+/** Ce que contient chaque classe : « 12 à 34 ». Aucune, si aucune entité n'a de valeur. */
+export function rangeTexts(limits: number[], range: Grading['range']): string[] {
+  if (!range) return [];
+  const all = [range[0], ...limits, range[1]];
   const write = writer(all);
-  const last = choropleth.items.length - 1;
-  return choropleth.items.map((entry, rank) => {
-    const [from, to] = [all[rank], all[rank + 1]];
+  return all.slice(1).map((to, rank) => {
+    const from = all[rank];
     const [low, high] = [write(from), write(to)];
-    let usual: string = m.class_range({ from: low, to: high });
-    if (from === to) usual = low;
+    if (from === to) return low;
     // Une limite écrite peut dépasser toutes les valeurs.
-    if (from > to) usual = rank === last ? `> ${low}` : `≤ ${high}`;
-    return { rank, entry, usual };
+    if (from > to) return rank === limits.length ? `> ${low}` : `≤ ${high}`;
+    return m.class_range({ from: low, to: high });
   });
+}
+
+/** Une ligne par classe. Aucune pour un dégradé, ou si aucune entité n'a de valeur. */
+export function classLines({ items, limits }: Choropleth, { range }: Grading): Line[] {
+  if (!range || !items.length) return [];
+  const texts = rangeTexts(limits, range);
+  return items.map((entry, rank) => ({ rank, entry, usual: texts[rank] }));
 }
 
 /** Bouts du dégradé, et son milieu, tels que la légende les écrit. */
@@ -148,16 +153,26 @@ export function endTexts({ limits }: Choropleth, { range }: Grading): string[] {
 
 const css = (color: Rgb) => `rgb(${color.join(' ')})`;
 
+/** Endroit d'une valeur entre le minimum et le maximum, en CSS. */
+const placer =
+  ([min, max]: [number, number]) =>
+  (value: number) =>
+    `${((value - min) / (max - min || 1)) * 100}%`;
+
+/** Couleurs des classes du minimum au maximum, en CSS. */
+export function steps(colors: Rgb[], limits: number[], range: [number, number]): string {
+  const edges = [range[0], ...limits, range[1]].map(placer(range));
+  const bands = colors.map((color, i) => `${css(color)} ${edges[i]} ${edges[i + 1]}`);
+  return `linear-gradient(to right, ${bands.join(', ')}, transparent 0)`;
+}
+
 /** Couleurs de la carte du minimum au maximum, en CSS. `limits` : celles que l'on déplace. */
-export function scale(choropleth: Choropleth, limits: number[], [min, max]: [number, number]) {
-  const at = (value: number) => `${((value - min) / (max - min || 1)) * 100}%`;
+export function scale(choropleth: Choropleth, limits: number[], range: [number, number]): string {
   if (choropleth.method !== 'continuous') {
-    const edges = [min, ...limits, max].map(at);
-    const bands = choropleth.items.map(
-      ({ color }, i) => `${css(color)} ${edges[i]} ${edges[i + 1]}`,
-    );
-    return `linear-gradient(to right, ${bands.join(', ')}, transparent 0)`;
+    const colors = choropleth.items.map(({ color }) => color);
+    return steps(colors, limits, range);
   }
+  const at = placer(range);
   const colors = ends(choropleth);
   const [low, high] = [limits[0], limits[limits.length - 1]];
   const middle = limits.length === 3 ? limits[1] : (low + high) / 2;

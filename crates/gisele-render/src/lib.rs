@@ -208,18 +208,12 @@ impl Renderer {
         view: &wgpu::TextureView,
         scene: &Scene,
     ) {
-        let matrix: Vec<u8> = scene
-            .matrix
-            .iter()
-            .flatten()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
-        queue.write_buffer(&self.matrix, 0, &matrix);
+        queue.write_buffer(&self.matrix, 0, &vector::bytes(&scene.matrix));
         self.tiles.prepare(device, queue, scene.tiles, scene.filter);
         self.vectors.prepare(
             device,
             queue,
-            &matrix,
+            &scene.matrix,
             scene.ground,
             scene.layers,
             scene.chosen,

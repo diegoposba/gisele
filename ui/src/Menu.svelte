@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte';
   import type { Group, Item } from './menus';
   import PaletteBands from './PaletteBands.svelte';
+  import PaletteGrid from './PaletteGrid.svelte';
   import { m } from './paraglide/messages.js';
 
   type Props = {
@@ -163,6 +164,7 @@
           {#if item.bands}
             <span class="bands"><PaletteBands colors={item.bands} /></span>
           {/if}
+          {#if item.grid}<PaletteGrid {...item.grid} size={38} />{/if}
           <span class="text">{item.text}</span>
           {#if item.keys}<span class="detail">{item.keys}</span>{/if}
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}

@@ -12,7 +12,8 @@ export class Ahead {
     // Rust a changé autre chose : l'annulation, un autre champ, une autre palette.
     $effect(() => {
       const legend = legendOf(this.#layer());
-      void [this.#layer().edition, legend?.field, legend?.palette, legend?.reversed];
+      const fields = legend && ('axes' in legend ? JSON.stringify(legend.axes) : legend.field);
+      void [this.#layer().edition, fields, legend?.palette, legend?.reversed];
       this.#entries = {};
     });
   }

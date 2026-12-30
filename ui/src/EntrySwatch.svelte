@@ -8,7 +8,7 @@
 </script>
 
 <span
-  class={[kind, { hidden: entry.hidden }]}
+  class={[kind, { hidden: entry.hidden, hatched: entry.hatched }]}
   style:--fond="rgb({entry.color.join(' ')})"
   style:--contour="rgb({outlineOf(entry, legend).join(' ')})"
 ></span>
@@ -24,6 +24,11 @@
 
   .hidden {
     opacity: 0.3;
+  }
+
+  /* Aussi serrées que sur la carte. */
+  .hatched:is(.polygons, .mixed) {
+    background: repeating-linear-gradient(135deg, var(--fond) 0 4px, var(--contour) 0 5.5px);
   }
 
   .lines {

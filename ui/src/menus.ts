@@ -44,6 +44,8 @@ export type Item = {
   color?: Rgb;
   /** Couleurs d'une palette, montrées devant son nom. */
   bands?: Rgb[];
+  /** Les mêmes, en grille : une palette pour deux nombres. */
+  grid?: { colors: Rgb[]; columns: number };
   /** Absent : l'entrée est grisée. */
   run?: () => void;
   /** Remplace la liste par ces choix, au lieu d'agir. */

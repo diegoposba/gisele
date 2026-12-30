@@ -1,20 +1,29 @@
 <script lang="ts">
-  // Légende d'une couche : ses catégories, ses classes ou son dégradé, en retrait sous son nom.
-  import type { Categories } from './categories';
+  // Légende d'une couche : ses catégories, ses classes, son dégradé ou sa grille, en retrait sous son
+  // nom.
+  import { axisName, hasCells, setAxisTitle } from './bivariate';
   import { CategoryLines } from './categoryLines.svelte';
-  import { classLines, endTexts, type Choropleth } from './choropleth';
+  import { classLines, endTexts, measureName } from './choropleth';
+  import Diamond from './Diamond.svelte';
   import EntrySwatch from './EntrySwatch.svelte';
   import GradientBand from './GradientBand.svelte';
   import Icon from './Icon.svelte';
   import { openGroup, type Layer } from './layers';
-  import { emptyLine, setEntry, setLegendTitle, usualTitle, type Line } from './legend';
+  import {
+    emptyLine,
+    setEntry,
+    setLegendTitle,
+    usualTitle,
+    type AnyLegend,
+    type Line,
+  } from './legend';
   import NameInput from './NameInput.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
 
   type Props = {
     layer: Layer;
-    legend: Categories | Choropleth;
+    legend: AnyLegend;
     selected: boolean;
     onstyle: () => void;
   };
@@ -26,14 +35,16 @@
 
   const read = new CategoryLines(() => layer);
   const choropleth = $derived('limits' in legend ? legend : null);
-  const count = $derived('limits' in legend ? 0 : legend.count);
+  const bivariate = $derived('axes' in legend ? legend : null);
+  const count = $derived('count' in legend ? legend.count : 0);
   const few = $derived(count <= FEW + 1 ? FEW + 1 : FEW);
   const lines = $derived.by(() => {
+    if (bivariate) return [];
     if (choropleth) return layer.grading ? classLines(choropleth, layer.grading) : [];
     return read.whole ? read.lines : read.lines.slice(0, few);
   });
   const empty = $derived(emptyLine(layer));
-  const left = $derived(choropleth ? 0 : count - lines.length);
+  const left = $derived(count - lines.length);
 </script>
 
 {#snippet row({ rank, entry, usual }: Line)}
@@ -90,11 +101,32 @@
         </GradientBand>
       </button>
     {/if}
+    {#if bivariate && hasCells(layer.crossing)}
+      <div class="grid">
+        <Diamond
+          {bivariate}
+          crossing={layer.crossing}
+          entries={bivariate.items}
+          size={78}
+          onpick={onstyle}
+        >
+          {#snippet name(rank)}
+            {const axis = $derived(bivariate.axes[rank])}
+            <NameInput
+              label={m.category_name({ name: axisName(axis) })}
+              name={axis.title}
+              usual={measureName(axis)}
+              onname={(title) => setAxisTitle(layer.id, rank, title)}
+            />
+          {/snippet}
+        </Diamond>
+      </div>
+    {/if}
     {#each lines as line (line.rank)}
       {@render row(line)}
     {/each}
     {#if empty}{@render row(empty)}{/if}
-    {#if !choropleth && (left > 0 || read.whole)}
+    {#if count && (left > 0 || read.whole)}
       <div class="fold">
         {#if left > 0}
           <button onclick={() => (read.whole ? read.more() : (read.whole = true))}>
@@ -174,6 +206,10 @@
     width: 100%;
     padding: 3px 14px 0 0;
     text-align: inherit;
+  }
+
+  .grid {
+    padding: 2px 14px 4px 0;
   }
 
   .hidden {

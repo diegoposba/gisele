@@ -10,7 +10,7 @@ use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::VectorData;
 use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
-use gisele_core::style::LayerStyle;
+use gisele_core::style::{LayerStyle, srgb_to_linear};
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
     BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene,
@@ -468,7 +468,11 @@ fn each_feature_can_have_its_own_color() {
 /// Teintes de ces couleurs, avec un contour noir.
 fn classes(of: &[u32], colors: &[[u8; 3]]) -> Classes {
     let outline = [0; 3];
-    let tints = colors.iter().map(|&fill| Tint { fill, outline });
+    let tints = colors.iter().map(|&fill| Tint {
+        fill,
+        outline,
+        hatched: false,
+    });
     Classes {
         of: Arc::new(of.to_vec()),
         tints: Arc::new(tints.collect()),
@@ -500,7 +504,11 @@ fn each_side_of_a_border_has_its_own_outline() {
         data.polygons.push(vec![square(1.0, turned[2])]);
         data.close_feature();
         gpu.add_layer(&data, RED);
-        let tint = |outline| Tint { fill: RED, outline };
+        let tint = |outline| Tint {
+            fill: RED,
+            outline,
+            hatched: false,
+        };
         gpu.layers[0].style.fill_opacity = 0;
         gpu.layers[0].classes = Some(Classes {
             of: Arc::new(vec![0, 1]),
@@ -536,6 +544,70 @@ fn each_side_of_a_border_has_its_own_outline() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn hatching_follows_the_map() {
+    const WHITE: [u8; 3] = [255; 3];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let mut data = VectorData::default();
+    // Deux carrés côte à côte : le premier est hachuré.
+    for west in [-3.0, 0.0] {
+        data.polygons.push(vec![ring(west, -3.0, west + 3.0, 3.0)]);
+        data.close_feature();
+    }
+    gpu.add_layer(&data, RED);
+    let mut classes = classes(&[0, 1], &[WHITE, RED]);
+    Arc::make_mut(&mut classes.tints)[0].hatched = true;
+    gpu.layers[0].classes = Some(classes);
+    gpu.layers[0].style.fill_opacity = 100;
+    gpu.layers[0].style.outline_width = 0.0;
+    // Part de noir dans un rectangle, de 0 à 1.
+    let dark = |image: &Image, [x0, y0]: [u32; 2], [x1, y1]: [u32; 2]| {
+        let all = (y0..y1).flat_map(|y| (x0..x1).map(move |x| [x, y]));
+        let dark: f64 = all
+            .map(|[x, y]| 1.0 - srgb_to_linear(image.at(x, y))[0])
+            .sum();
+        dark / f64::from((x1 - x0) * (y1 - y0))
+    };
+    // Un degré mesure 45,5 pixels.
+    let camera = above(0.0, 0.0, 6.0);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    let share = dark(&image, [120, 40], [220, 280]);
+    assert!((share - 0.22).abs() < 0.02, "{share}");
+    assert!((250..360).all(|x| image.is(x, 160, RED)));
+    // Vers le nord-est, on reste sur la même hachure ; vers le sud-est, on en croise d'autres.
+    let same = (120..200).filter(|k| image.at(*k, 260 - k) == image.at(120, 140));
+    assert_eq!(same.count(), 80);
+    let crossed = (120..200).filter(|k| image.is(*k, *k, WHITE)).count();
+    assert!((20..70).contains(&crossed), "{crossed}");
+
+    // La carte glisse de sept pixels vers l'est et de trois vers le sud : ses hachures aussi.
+    let mut moved = camera;
+    let view = Viewport {
+        width: LOGICAL[0],
+        height: LOGICAL[1],
+        scale: 1.0,
+    };
+    moved.pan(view, [200.0, 150.0], [207.0, 153.0]);
+    let after = gpu.draw_from(&moved, SIZE, LOGICAL, &[], &[]);
+    for [x, y] in (130..200).flat_map(|x| (60..240).step_by(7).map(move |y| [x, y])) {
+        let (from, to) = (image.at(x, y), after.at(x + 7, y + 3));
+        let near = from[0].abs_diff(to[0]) < 12;
+        assert!(near, "{x}, {y} : {from:?} puis {to:?}");
+    }
+
+    // Même densité à tous les zooms, et de biais. Au loin, un ton uni.
+    for (zoom, pitch) in [(6.3, 0.0), (6.6, 0.0), (9.4, 0.0), (17.7, 0.0), (6.0, 1.0)] {
+        let mut camera = above(-1.5, 0.0, zoom);
+        camera.pitch = pitch;
+        let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+        let share = dark(&image, [200, 120], [280, 200]);
+        assert!(
+            (share - 0.22).abs() < 0.04,
+            "zoom {zoom}, {pitch} : {share}"
+        );
     }
 }
 

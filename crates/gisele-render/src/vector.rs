@@ -15,7 +15,7 @@ use crate::mesh::{LayerMesh, MAX_CORNERS, Mesh};
 /// Écart entre deux réglages, ou deux listes, dans un même tampon : les cartes graphiques
 /// l'imposent.
 const UNIFORM_STEP: u64 = 256;
-const VIEW_SIZE: u64 = 96;
+const VIEW_SIZE: u64 = 128;
 const PAINT_SIZE: u64 = 48;
 /// Les maillages partagent des tampons de cette taille, au moins.
 const PACKET: u64 = 1 << 20;
@@ -31,6 +31,8 @@ const OUTLINE_FADE: [f64; 2] = [4.0, 10.0];
 /// Épaisseur d'un contour, en pixels, à partir de laquelle on voit ses coins : ils demandent alors un
 /// second dessin quand la couleur change d'un côté à l'autre.
 const THICK_OUTLINE: f32 = 2.0;
+/// Écart entre deux hachures, en pixels. Il varie avec le zoom, de part et d'autre de celui-ci.
+const HATCH_STEP: f64 = 7.0;
 /// Valeur du pochoir là où l'entité choisie est découpée ; zéro ailleurs.
 const CUT: u32 = 1;
 
@@ -40,6 +42,8 @@ pub struct Tint {
     pub fill: [u8; 3],
     /// Contour des polygones et des points.
     pub outline: [u8; 3],
+    /// Des hachures, de la couleur du contour, sur l'intérieur des polygones.
+    pub hatched: bool,
 }
 
 /// Teinte de chaque entité d'une couche.
@@ -451,11 +455,38 @@ impl GpuClasses {
 }
 
 fn tint_bytes(tints: &[Tint]) -> Vec<u8> {
-    let colors = tints.iter().flat_map(|tint| [tint.fill, tint.outline]);
-    let linear = colors.map(srgb_to_linear);
-    linear
-        .flat_map(|[r, g, b]| floats(&[r, g, b, 1.0]))
+    let colors = tints.iter().flat_map(|tint| {
+        let hatched = f64::from(u8::from(tint.hatched));
+        [(tint.fill, hatched), (tint.outline, 1.0)]
+    });
+    colors
+        .flat_map(|(color, last)| {
+            let [r, g, b] = srgb_to_linear(color);
+            floats(&[r, g, b, last])
+        })
         .collect()
+}
+
+/// `hatch_across` et `hatch_depth`, dans vector.wgsl : de l'écran vers le sol, puis vers le rang
+/// d'une hachure. Leur écart au sol double ou se divise par deux quand on change de zoom, pour
+/// qu'elles ne glissent pas sur la carte.
+fn hatching(matrix: &[[f32; 4]; 4], ground: &GroundView) -> [f64; 8] {
+    // Ce que la vue fait d'un point du sol, sans la profondeur.
+    let [x, y, _, origin] = matrix.map(|[x, y, _, w]| [x, y, w].map(f64::from));
+    let cross =
+        |a: [f64; 3], b: [f64; 3]| [(1, 2), (2, 0), (0, 1)].map(|(i, j)| a[i] * b[j] - a[j] * b[i]);
+    // L'inverse, à un facteur près.
+    let [east, south, depth] = [cross(y, origin), cross(origin, x), cross(x, y)];
+    // De biais, vers le sud-est. Un tour du monde en contient un nombre entier.
+    let widest = ground.fixed_size / 2f64.sqrt();
+    let halvings = (widest / HATCH_STEP).log2().round().clamp(0.0, 31.0);
+    let step = widest / halvings.exp2();
+    let center = ground.center[0].wrapping_add(ground.center[1]);
+    let first = f64::from(center << halvings as u32) / 32f64.exp2();
+    let across = |k: usize| (east[k] + south[k]) / 2f64.sqrt() / step + first * depth[k];
+    let scaled = |value: f64| value / depth[2];
+    let ([a, b, c], [d, e, f]) = ([0, 1, 2].map(across).map(scaled), depth.map(scaled));
+    [a, b, c, 0.0, d, e, f, 0.0]
 }
 
 struct GpuLayer {
@@ -777,7 +808,7 @@ impl VectorLayers {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        matrix: &[u8],
+        matrix: &[[f32; 4]; 4],
         ground: &GroundView,
         layers: &[DrawnLayer],
         chosen: Option<Chosen>,
@@ -843,8 +874,9 @@ impl VectorLayers {
             (self.views, self.view_group) = uniforms(device, &self.view_layout, VIEW_SIZE, copies);
         }
         let view = ground.viewport;
+        let hatching = floats(&hatching(matrix, ground));
         for (i, copy) in ground.copies.clone().enumerate() {
-            let mut data = matrix.to_vec();
+            let mut data = bytes(matrix);
             data.extend(ground.center.into_iter().flat_map(u32::to_le_bytes));
             data.extend(floats(&[view.width / 2.0, view.height / 2.0]));
             data.extend(copy.to_le_bytes());
@@ -853,6 +885,7 @@ impl VectorLayers {
                 ground.fixed_size,
                 1.0 / view.scale,
             ]));
+            data.extend(&hatching);
             queue.write_buffer(&self.views, i as u64 * UNIFORM_STEP, &data);
         }
     }
@@ -982,6 +1015,11 @@ impl GpuMesh {
             Part::Point => pass.draw(0..4, self.corners.clone()),
         }
     }
+}
+
+pub(crate) fn bytes(matrix: &[[f32; 4]; 4]) -> Vec<u8> {
+    let values = matrix.iter().flatten();
+    values.flat_map(|v| v.to_le_bytes()).collect()
 }
 
 fn floats(values: &[f64]) -> Vec<u8> {

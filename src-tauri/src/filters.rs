@@ -13,6 +13,7 @@ use gisele_io::{
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+use crate::bivariate::HiddenCells;
 use crate::choropleth::{HiddenClasses, Numbers};
 use crate::layers::{LayerInfo, LayerList, LayerState, guard};
 
@@ -55,6 +56,8 @@ pub enum Hidden {
     /// Catégories, écrites comme un filtre.
     Values(Filter),
     Classes(HiddenClasses),
+    /// Cases d'une choroplèthe bivariée.
+    Cells(HiddenCells),
 }
 
 impl PartialEq for Hidden {
@@ -75,6 +78,7 @@ impl PartialEq for Hidden {
                     }
             }
             (Self::Classes(a), Self::Classes(b)) => a == b,
+            (Self::Cells(a), Self::Cells(b)) => a == b,
             _ => false,
         }
     }
@@ -257,6 +261,10 @@ impl Columns {
                 Ok(numbers) => classes.left(&numbers.values),
                 Err(_) => (0..count as u32).collect(),
             },
+            Some(Hidden::Cells(cells)) => match self.both(facts, cells.measures.each_ref())? {
+                Ok(numbers) => cells.left(&numbers),
+                Err(_) => (0..count as u32).collect(),
+            },
         };
         if let Some(kept) = kept {
             let mut among = vec![false; count];
@@ -427,8 +435,6 @@ pub mod tests {
 
     /// Une liste dont la première couche a cinq entités et deux colonnes.
     pub fn towns() -> LayerList {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.geojson");
         let rows = [
             ("Bourges", "500"),
             ("Apt", "20"),
@@ -441,6 +447,13 @@ pub mod tests {
                 r#"{{"type":"Feature","properties":{{"commune":"{town}","surface":{area}}},"geometry":{{"type":"Point","coordinates":[2.0,47.0]}}}}"#
             )
         });
+        holding(&features)
+    }
+
+    /// Une liste dont la première couche a ces entités, écrites en GeoJSON.
+    pub fn holding(features: &[String]) -> LayerList {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.geojson");
         let features = features.join(",");
         let text = format!(r#"{{"type":"FeatureCollection","features":[{features}]}}"#);
         fs::write(&path, text).unwrap();

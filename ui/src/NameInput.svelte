@@ -69,6 +69,7 @@
     background: none;
     color: inherit;
     font: inherit;
+    text-align: inherit;
     text-overflow: ellipsis;
     user-select: text;
   }

@@ -13,6 +13,7 @@ use gisele_core::style::LayerStyle;
 use gisele_io::{CsvSettings, Filter};
 use serde::{Deserialize, Serialize};
 
+use crate::bivariate::Bivariate;
 use crate::categories::Categories;
 use crate::choropleth::Choropleth;
 use crate::filters::Sieve;
@@ -85,6 +86,8 @@ struct SavedLayer {
     categories: Option<Categories>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choropleth: Option<Choropleth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bivariate: Option<Bivariate>,
     /// Sa légende est repliée.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     folded: bool,
@@ -185,6 +188,7 @@ impl Project {
             look: layer.look,
             categories: layer.categories.clone(),
             choropleth: layer.choropleth.clone(),
+            bivariate: layer.bivariate.clone(),
             folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
@@ -289,6 +293,8 @@ impl Project {
                 sorting: None,
                 choropleth: layer.choropleth.map(Choropleth::settled),
                 grading: None,
+                bivariate: layer.bivariate.map(Bivariate::settled),
+                crossing: None,
                 open: !layer.folded,
                 kept: None,
                 shown: None,

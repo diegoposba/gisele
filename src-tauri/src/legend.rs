@@ -9,6 +9,7 @@ use gisele_core::style::{LayerStyle, shaded};
 use gisele_render::{Classes, Tint};
 use serde::{Deserialize, Serialize};
 
+use crate::bivariate::Crossing;
 use crate::categories::Sorting;
 use crate::choropleth::Grading;
 use crate::filters::{Columns, Facts, Hidden};
@@ -26,6 +27,7 @@ pub enum Look {
     Simple,
     Categories,
     Choropleth,
+    Bivariate,
 }
 
 impl Look {
@@ -46,6 +48,9 @@ pub struct Entry {
     pub outline: Option<[u8; 3]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Des hachures, de la couleur du contour, sur l'intérieur des polygones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hatched: bool,
 }
 
 impl Entry {
@@ -55,6 +60,7 @@ impl Entry {
             color,
             outline: None,
             hidden: false,
+            hatched: false,
         }
     }
 
@@ -65,7 +71,8 @@ impl Entry {
     }
 }
 
-fn settled(name: Option<String>) -> Option<String> {
+/// Un nom écrit à la main, sans les espaces autour. Vide, il redevient celui d'origine.
+pub fn settled(name: Option<String>) -> Option<String> {
     let name = name?.trim().to_owned();
     (!name.is_empty()).then_some(name)
 }
@@ -109,11 +116,14 @@ impl Legend {
         }
     }
 
-    /// Celle d'un autre champ : seuls la palette et le contour restent.
+    /// Celle d'un autre champ : seuls la palette, le contour et les hachures restent.
     pub fn renewed(&self) -> Self {
         Self {
             title: None,
-            empty: Entry::new(rgb(&palettes().empty)),
+            empty: Entry {
+                hatched: self.empty.hatched,
+                ..Entry::new(rgb(&palettes().empty))
+            },
             ..self.clone()
         }
     }
@@ -137,6 +147,7 @@ impl Legend {
                 Some(own) => own,
                 None => shaded(entry.color),
             },
+            hatched: entry.hatched,
         }
     }
 }
@@ -155,6 +166,7 @@ pub enum Paint {
 pub enum Shading {
     Sorted(Arc<Sorting>),
     Graded(Arc<Grading>),
+    Crossed(Arc<Crossing>),
 }
 
 impl Shading {
@@ -163,6 +175,7 @@ impl Shading {
         match self {
             Self::Sorted(sorting) => sorting.lost(),
             Self::Graded(grading) => grading.lost(),
+            Self::Crossed(crossing) => crossing.lost(),
         }
     }
 }
@@ -179,6 +192,8 @@ impl Columns {
             Some(Shading::Sorted(Arc::new(self.sorting(categories, facts)?)))
         } else if let Some(choropleth) = layer.shown_choropleth() {
             Some(Shading::Graded(Arc::new(self.grading(choropleth, facts)?)))
+        } else if let Some(bivariate) = layer.shown_bivariate() {
+            Some(Shading::Crossed(Arc::new(self.crossing(bivariate, facts)?)))
         } else {
             None
         })
@@ -190,9 +205,10 @@ impl LayerInfo {
     pub fn hidden(&self) -> Option<Hidden> {
         let categories = self.shown_categories().and_then(|c| c.hidden());
         let classes = self.shown_choropleth().and_then(|c| c.hidden());
-        categories
-            .map(Hidden::Values)
+        let cells = self.shown_bivariate().and_then(|b| b.hidden());
+        (categories.map(Hidden::Values))
             .or(classes.map(Hidden::Classes))
+            .or(cells.map(Hidden::Cells))
     }
 
     /// Prend ce rangement, s'il est encore d'actualité.
@@ -200,6 +216,7 @@ impl LayerInfo {
         match shading {
             Shading::Sorted(sorting) => self.sorted_by(sorting),
             Shading::Graded(grading) => self.graded_by(grading),
+            Shading::Crossed(crossing) => self.crossed_by(crossing),
         }
     }
 
@@ -208,7 +225,8 @@ impl LayerInfo {
         let ready = self.state == LayerState::Ready && self.is_drawn();
         ready
             && (self.shown_categories().is_some() && !self.is_sorted()
-                || self.shown_choropleth().is_some() && !self.is_graded())
+                || self.shown_choropleth().is_some() && !self.is_graded()
+                || self.shown_bivariate().is_some() && !self.is_crossed())
     }
 
     pub fn paint(&self) -> Paint {
@@ -216,6 +234,8 @@ impl LayerInfo {
             (self.is_sorted(), self.sorted())
         } else if self.shown_choropleth().is_some() {
             (self.is_graded(), self.graded())
+        } else if self.shown_bivariate().is_some() {
+            (self.is_crossed(), self.crossed())
         } else {
             return Paint::Plain;
         };
@@ -234,6 +254,9 @@ impl LayerInfo {
         if let Some(choropleth) = &mut self.choropleth {
             choropleth.show_all();
         }
+        if let Some(bivariate) = &mut self.bivariate {
+            bivariate.show_all();
+        }
     }
 
     /// Des champs vont disparaître : les représentations qui en dépendent aussi.
@@ -251,6 +274,14 @@ impl LayerInfo {
                 self.look = Look::Simple;
             }
         }
+        let bivariate = self.bivariate.as_ref();
+        let mut fields = bivariate.iter().flat_map(|b| &b.axes);
+        if !fields.all(|axis| axis.measure.fields().all(&stays)) {
+            (self.bivariate, self.crossing) = (None, None);
+            if self.look == Look::Bivariate {
+                self.look = Look::Simple;
+            }
+        }
     }
 
     /// Légende du type choisi.
@@ -259,6 +290,7 @@ impl LayerInfo {
             Look::Simple => None,
             Look::Categories => self.categories.as_mut().map(|c| &mut c.legend),
             Look::Choropleth => self.choropleth.as_mut().map(|c| &mut c.legend),
+            Look::Bivariate => self.bivariate.as_mut().map(|b| &mut b.legend),
         }
     }
 }
@@ -281,6 +313,7 @@ impl LayerList {
             Look::Simple => None,
             Look::Categories => layer.categories.as_mut().and_then(|c| c.entry(rank)),
             Look::Choropleth => layer.choropleth.as_mut().and_then(|c| c.entry(rank)),
+            Look::Bivariate => layer.bivariate.as_mut().and_then(|b| b.entry(rank)),
         };
         if let Some(known) = known {
             *known = entry.settled();
@@ -298,10 +331,24 @@ impl LayerList {
             return;
         };
         let layer = &mut self.layers[rank];
-        match (layer.look, &mut layer.categories, &mut layer.choropleth) {
-            (Look::Categories, Some(categories), _) => categories.set_palette(palette, reversed),
-            (Look::Choropleth, _, Some(choropleth)) => choropleth.set_palette(palette, reversed),
-            _ => {}
+        match layer.look {
+            Look::Simple => {}
+            Look::Categories => {
+                if let Some(categories) = &mut layer.categories {
+                    categories.set_palette(palette, reversed);
+                }
+            }
+            Look::Choropleth => {
+                if let Some(choropleth) = &mut layer.choropleth {
+                    choropleth.set_palette(palette, reversed);
+                }
+            }
+            // Chacun de ses deux nombres s'inverse à part.
+            Look::Bivariate => {
+                if let Some(bivariate) = &mut layer.bivariate {
+                    bivariate.set_palette(palette);
+                }
+            }
         }
     }
 
@@ -322,6 +369,7 @@ impl LayerList {
 pub struct Palettes {
     pub categories: Vec<Palette>,
     ramps: Vec<Codes>,
+    grids: Vec<Palette>,
     pub empty: String,
 }
 
@@ -383,6 +431,18 @@ pub fn colors(palette: &str, reversed: bool) -> Vec<[u8; 3]> {
     }
     colors.extend(sequels().get(&found.id).into_iter().flatten());
     colors
+}
+
+/// Première palette de choroplèthes bivariées.
+pub fn first_grid() -> &'static str {
+    &palettes().grids[0].id
+}
+
+/// Les neuf couleurs d'une grille, trois par trois. Un nom inconnu donne la première.
+pub fn grid(palette: &str) -> Vec<[u8; 3]> {
+    let all = &palettes().grids;
+    let found = all.iter().find(|one| one.id == palette).unwrap_or(&all[0]);
+    found.colors.iter().map(|code| rgb(code)).collect()
 }
 
 /// Palette en dégradé, pour un nombre.

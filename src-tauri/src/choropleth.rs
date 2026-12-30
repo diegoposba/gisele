@@ -103,7 +103,7 @@ impl Plan {
     }
 
     /// Limites calculées. `None` : elles sont écrites à la main, ou c'est un dégradé.
-    fn cut(self, spread: &Spread) -> Option<Vec<f64>> {
+    pub fn cut(self, spread: &Spread) -> Option<Vec<f64>> {
         let step = if self.half { 0.5 } else { 1.0 };
         let cut = match self.method {
             Method::Continuous | Method::Manual => return None,
@@ -141,7 +141,7 @@ pub struct Choropleth {
 
 /// Des nombres écrits en texte se relisent tels quels, au dernier chiffre près : une valeur posée
 /// sur une limite ne change pas de classe à l'ouverture d'un projet.
-mod exact {
+pub mod exact {
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(list: &[f64], serializer: S) -> Result<S::Ok, S::Error> {
@@ -204,7 +204,7 @@ pub fn brief<S: Serializer>(
     brief.serialize(serializer)
 }
 
-fn is_rising(limits: &[f64]) -> bool {
+pub fn is_rising(limits: &[f64]) -> bool {
     limits.iter().all(|limit| limit.is_finite()) && limits.is_sorted_by(|a, b| a < b)
 }
 
@@ -431,7 +431,7 @@ fn place(value: f64, limits: &[f64]) -> f64 {
 }
 
 /// Ajoute des limites au milieu des classes les plus larges, ou retire celles des plus étroites.
-fn resize(limits: &mut Vec<f64>, classes: usize, spread: &Spread) {
+pub fn resize(limits: &mut Vec<f64>, classes: usize, spread: &Spread) {
     let Some([min, max]) = spread.range() else {
         return;
     };
@@ -503,8 +503,8 @@ pub struct Numbers {
     measure: Measure,
     /// `NaN` : elle n'en a pas.
     pub values: Vec<f64>,
-    spread: Spread,
-    histogram: Vec<usize>,
+    pub spread: Spread,
+    pub histogram: Vec<usize>,
 }
 
 impl Numbers {

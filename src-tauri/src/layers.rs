@@ -24,6 +24,7 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+use crate::bivariate::{self, Bivariate, Crossing, Manner};
 use crate::categories::{self, Categories, Sorting};
 use crate::choropleth::{self, Choropleth, Grading, Measure, Plan};
 use crate::filters::{self, Columns, Facts, Kept, Lost, Refusal, Sieve, behind};
@@ -129,6 +130,11 @@ pub struct LayerInfo {
     /// Classe de ses entités. `None` : pas encore calculé.
     #[serde(serialize_with = "filters::write")]
     pub grading: Option<Arc<Grading>>,
+    #[serde(serialize_with = "bivariate::brief")]
+    pub bivariate: Option<Bivariate>,
+    /// Case de ses entités. `None` : pas encore calculé.
+    #[serde(serialize_with = "filters::write")]
+    pub crossing: Option<Arc<Crossing>>,
     /// Sa légende est dépliée.
     pub open: bool,
     /// Entités de la table. `None` : toutes.
@@ -256,7 +262,7 @@ impl LayerInfo {
     pub fn empty(&mut self) {
         self.features = 0;
         (self.kept, self.shown) = (None, None);
-        (self.sorting, self.grading) = (None, None);
+        (self.sorting, self.grading, self.crossing) = (None, None, None);
         self.data = Arc::default();
         self.own = Arc::default();
         self.attributes = self.own.clone();
@@ -569,9 +575,57 @@ impl Layers {
 
     /// Déplace les limites d'une choroplèthe.
     pub fn set_limits(&self, app: &AppHandle, id: u32, limits: Vec<f64>) {
-        let series = Some(Series::Limits(id));
+        let series = Some(Series::Limits(id, 0));
         self.act(app, series, |list| list.set_limits(id, limits));
         follow(app.clone());
+    }
+
+    /// Représente une couche d'après deux nombres.
+    pub fn cross(
+        &self,
+        app: &AppHandle,
+        id: u32,
+        measures: [Measure; 2],
+    ) -> Result<(), &'static str> {
+        let layer = self.layer(id).ok_or("content")?;
+        self.crossed(app, id, self.columns.cross(&layer, measures)?);
+        Ok(())
+    }
+
+    /// Change la grille d'une choroplèthe bivariée, ou la façon de classer ses nombres.
+    pub fn rearrange(
+        &self,
+        app: &AppHandle,
+        id: u32,
+        side: usize,
+        manners: [Manner; 2],
+    ) -> Result<(), &'static str> {
+        let layer = self.layer(id).ok_or("content")?;
+        self.crossed(app, id, self.columns.rearrange(&layer, side, manners)?);
+        Ok(())
+    }
+
+    fn crossed(&self, app: &AppHandle, id: u32, (bivariate, crossing): (Bivariate, Crossing)) {
+        let crossing = Arc::new(crossing);
+        self.act(app, None, |list| {
+            if let Some(rank) = list.rank(id) {
+                let layer = &mut list.layers[rank];
+                (layer.look, layer.bivariate) = (Look::Bivariate, Some(bivariate));
+                layer.crossed_by(&crossing);
+            }
+        });
+        follow(app.clone());
+    }
+
+    /// `axis` : rang du nombre dont les limites se déplacent.
+    pub fn set_axis_limits(&self, app: &AppHandle, id: u32, axis: usize, limits: Vec<f64>) {
+        let series = Some(Series::Limits(id, axis));
+        self.act(app, series, |list| list.set_axis_limits(id, axis, limits));
+        follow(app.clone());
+    }
+
+    pub fn set_axis_title(&self, app: &AppHandle, id: u32, axis: usize, title: Option<String>) {
+        self.act(app, None, |list| list.set_axis_title(id, axis, title));
     }
 
     /// Change la couleur, le contour ou le nom d'une ligne de la légende, ou la cache.
@@ -1135,6 +1189,8 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             sorting: None,
             choropleth: None,
             grading: None,
+            bivariate: None,
+            crossing: None,
             open: true,
             kept: None,
             shown: None,
@@ -1365,7 +1421,7 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
                 layer.attributes = attributes.clone();
                 layer.basis = basis.clone();
                 layer.kept = kept.clone();
-                (layer.sorting, layer.grading) = (None, None);
+                (layer.sorting, layer.grading, layer.crossing) = (None, None, None);
                 if let Some(shading) = &shading {
                     layer.shaded_by(shading);
                 }
@@ -1474,6 +1530,8 @@ pub mod tests {
             sorting: None,
             choropleth: None,
             grading: None,
+            bivariate: None,
+            crossing: None,
             open: true,
             kept: None,
             shown: None,
@@ -1651,7 +1709,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

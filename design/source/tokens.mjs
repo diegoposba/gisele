@@ -29,6 +29,7 @@ const {
   autresDivergentes,
   qualitative,
   autresQualitatives,
+  bivariees,
   sansValeur,
 } = d.carto;
 const numerote = (nom, liste) =>
@@ -121,9 +122,10 @@ const degrades = [
     colors: [...rampe(a, (PAS + 1) / 2), ...rampe(b, (PAS + 1) / 2).slice(1)],
   })),
 ];
+const grilles = bivariees.map(([nom, lignes]) => ({ id: slug(nom), colors: lignes.flat() }));
 writeFileSync(
   new URL('../palettes.json', import.meta.url),
-  `${JSON.stringify({ categories, ramps: degrades, empty: sansValeur })}\n`,
+  `${JSON.stringify({ categories, ramps: degrades, grids: grilles, empty: sansValeur })}\n`,
 );
 
 /** Couleurs différentes d'une palette et de sa suite. Au-delà, l'application recommence. */
