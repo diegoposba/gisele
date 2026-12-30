@@ -400,4 +400,24 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Limites** :
   - Avec beaucoup de catégories, les couleurs sont différentes mais se ressemblent : à 128, l'écart entre les deux plus proches est encore visible côte à côte, pas de mémoire. Un clic sur l'entité donne sa valeur.
   - Cacher une catégorie d'une très grosse couche prend le temps d'un filtre.
-  - Sans contour, de fins traits clairs se voient entre polygones voisins, de loin ; c'était déjà le cas avec une seule couleur. À revoir en M3.4.
+  - Sans contour, de fins traits clairs se voient entre polygones voisins, de loin ; c'était déjà le cas avec une seule couleur. Pas repris en M3.4 : le contour assorti, présent au départ, les cache.
+
+## D034. Choroplèthes : classes, dégradé et surfaces (à valider par Diego, 2026-12-30)
+- **Contexte** : colorer une couche d'après un nombre, sur le socle de D033. Diego a choisi la méthode du départ (continue), la légende (une ligne par classe), le gris uni pour « Sans valeur », et des limites qu'un filtre ne change jamais.
+- **Décision, pour les classes** (`crates/gisele-core/src/classes.rs`) :
+  - Une valeur égale à une limite va dans la classe du dessous, comme dans QGIS.
+  - **Jenks** : le meilleur découpage possible, trouvé par programmation dynamique (W. D. Fisher, 1958) en divisant les cas à chaque étape. Aucun échantillon, même sur une très grosse couche.
+  - **Quantiles** : interpolés comme dans R et QGIS (type 7). Des valeurs égales restent ensemble : il peut y avoir moins de classes que demandé, jamais de classe vide.
+  - **Moyenne et écart-type** : limites à la moyenne, puis de chaque côté, d'un écart-type ou d'un demi, jusqu'à trois. Une palette à deux teintes a son milieu à la moyenne, même si un côté a plus de classes.
+  - **Continue** : 256 teintes entre deux bouts, au départ les valeurs extrêmes. Le milieu d'une palette à deux teintes est à zéro s'il y a des hausses et des baisses, sinon à la moyenne. Bouts et milieu se déplacent.
+  - **Manuelle** : déplacer ou écrire une limite y passe. Ajouter une classe coupe la plus large ; en retirer une réunit les deux plus étroites.
+- **Décision, pour le nombre représenté** : un champ, divisé au besoin par un autre ou par la surface de l'entité. Sans nombre, ou divisée par zéro, une entité est « sans valeur ».
+- **Surfaces** (`crates/gisele-core/src/area.rs`) : en km², sur la sphère de même surface que l'ellipsoïde WGS 84 (J. P. Snyder, 1987), le long du plus court chemin entre deux sommets. La projection affichée n'y change rien. Aucune dépendance ajoutée.
+- **Limites et projet** : une méthode calculée refait ses limites si les données changent. Des limites écrites à la main sont gardées au dernier chiffre près, écrites en texte dans le projet pour cela. Le projet ne change pas de version.
+- **Interface** : les légendes des catégories et des choroplèthes partagent leurs lignes, leurs réglages et leurs commandes (`src-tauri/src/legend.rs`, `ui/src/legend.ts`) ; les prochains types s'en serviront. L'histogramme a les couleurs de la carte. Les nombres s'arrondissent d'après l'écart entre les limites ; le calcul garde les vraies valeurs.
+- **Palettes** : huit dégradés dans `design/palettes.json`. Écart CIEDE2000 minimal entre classes voisines, daltonismes compris, avec 6 classes (7 à deux teintes) : Ocre 11,5, Racine 8,4, Sauge 7,6, Marne 7,7, Braise 11,5, Lagune 7,4, Terre et ardoise 10,8, Grenat et lagon 9,2.
+- **Vérification** : limites comparées à R (`classInt`) et à QGIS 3.40, sur des valeurs fabriquées et sur 167 régions d'Europe. Surfaces comparées à QGIS (écart de moins d'un millionième, en Lambert 93, LAEA Europe et degrés), et à R pour 240 régions (0,7 % au plus : R compte ici sur une sphère). QGIS et R n'ont servi qu'à obtenir ces valeurs : aucun code repris.
+- **Mesures**, en version finale, sur 690 890 parcelles : choisir un champ en 0,15 s ; Jenks en moins de 0,15 s, même avec vingt classes, et jusqu'à 1 s si toutes les valeurs sont différentes ; les autres méthodes et une limite déplacée en 5 ms ; diviser par la surface en 0,7 s. Cacher une classe demande ensuite le même temps qu'une catégorie, pour refaire le dessin.
+- **Limites** :
+  - Au-delà de sept classes environ, deux classes voisines se distinguent mal d'une seule teinte. Le choix va jusqu'à vingt, comme demandé.
+  - Sur des valeurs très étalées, les limites se serrent d'un côté de l'histogramme : les écrire est alors plus précis que les déplacer.
