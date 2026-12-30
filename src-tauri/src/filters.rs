@@ -5,6 +5,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+use gisele_core::layer::VectorData;
 use gisele_io::{
     Attributes, ColumnSummary, ColumnValues, Filter, Query, QueryError, Rule, Value, keep,
     same_values,
@@ -12,6 +13,7 @@ use gisele_io::{
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+use crate::choropleth::{HiddenClasses, Numbers};
 use crate::layers::{LayerInfo, LayerList, LayerState, guard};
 
 /// Colonnes gardées en mémoire, au plus.
@@ -38,6 +40,46 @@ impl Sieve {
     }
 }
 
+/// Ce dont on tire les valeurs des entités d'une couche.
+#[derive(Clone, Copy)]
+pub struct Facts<'a> {
+    pub attributes: &'a Arc<Attributes>,
+    pub data: &'a Arc<VectorData>,
+    /// Code EPSG de ses coordonnées.
+    pub crs: u16,
+}
+
+/// Lignes de sa légende qu'une couche ne montre pas sur la carte.
+#[derive(Debug, Clone)]
+pub enum Hidden {
+    /// Catégories, écrites comme un filtre.
+    Values(Filter),
+    Classes(HiddenClasses),
+}
+
+impl PartialEq for Hidden {
+    /// Les mêmes catégories sont cachées, dans un ordre ou un autre.
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Values(a), Self::Values(b)) => {
+                a.column == b.column
+                    && match (&a.rule, &b.rule) {
+                        (
+                            Rule::Values { values, exclude },
+                            Rule::Values {
+                                values: others,
+                                exclude: other,
+                            },
+                        ) => exclude == other && same_values(values, others),
+                        (a, b) => a == b,
+                    }
+            }
+            (Self::Classes(a), Self::Classes(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 /// Condition laissée de côté, parce que le fichier a changé : ce qu'elle dit, et le code d'erreur.
 pub type Lost = (String, &'static str);
 
@@ -47,8 +89,8 @@ pub struct Kept {
     /// Différent à chaque choix : l'interface sait que la table est à relire.
     turn: u32,
     sieve: Sieve,
-    /// Catégories cachées, qui en ont retiré d'autres : voir [`LayerInfo::hidden`].
-    hidden: Option<Filter>,
+    /// Lignes cachées de la légende, qui en ont retiré d'autres : voir [`LayerInfo::hidden`].
+    hidden: Option<Hidden>,
     /// Attributs qui ont permis ce choix.
     attributes: Weak<Attributes>,
     /// Leurs rangs dans la couche, par ordre croissant.
@@ -67,8 +109,8 @@ impl Kept {
         }
     }
 
-    /// Le même choix, à garder tel quel avec d'autres attributs ou d'autres catégories cachées.
-    pub fn moved(&self, attributes: &Arc<Attributes>, hidden: Option<Filter>) -> Self {
+    /// Le même choix, à garder tel quel avec d'autres attributs ou d'autres lignes cachées.
+    pub fn moved(&self, attributes: &Arc<Attributes>, hidden: Option<Hidden>) -> Self {
         Self {
             hidden,
             ..Self::new(self.sieve.clone(), attributes, self.features.clone())
@@ -94,26 +136,6 @@ pub fn write<T: Serialize, S: Serializer>(
     part.as_deref().serialize(serializer)
 }
 
-/// Les mêmes catégories sont cachées, dans un ordre ou un autre.
-pub fn same_hidden(a: &Option<Filter>, b: &Option<Filter>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => {
-            a.column == b.column
-                && match (&a.rule, &b.rule) {
-                    (
-                        Rule::Values { values, exclude },
-                        Rule::Values {
-                            values: others,
-                            exclude: other,
-                        },
-                    ) => exclude == other && same_values(values, others),
-                    (a, b) => a == b,
-                }
-        }
-        (a, b) => a.is_none() && b.is_none(),
-    }
-}
-
 /// Tamis dont vient un choix d'entités. Vide : toute la couche.
 pub fn behind(kept: &Option<Arc<Kept>>) -> &Sieve {
     kept.as_ref().map_or(&EMPTY, |kept| &kept.sieve)
@@ -132,7 +154,11 @@ struct Known {
 /// Dernières colonnes lues : trier, filtrer et compter ne relisent pas le fichier à chaque clic.
 /// « Rafraîchir » donne de nouveaux attributs à la couche, et donc de nouvelles colonnes.
 #[derive(Default)]
-pub struct Columns(Mutex<Vec<Known>>);
+pub struct Columns {
+    known: Mutex<Vec<Known>>,
+    /// Derniers nombres calculés pour une choroplèthe.
+    pub numbers: Mutex<Vec<Arc<Numbers>>>,
+}
 
 impl Columns {
     /// Une colonne entière. `None` : elle n'existe pas, ou plus.
@@ -150,7 +176,7 @@ impl Columns {
                 known.name == name && known.attributes.as_ptr() == Arc::as_ptr(attributes)
             })
         };
-        let mut known = self.0.lock().unwrap();
+        let mut known = self.known.lock().unwrap();
         if let Some(rank) = place(&known) {
             let found = known.remove(rank);
             let values = found.values.clone();
@@ -163,7 +189,7 @@ impl Columns {
             return Ok(None);
         };
         let values = Arc::new(values);
-        let mut known = self.0.lock().unwrap();
+        let mut known = self.known.lock().unwrap();
         known.retain(|known| known.attributes.strong_count() > 0);
         if place(&known).is_none() {
             if known.len() == COLUMNS {
@@ -212,20 +238,26 @@ impl Columns {
         Ok(Some(Arc::new(Kept::new(sieve.clone(), attributes, kept))))
     }
 
-    /// Entités à dessiner : celles que gardent les filtres, sans celles des catégories cachées.
+    /// Entités à dessiner : celles que gardent les filtres, sans celles que cache la légende.
     /// `None` : toutes. Un champ qui n'existe plus ne cache rien.
     pub fn hide(
         &self,
-        attributes: &Arc<Attributes>,
-        count: usize,
+        facts: Facts,
         kept: &Option<Arc<Kept>>,
-        hidden: Option<Filter>,
+        hidden: Option<Hidden>,
     ) -> Result<Option<Arc<Kept>>, &'static str> {
-        let Some(Filter { column, rule }) = &hidden else {
-            return Ok(kept.clone());
+        let count = facts.data.features;
+        let mut left = match &hidden {
+            None => return Ok(kept.clone()),
+            Some(Hidden::Values(Filter { column, rule })) => {
+                let column = self.get(facts.attributes, count, column)?;
+                keep(column.iter().map(|column| (rule, &**column)), count)
+            }
+            Some(Hidden::Classes(classes)) => match self.numbers(facts, &classes.measure)? {
+                Ok(numbers) => classes.left(&numbers.values),
+                Err(_) => (0..count as u32).collect(),
+            },
         };
-        let column = self.get(attributes, count, column)?;
-        let mut left = keep(column.iter().map(|column| (rule, &**column)), count);
         if let Some(kept) = kept {
             let mut among = vec![false; count];
             (kept.features.iter()).for_each(|feature| among[*feature as usize] = true);
@@ -233,7 +265,7 @@ impl Columns {
         }
         Ok(Some(Arc::new(Kept {
             hidden,
-            ..Kept::new(behind(kept).clone(), attributes, left)
+            ..Kept::new(behind(kept).clone(), facts.attributes, left)
         })))
     }
 
@@ -302,15 +334,23 @@ pub enum Refusal {
 }
 
 impl LayerInfo {
+    pub fn facts(&self) -> Facts<'_> {
+        Facts {
+            attributes: &self.attributes,
+            data: &self.data,
+            crs: self.crs,
+        }
+    }
+
     /// La table et la carte montrent bien ce que garde son tamis.
     pub fn is_sifted(&self) -> bool {
         self.agrees(&self.kept) && self.is_drawn_right()
     }
 
-    /// La carte montre ce que garde son tamis, sans ses catégories cachées.
+    /// La carte montre ce que garde son tamis, sans ce que cache sa légende.
     fn is_drawn_right(&self) -> bool {
         let hidden = self.shown.as_ref().and_then(|shown| shown.hidden.clone());
-        self.agrees(&self.shown) && same_hidden(&hidden, &self.hidden())
+        self.agrees(&self.shown) && hidden == self.hidden()
     }
 
     /// Ce que la carte peut montrer sans attendre : le choix le plus récent qu'elle connaisse.
@@ -562,9 +602,9 @@ pub mod tests {
             let other = get(&other.layers[0], "commune").unwrap();
             assert!(!Arc::ptr_eq(&first, &other));
         }
-        assert_eq!(columns.0.lock().unwrap().len(), COLUMNS);
+        assert_eq!(columns.known.lock().unwrap().len(), COLUMNS);
         drop(others);
         get(&list.layers[0], "surface");
-        assert_eq!(columns.0.lock().unwrap().len(), 1, "couches retirées");
+        assert_eq!(columns.known.lock().unwrap().len(), 1, "couches retirées");
     }
 }

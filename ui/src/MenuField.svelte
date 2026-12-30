@@ -3,12 +3,12 @@
   import type { Snippet } from 'svelte';
   import ContextMenu from './ContextMenu.svelte';
   import Icon from './Icon.svelte';
-  import type { Group, Item } from './menus';
+  import type { Group } from './menus';
 
   type Props = {
     label: string;
     /** Choix proposés, lus à l'ouverture. */
-    read: () => Item[] | Promise<Item[]>;
+    read: () => Group[] | Promise<Group[]>;
     onerror?: (code: string) => void;
     /** Le choix actuel. */
     children: Snippet;
@@ -22,7 +22,7 @@
   async function open() {
     const { left, bottom } = opener!.getBoundingClientRect();
     try {
-      menu = { groups: [{ items: await read() }], x: left, y: bottom + 4 };
+      menu = { groups: await read(), x: left, y: bottom + 4 };
     } catch (code) {
       onerror?.(String(code));
     }

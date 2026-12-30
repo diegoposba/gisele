@@ -1,32 +1,22 @@
 <script lang="ts">
   // Réglages des catégories, dans la symbologie : le champ, la palette, puis chaque catégorie.
   import { tick } from 'svelte';
-  import {
-    emptyLine,
-    moveCategory,
-    outlineOf,
-    palettes,
-    readFields,
-    setCategory,
-    setPalette,
-    sortBy,
-    type Entry,
-    type Line,
-  } from './categories';
+  import { Ahead } from './ahead.svelte';
+  import { moveCategory, palettes, sortBy } from './categories';
   import { CategoryLines } from './categoryLines.svelte';
-  import CategorySwatch from './CategorySwatch.svelte';
-  import ColorField from './ColorField.svelte';
+  import EntryRow, { type Part } from './EntryRow.svelte';
   import { describeFailure } from './feature.svelte';
   import Icon from './Icon.svelte';
   import type { Layer } from './layers';
+  import { emptyLine, readFields, setPalette, type Line } from './legend';
   import MenuField from './MenuField.svelte';
+  import type { Group } from './menus';
   import NameInput from './NameInput.svelte';
   import PaletteBands from './PaletteBands.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
 
   let { layer }: { layer: Layer } = $props();
-  const id = $props.id();
 
   const choices = palettes();
   /** Hauteur d'une ligne de la liste. */
@@ -37,38 +27,19 @@
   const categories = $derived(layer.categories);
   const palette = $derived(choices.find((choice) => choice.id === categories?.palette));
   const read = new CategoryLines(() => layer);
-  /** Ce qui vient d'être envoyé à Rust, par ligne : attendre sa réponse ferait reculer la couleur
-   *  que l'on est en train de choisir. */
-  let ahead = $state.raw<Record<string, Entry>>({});
-  const lines = $derived(read.lines.map(latest));
+  const ahead = new Ahead(() => layer);
+  const lines = $derived(read.lines.map((line) => ahead.latest(line)));
   const empty = $derived.by(() => {
     const line = emptyLine(layer);
-    return line && latest(line);
+    return line && ahead.latest(line);
   });
 
   let error = $state<string | null>(null);
-  /** Ligne dont les couleurs sont dépliées, et celle des deux que l'on choisit. */
-  let open = $state<{ rank: number | null; part: 'color' | 'outline' | null } | null>(null);
+  /** Ligne dont les couleurs sont dépliées. */
+  let open = $state<{ rank: number | null; part: Part } | null>(null);
   let box = $state<HTMLElement>();
   /** Ligne tenue par la souris, et son décalage. */
   let drag = $state<{ from: number; to: number; y: number; offset: number } | null>(null);
-
-  // Rust a changé autre chose : l'annulation, un autre champ, une autre palette.
-  $effect(() => {
-    void [layer.edition, categories?.field, categories?.palette, categories?.reversed];
-    ahead = {};
-  });
-
-  function latest(line: Line): Line {
-    const entry = ahead[String(line.rank)];
-    return entry ? { ...line, entry } : line;
-  }
-
-  function change({ rank, entry }: Line, part: Partial<Entry>) {
-    const next = { ...entry, ...part };
-    ahead = { ...ahead, [String(rank)]: next };
-    setCategory(layer.id, rank, next);
-  }
 
   async function choose(field: string) {
     try {
@@ -82,13 +53,14 @@
     }
   }
 
-  async function fields() {
+  async function fields(): Promise<Group[]> {
     const all = await readFields(layer.id);
-    return all.map(({ name }) => ({
+    const items = all.map(({ name }) => ({
       text: name,
       checked: name === categories?.field,
       run: () => void choose(name),
     }));
+    return [{ items }];
   }
 
   function fold() {
@@ -164,13 +136,15 @@
   {#if categories && palette}
     <MenuField
       label={m.category_palette()}
-      read={() =>
-        choices.map(({ id, name, colors }) => ({
+      read={() => {
+        const items = choices.map(({ id, name, colors }) => ({
           text: name,
           bands: colors,
           checked: id === palette.id,
           run: () => setPalette(layer.id, id, categories.reversed),
-        }))}
+        }));
+        return [{ items }];
+      }}
     >
       <span class="palette" title={palette.name}>
         <PaletteBands colors={categories.reversed ? palette.colors.toReversed() : palette.colors} />
@@ -190,16 +164,8 @@
 {#snippet row(line: Line, place: number | null)}
   {const name = $derived(line.entry.name ?? line.usual)}
   {const offset = $derived(shift(place))}
-  {const part = $derived(open?.rank === line.rank ? open.part : undefined)}
   <div
-    class={[
-      'line',
-      {
-        hidden: line.entry.hidden,
-        moving: drag,
-        held: place !== null && drag?.from === place,
-      },
-    ]}
+    class={['place', { moving: drag, held: place !== null && drag?.from === place }]}
     style:transform={offset ? `translateY(${offset}px)` : undefined}
   >
     {#if place !== null && !read.searching}
@@ -216,60 +182,23 @@
         <Icon name="poignee" size={16} />
       </button>
     {/if}
-    <button
-      class="swatch"
-      aria-label={m.category_colors({ name })}
-      aria-expanded={part !== undefined}
-      aria-controls="{id}-colors"
-      onclick={() => (open = part === undefined ? { rank: line.rank, part: 'color' } : null)}
+    <EntryRow
+      {line}
+      legend={categories!}
+      kind={layer.kind}
+      ready={palette!.colors}
+      part={open?.rank === line.rank ? open.part : undefined}
+      onpart={(part) => (open = part === undefined ? null : { rank: line.rank, part })}
+      onchange={(part) => ahead.change(line, part)}
     >
-      <CategorySwatch entry={line.entry} categories={categories!} kind={layer.kind} />
-    </button>
-    <div class="name">
       <NameInput
         label={m.category_name({ name: line.usual })}
         name={line.entry.name ?? null}
         usual={line.usual}
-        onname={(name) => change(line, { name })}
+        onname={(name) => ahead.change(line, { name })}
       />
-    </div>
-    <button
-      class="eye"
-      aria-label={line.entry.hidden ? m.category_show({ name }) : m.category_hide({ name })}
-      title={line.entry.hidden ? m.layer_show() : m.layer_hide()}
-      onclick={() => change(line, { hidden: !line.entry.hidden })}
-    >
-      <Icon name={line.entry.hidden ? 'oeil-barre' : 'oeil'} size={18} />
-    </button>
+    </EntryRow>
   </div>
-  {#if part !== undefined}
-    <div id="{id}-colors" class="colors" role="group" aria-label={m.category_colors({ name })}>
-      <ColorField
-        label={layer.kind === 'lines' ? m.style_color() : m.category_fill()}
-        section={name}
-        color={line.entry.color}
-        open={part === 'color'}
-        ready={palette!.colors}
-        ontoggle={() => (open = { rank: line.rank, part: part === 'color' ? null : 'color' })}
-        oncolor={(color) => change(line, { color })}
-      />
-      {#if layer.kind !== 'lines' && !categories!.sameOutline}
-        <ColorField
-          label={m.style_outline()}
-          section="{name}, {m.style_outline()}"
-          color={outlineOf(line.entry, categories!)}
-          open={part === 'outline'}
-          ready={palette!.colors}
-          matched={!line.entry.outline}
-          matchText={m.category_match()}
-          ontoggle={() => (open = { rank: line.rank, part: part === 'outline' ? null : 'outline' })}
-          oncolor={(outline) => change(line, { outline })}
-          onmatch={(matched) =>
-            change(line, { outline: matched ? null : outlineOf(line.entry, categories!) })}
-        />
-      {/if}
-    </div>
-  {/if}
 {/snippet}
 
 {#if categories && palette && layer.sorting?.found !== false}
@@ -375,11 +304,8 @@
     padding: 6px 0;
   }
 
-  .line {
+  .place {
     position: relative;
-    display: flex;
-    align-items: center;
-    height: 30px;
     padding-left: 20px;
     background: var(--couleur-surface);
   }
@@ -408,76 +334,6 @@
 
   .held .handle {
     cursor: grabbing;
-  }
-
-  .swatch {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 28px;
-    height: 20px;
-  }
-
-  .swatch:is(:hover, [aria-expanded='true']) {
-    outline: 1px solid var(--couleur-texte);
-    outline-offset: 1px;
-  }
-
-  .swatch:focus-visible {
-    outline: 2px solid var(--couleur-accent-texte);
-    outline-offset: 1px;
-  }
-
-  .name {
-    flex: 1;
-    min-width: 0;
-    padding: 0 6px 0 10px;
-    font-size: 13px;
-  }
-
-  .hidden .name {
-    color: var(--couleur-texte-2);
-  }
-
-  .colors {
-    --nom-largeur: 46px;
-
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    margin: 4px 0 8px;
-    padding: 10px;
-    background: var(--couleur-retrait);
-  }
-
-  /* Le choix d'une couleur a déjà ce fond. */
-  .colors :global(.chooser) {
-    padding: 2px 0 6px;
-  }
-
-  .colors :global(.field) {
-    background: var(--couleur-surface);
-  }
-
-  /* Au repos, la liste ne montre que ses couleurs et ses noms. */
-  .eye {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    color: var(--couleur-texte-2);
-    opacity: 0;
-  }
-
-  .line:is(:hover, :focus-within) .eye,
-  .hidden .eye {
-    opacity: 1;
-  }
-
-  .eye:hover {
-    background: var(--couleur-retrait);
-    color: var(--couleur-texte);
   }
 
   .fold {

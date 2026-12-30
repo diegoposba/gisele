@@ -44,14 +44,22 @@ for (const d of directions) {
     const texte = r.filter((x) => x[3] === 4.5).map((x) => x[0]);
     note(true, `${nom} : ${r.length} paires, texte au minimum à ${Math.min(...texte).toFixed(2)}`);
   }
-  const { sequentielles, divergente, qualitative, autresQualitatives = [], sansValeur } = d.carto;
+  const {
+    sequentielles,
+    divergente,
+    autresDivergentes = [],
+    qualitative,
+    autresQualitatives = [],
+    sansValeur,
+  } = d.carto;
   for (const [n, c] of sequentielles) {
     const e = ecartMin(rampe(c, 6), true);
     note(e >= ECART.rampe, `séquentielle ${n}, 6 classes : écart ${e.toFixed(1)}`);
   }
-  const div = [...rampe(divergente[1], 4), ...rampe(divergente[2], 4).slice(1)];
-  const e = ecartMin(div);
-  note(e >= ECART.rampe, `divergente ${divergente[0]}, 7 classes : écart ${e.toFixed(1)}`);
+  for (const [n, a, b] of [divergente, ...autresDivergentes]) {
+    const e = ecartMin([...rampe(a, 4), ...rampe(b, 4).slice(1)]);
+    note(e >= ECART.rampe, `divergente ${n}, 7 classes : écart ${e.toFixed(1)}`);
+  }
   for (const [n, c] of [['Terroir', qualitative], ...autresQualitatives]) {
     const q = ecartMin(c);
     note(q >= ECART.qualitative, `qualitative ${n}, 8 classes : écart ${q.toFixed(1)}`);

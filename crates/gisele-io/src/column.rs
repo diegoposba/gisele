@@ -253,6 +253,15 @@ impl ColumnValues {
         &self.distinct[self.code(feature)]
     }
 
+    /// Nombre de chaque entité. `NaN` : elle n'en a pas.
+    pub fn numbers(&self) -> Vec<f64> {
+        let distinct = self.distinct.iter();
+        let distinct: Vec<_> = distinct.map(|v| number(v).unwrap_or(f64::NAN)).collect();
+        (self.codes.iter())
+            .map(|code| distinct[*code as usize])
+            .collect()
+    }
+
     /// Rangs des valeurs différentes, dans l'ordre. Un texte qui n'est fait que de chiffres se
     /// range comme un nombre si toute la colonne est ainsi : 9 passe avant 10.
     fn sorted(&self) -> &[u32] {

@@ -161,8 +161,13 @@ function couleurs(d) {
 }
 
 function cartographie(d) {
-  const { sequentielles, divergente, qualitative, autresQualitatives = [] } = d.carto;
-  const div = [...rampe(divergente[1], 4), ...rampe(divergente[2], 4).slice(1)];
+  const {
+    sequentielles,
+    divergente,
+    autresDivergentes = [],
+    qualitative,
+    autresQualitatives = [],
+  } = d.carto;
   const NOMS = {
     normale: 'Vision normale',
     deutan: 'Deutéranopie',
@@ -171,7 +176,12 @@ function cartographie(d) {
   };
   const bandes = [
     ...sequentielles.map(([n, c]) => ['Séquentielle', n, rampe(c, 6), true]),
-    ['Divergente', divergente[0], div, false],
+    ...[divergente, ...autresDivergentes].map(([n, a, b]) => [
+      'Divergente',
+      n,
+      [...rampe(a, 4), ...rampe(b, 4).slice(1)],
+      false,
+    ]),
     ...[['Terroir', qualitative], ...autresQualitatives].map(([n, c]) => [
       'Catégories',
       n,

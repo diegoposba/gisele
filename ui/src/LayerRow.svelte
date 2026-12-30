@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { shownCategories } from './categories';
   import EyeButton from './EyeButton.svelte';
   import { addsToSelection } from './keys';
   import { describeLayer, isLost, isTable, type Layer, type LayerGroup } from './layers';
+  import { paintOf, shownLegend } from './legend';
   import Legend from './Legend.svelte';
   import NameField from './NameField.svelte';
   import OpacityField from './OpacityField.svelte';
@@ -51,18 +51,7 @@
   const flat = $derived(isTable(layer));
   const concealed = $derived(!flat && (!layer.visible || group?.visible === false));
   const detail = $derived(describeLayer(layer));
-  const categories = $derived(shownCategories(layer));
-  /** Une couleur, ou celles de ses premières catégories en bandes égales. */
-  const paint = $derived.by(() => {
-    const shown = categories?.first.filter(({ hidden }) => !hidden) ?? [];
-    if (!shown.length) return `rgb(${layer.style.color.join(' ')})`;
-    const bands = shown.map(({ color }, i) => {
-      const [from, to] = [i, i + 1].map((rank) => `${(100 * rank) / shown.length}%`);
-      return `rgb(${color.join(' ')}) ${from} ${to}`;
-    });
-    // Un disque se partage mieux en parts qu'en bandes.
-    return `${layer.kind === 'points' ? 'conic' : 'linear'}-gradient(${bands.join(', ')})`;
-  });
+  const legend = $derived(shownLegend(layer));
 
   function contextmenu(event: MouseEvent) {
     // Dans le champ de saisie, le menu du système reste utile pour coller.
@@ -78,8 +67,8 @@
   oncontextmenu={contextmenu}
 >
   <button
-    class={['stratum', layer.kind ?? 'table', { bands: categories }]}
-    style:--layer={paint}
+    class={['stratum', layer.kind ?? 'table', { bands: legend }]}
+    style:--layer={paintOf(layer)}
     aria-label={flat ? m.table_open({ name: layer.name }) : m.style_open({ name: layer.name })}
     title={flat ? m.tool_table() : m.layer_style()}
     onclick={(event) => (addsToSelection(event) ? onselect(true) : onstyle())}
@@ -107,7 +96,7 @@
     <EyeButton id={layer.id} visible={layer.visible} />
     {#if active}<OpacityField {layer} />{/if}
   {/if}
-  {#if categories}<Legend {layer} {categories} {selected} {onstyle} />{/if}
+  {#if legend}<Legend {layer} {legend} {selected} {onstyle} />{/if}
   {@render children()}
 </li>
 

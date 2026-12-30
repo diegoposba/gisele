@@ -1,0 +1,126 @@
+// Légende d'une couche, quelle que soit sa représentation : types proposés, aspect d'une ligne, et ce
+// qui se règle pour toutes.
+import { invoke } from '@tauri-apps/api/core';
+import type { Categories } from './categories';
+import { ends, measureName, type Choropleth } from './choropleth';
+import { shaded, type Rgb } from './color';
+import type { Layer } from './layers';
+import { m } from './paraglide/messages.js';
+
+/** Types de représentation. Mêmes noms que `Look`, dans src-tauri/src/legend.rs. */
+export type Look = 'simple' | 'categories' | 'choropleth';
+
+/** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. */
+export type Entry = {
+  name?: string | null;
+  color: Rgb;
+  outline?: Rgb | null;
+  hidden?: boolean;
+};
+
+/** Mêmes champs que `Legend`, dans src-tauri/src/legend.rs. */
+export type LegendStyle = {
+  /** `null` : le nom du champ. */
+  title: string | null;
+  palette: string;
+  reversed: boolean;
+  /** Entités sans valeur. */
+  empty: Entry;
+  /** Le même contour, `outline`, pour toutes les entités. */
+  sameOutline: boolean;
+  outline: Rgb;
+};
+
+/** Une ligne de la légende. */
+export type Line = {
+  /** Celui d'une valeur ou d'une classe. `null` : « Sans valeur », toujours à la fin. */
+  rank: number | null;
+  entry: Entry;
+  /** Son nom, tant que l'utilisateur n'en écrit pas un autre. */
+  usual: string;
+};
+
+/** Types de représentation d'une couche. Sans `look` : prévu, pas encore fait (docs/M3.md). */
+export function looksFor(kind: Layer['kind']): { text: string; look?: Look }[] {
+  return [
+    { text: m.look_simple(), look: 'simple' },
+    { text: m.look_categories(), look: 'categories' },
+    { text: m.look_choropleth(), look: 'choropleth' },
+    ...(kind === 'mixed' ? [] : [{ text: m.look_size() }]),
+    ...(kind === 'points' ? [{ text: m.look_heatmap() }, { text: m.look_h3() }] : []),
+  ];
+}
+
+/** Réglages du type choisi. `null` : la couche n'a qu'un aspect, ou son champ reste à choisir. */
+export function legendOf({ look, categories, choropleth }: Layer): Categories | Choropleth | null {
+  if (look === 'categories') return categories;
+  return look === 'choropleth' ? choropleth : null;
+}
+
+/** Légende que la couche montre. `null` aussi si son champ n'existe plus. */
+export function shownLegend(layer: Layer): Categories | Choropleth | null {
+  const { found } = (layer.look === 'choropleth' ? layer.grading : layer.sorting) ?? {};
+  return found === false ? null : legendOf(layer);
+}
+
+/** Son titre, tant que l'utilisateur n'en écrit pas un autre. */
+export function usualTitle(legend: Categories | Choropleth): string {
+  return 'limits' in legend ? measureName(legend) : legend.field;
+}
+
+/** La ligne « Sans valeur ». Aucune si toutes les entités en ont une. */
+export function emptyLine(layer: Layer): Line | null {
+  const legend = legendOf(layer);
+  const { empty } = (layer.look === 'choropleth' ? layer.grading : layer.sorting) ?? {};
+  if (!legend || !empty) return null;
+  return { rank: null, entry: legend.empty, usual: m.category_empty() };
+}
+
+/** Contour d'une ligne sur la carte. Mêmes règles que `Legend::tint`, dans Rust. */
+export function outlineOf(entry: Entry, { sameOutline, outline }: LegendStyle): Rgb {
+  return sameOutline ? outline : (entry.outline ?? shaded(entry.color));
+}
+
+/** Ce que l'on voit de la couche, en CSS : sa couleur, ou celles de sa légende. */
+export function paintOf(layer: Layer): string {
+  const legend = shownLegend(layer);
+  // Un disque se partage mieux en parts qu'en bandes.
+  const shape = layer.kind === 'points' ? 'conic-gradient(' : 'linear-gradient(';
+  const css = (color: Rgb) => `rgb(${color.join(' ')})`;
+  if (legend && 'limits' in legend && legend.method === 'continuous') {
+    return `${shape}${ends(legend).map(css).join(', ')})`;
+  }
+  const entries = !legend ? [] : 'limits' in legend ? legend.items : legend.first;
+  const shown = entries.filter(({ hidden }) => !hidden);
+  if (!shown.length) return css(layer.style.color);
+  const bands = shown.map(({ color }, i) => {
+    const [from, to] = [i, i + 1].map((rank) => `${(100 * rank) / shown.length}%`);
+    return `${css(color)} ${from} ${to}`;
+  });
+  return `${shape}${bands.join(', ')})`;
+}
+
+export function setLook(id: number, look: Look) {
+  void invoke('set_look', { id, look });
+}
+
+export function readFields(id: number): Promise<{ name: string; numeric: boolean }[]> {
+  return invoke('layer_fields', { id });
+}
+
+export function setEntry(id: number, rank: number | null, { name, color, outline, hidden }: Entry) {
+  const entry = { name, color, outline, hidden: hidden ?? false };
+  void invoke('set_entry', { id, rank, entry });
+}
+
+export function setLegendTitle(id: number, title: string | null) {
+  void invoke('set_legend_title', { id, title });
+}
+
+export function setPalette(id: number, palette: string, reversed: boolean) {
+  void invoke('set_palette', { id, palette, reversed });
+}
+
+export function setLegendOutline(id: number, same: boolean, color: Rgb) {
+  void invoke('set_legend_outline', { id, same, color });
+}

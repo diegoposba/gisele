@@ -2,12 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod categories;
+mod choropleth;
 mod csv;
 mod filters;
 mod groups;
 mod history;
 mod joins;
 mod layers;
+mod legend;
 mod map_view;
 mod measure;
 mod points;
@@ -18,7 +20,8 @@ mod table;
 
 use std::path::PathBuf;
 
-use categories::{Entry, Look, Page};
+use categories::Page;
+use choropleth::{Measure, Plan};
 use csv::Preview;
 use filters::Refusal;
 use gisele_core::AppInfo;
@@ -28,6 +31,7 @@ use gisele_core::style::LayerStyle;
 use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule};
 use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
+use legend::{Entry, Look};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
 use selection::{Hit, Picked};
@@ -198,16 +202,35 @@ fn category_page(
     Ok(categories.ok_or("content")?.page(search, skip, count))
 }
 
-/// Change l'aspect d'une catégorie. `rank` : celui de sa valeur. `None` : les entités sans valeur.
+/// Donne à une couche une couleur d'après un nombre, ou un code d'erreur.
+#[tauri::command(async)]
+fn grade_by(id: u32, measure: Measure, app: AppHandle) -> Result<(), &'static str> {
+    app.state::<Layers>().measure(&app, id, measure)
+}
+
+/// Change la méthode d'une choroplèthe, ou ses réglages.
+#[tauri::command(async)]
+fn set_classes(id: u32, plan: Plan, app: AppHandle) -> Result<(), &'static str> {
+    app.state::<Layers>().plan(&app, id, plan)
+}
+
+/// `limits` : entre les classes, ou les bouts d'un dégradé.
 #[tauri::command]
-fn set_category(
+fn set_limits(id: u32, limits: Vec<f64>, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_limits(&app, id, limits);
+}
+
+/// Change une ligne de la légende. `rank` : celui de sa valeur ou de sa classe. `None` : les entités
+/// sans valeur.
+#[tauri::command]
+fn set_entry(
     id: u32,
     rank: Option<u32>,
     entry: Entry,
     app: AppHandle,
     layers: tauri::State<'_, Layers>,
 ) {
-    layers.set_category(&app, id, rank, entry);
+    layers.set_entry(&app, id, rank, entry);
 }
 
 /// `from`, `to` : places dans la légende.
@@ -243,9 +266,9 @@ fn set_palette(
     layers.set_palette(&app, id, palette, reversed);
 }
 
-/// `same` : un seul contour, `color`, pour toutes les catégories.
+/// `same` : un seul contour, `color`, pour toute la légende.
 #[tauri::command]
-fn set_category_outline(
+fn set_legend_outline(
     id: u32,
     same: bool,
     color: [u8; 3],
@@ -787,10 +810,13 @@ fn main() {
             layer_fields,
             sort_by,
             category_page,
-            set_category,
+            grade_by,
+            set_classes,
+            set_limits,
+            set_entry,
             move_category,
             set_legend_title,
-            set_category_outline,
+            set_legend_outline,
             set_palette,
             move_layer,
             move_group,

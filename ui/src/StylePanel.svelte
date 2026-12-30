@@ -3,10 +3,11 @@
   // réglage.
   import { untrack } from 'svelte';
   import CategoriesPanel from './CategoriesPanel.svelte';
-  import { looksFor, setCategoryOutline, setLook } from './categories';
+  import ChoroplethPanel from './ChoroplethPanel.svelte';
   import type { Rgb } from './color';
   import ColorField from './ColorField.svelte';
   import { formatPercent, formatSize, type Layer } from './layers';
+  import { legendOf, looksFor, setLegendOutline, setLook } from './legend';
   import MenuField from './MenuField.svelte';
   import { m } from './paraglide/messages.js';
   import RangeField from './RangeField.svelte';
@@ -27,19 +28,18 @@
     void edition;
     return untrack(() => layer.style);
   });
-  /** Contour commun à toutes les catégories, pour la même raison. */
+  const legend = $derived(legendOf(layer));
+  const same = $derived(legend?.sameOutline ?? false);
+  /** Contour commun à toute la légende, pour la même raison. */
   let outline = $derived.by(() => {
-    void [edition, layer.categories?.sameOutline];
-    return untrack(() => layer.categories?.outline);
+    void [edition, same, layer.look];
+    return untrack(() => legend?.outline);
   });
   /** Couleur dont le choix est déplié. */
   let open = $state<ColorKey | null>(null);
-  const simple = $derived(layer.look === 'simple');
   const looks = $derived(looksFor(layer.kind));
   // Sans champ choisi, il n'y a pas encore de contours à accorder.
-  const sections = $derived(
-    simple || !layer.categories ? sectionsFor(layer.kind) : sharedSections(layer.kind),
-  );
+  const sections = $derived(legend ? sharedSections(layer.kind) : sectionsFor(layer.kind));
 
   function set(change: Partial<LayerStyle>) {
     style = { ...style, ...change };
@@ -64,17 +64,21 @@
 <div class="look">
   <MenuField
     label={m.look_label()}
-    read={() =>
-      looks.map(({ text, look }) => ({
-        text,
-        soon: !look,
-        checked: look && look === layer.look,
-        run: look && (() => setLook(layer.id, look)),
-      }))}
+    read={() => [
+      {
+        items: looks.map(({ text, look }) => ({
+          text,
+          soon: !look,
+          checked: look && look === layer.look,
+          run: look && (() => setLook(layer.id, look)),
+        })),
+      },
+    ]}
   >
     <span>{looks.find(({ look }) => look === layer.look)?.text}</span>
   </MenuField>
-  {#if !simple}<CategoriesPanel {layer} />{/if}
+  {#if layer.look === 'categories'}<CategoriesPanel {layer} />{/if}
+  {#if layer.look === 'choropleth'}<ChoroplethPanel {layer} />{/if}
 </div>
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>
@@ -92,13 +96,11 @@
           onmatch={(outlineMatched) => set({ outline: colorOf('outline'), outlineMatched })}
         />
       {:else if field.type === 'shared' && outline}
-        {const same = $derived(layer.categories?.sameOutline ?? false)}
         <label class="same">
           <input
             type="checkbox"
             checked={same}
-            onchange={(event) =>
-              setCategoryOutline(layer.id, event.currentTarget.checked, outline!)}
+            onchange={(event) => setLegendOutline(layer.id, event.currentTarget.checked, outline!)}
           />
           {field.text}
         </label>
@@ -111,7 +113,7 @@
             ontoggle={() => toggle('outline')}
             oncolor={(color) => {
               outline = color;
-              setCategoryOutline(layer.id, true, color);
+              setLegendOutline(layer.id, true, color);
             }}
           />
         {/if}
@@ -149,7 +151,7 @@
 
   .look,
   section {
-    --nom-largeur: 62px;
+    --nom-largeur: 70px;
   }
 
   .look {

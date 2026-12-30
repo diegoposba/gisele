@@ -58,8 +58,8 @@ impl PartialEq for Basis {
 pub enum Late<'a> {
     /// Les attributs de cette couche ne suivent plus ses tableaux.
     Join(&'a LayerInfo),
-    /// Ses entités ne sont pas rangées dans ses catégories.
-    Sorting(&'a LayerInfo),
+    /// Ses entités ne sont pas rangées dans ses catégories ou ses classes.
+    Shading(&'a LayerInfo),
     /// La table ou la carte ne suit plus ses filtres.
     Sieve(&'a LayerInfo),
 }
@@ -108,9 +108,9 @@ impl LayerList {
         let mut apart = apart.into_iter();
         let join = apart.find(|layer| layer.joins.iter().all(settled));
         join.map(Late::Join).or_else(|| {
-            let unsorted = joined.iter().find(|layer| layer.is_unsorted());
+            let unsorted = joined.iter().find(|layer| layer.is_unshaded());
             let behind = || joined.iter().find(|layer| layer.is_behind());
-            (unsorted.map(|layer| Late::Sorting(layer)))
+            (unsorted.map(|layer| Late::Shading(layer)))
                 .or_else(|| behind().map(|layer| Late::Sieve(layer)))
         })
     }
@@ -181,10 +181,8 @@ impl LayerInfo {
         let stays = |column: &str| gone.iter().all(|(_, added)| added.name != column);
         let filters = &mut self.sieve.filters;
         filters.retain(|filter| stays(&filter.column));
-        let field = self.categories.as_ref().map(|c| &c.field);
-        if field.is_some_and(|field| !stays(field)) {
-            self.forget_categories();
-        }
+        let names: Vec<_> = gone.iter().map(|(_, added)| added.name.clone()).collect();
+        self.forget_fields(|field| !names.iter().any(|name| name == field));
     }
 
     /// Elle partage les attributs de l'autre, qu'elles aient ou non suivi leurs tableaux.
@@ -387,18 +385,17 @@ pub mod tests {
                     list.layers[rank].basis = basis;
                     None
                 }
-                Some(Late::Sorting(layer)) => {
-                    let categories = layer.shown_categories().unwrap();
-                    let sorting = columns.sorting(categories, &layer.attributes, layer.features);
+                Some(Late::Shading(layer)) => {
+                    let shading = columns.shading(layer, layer.facts()).unwrap().unwrap();
                     let rank = list.rank(layer.id).unwrap();
-                    list.layers[rank].sorted_by(&Arc::new(sorting.unwrap()));
+                    list.layers[rank].shaded_by(&shading);
                     None
                 }
                 Some(Late::Sieve(layer)) => {
                     let (attributes, features) = (&layer.attributes, layer.features);
                     let kept = columns.sift(attributes, features, &layer.sieve, lost);
                     let kept = kept.unwrap();
-                    let shown = columns.hide(attributes, features, &kept, layer.hidden());
+                    let shown = columns.hide(layer.facts(), &kept, layer.hidden());
                     Some((list.rank(layer.id).unwrap(), kept, shown.unwrap()))
                 }
             };

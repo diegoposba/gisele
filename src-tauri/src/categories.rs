@@ -4,76 +4,20 @@
 //! Un champ peut avoir des milliers de valeurs. L'interface n'en reçoit que les premières avec la
 //! couche, et demande les autres à mesure qu'elle les montre.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 
-use gisele_core::layer::GeometryKind;
-use gisele_core::style::shaded;
 use gisele_io::{Attributes, ColumnValues, Filter, Rule, Value, firsts, fold, found, starts_with};
-use gisele_render::{Classes, Tint};
+use gisele_render::Classes;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::filters::Columns;
-use crate::layers::{LayerInfo, LayerList, LayerState};
+use crate::filters::{Columns, Facts};
+use crate::layers::{LayerInfo, LayerList};
+use crate::legend::{Entry, Legend, Look, colors, first_palette};
 
 /// Valeurs que l'interface reçoit avec la couche.
 const FIRST: usize = 8;
-/// Contour commun aux polygones, si on en demande un : il ne rappelle aucune des couleurs.
-const NEUTRAL: [u8; 3] = [0x4d, 0x49, 0x43];
-
-/// Façon de représenter une couche.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Look {
-    /// Le même aspect pour toutes les entités.
-    #[default]
-    Simple,
-    Categories,
-}
-
-impl Look {
-    pub fn is_simple(&self) -> bool {
-        *self == Self::Simple
-    }
-}
-
-/// Aspect d'une catégorie.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Entry {
-    /// Écrit par l'utilisateur. `None` : la valeur elle-même.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub color: [u8; 3],
-    /// Contour des polygones et des points. `None` : assorti à la couleur.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outline: Option<[u8; 3]>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub hidden: bool,
-}
-
-impl Entry {
-    fn new(color: [u8; 3]) -> Self {
-        Self {
-            name: None,
-            color,
-            outline: None,
-            hidden: false,
-        }
-    }
-
-    /// Un nom fait d'espaces n'en est pas un.
-    fn settled(mut self) -> Self {
-        self.name = settled(self.name);
-        self
-    }
-}
-
-fn settled(name: Option<String>) -> Option<String> {
-    let name = name?.trim().to_owned();
-    (!name.is_empty()).then_some(name)
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Category {
@@ -168,25 +112,9 @@ impl Items {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Categories {
     pub field: String,
-    /// Titre de la légende. `None` : le nom du champ.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// Voir `design/palettes.json`.
-    pub palette: String,
-    #[serde(default)]
-    pub reversed: bool,
+    #[serde(flatten)]
+    pub legend: Legend,
     pub items: Items,
-    /// Entités sans valeur.
-    pub empty: Entry,
-    /// Toutes les entités ont le même contour, `outline`, au lieu du leur.
-    #[serde(default)]
-    pub same_outline: bool,
-    #[serde(default = "neutral")]
-    pub outline: [u8; 3],
-}
-
-fn neutral() -> [u8; 3] {
-    NEUTRAL
 }
 
 /// Une ligne de la légende, telle que l'interface la reçoit.
@@ -226,96 +154,47 @@ pub fn brief<S: Serializer>(
     }
     let brief = categories.as_ref().map(|categories| Brief {
         field: &categories.field,
-        title: categories.title.as_deref(),
-        palette: &categories.palette,
-        reversed: categories.reversed,
+        title: categories.legend.title.as_deref(),
+        palette: &categories.legend.palette,
+        reversed: categories.legend.reversed,
         first: (categories.items.order.iter().take(FIRST))
             .map(|rank| categories.items.row(*rank))
             .collect(),
         count: categories.items.len(),
         turn: categories.items.turn,
-        empty: &categories.empty,
-        same_outline: categories.same_outline,
-        outline: categories.outline,
+        empty: &categories.legend.empty,
+        same_outline: categories.legend.same_outline,
+        outline: categories.legend.outline,
     });
     brief.serialize(serializer)
 }
 
-#[derive(Deserialize)]
-struct Palettes {
-    categories: Vec<Palette>,
-    empty: String,
-}
-
-#[derive(Deserialize)]
-struct Palette {
-    id: String,
-    colors: Vec<String>,
-}
-
-/// Palettes de `design/source/directions.mjs`, que l'interface lit aussi.
-fn palettes() -> &'static Palettes {
-    static PALETTES: OnceLock<Palettes> = OnceLock::new();
-    PALETTES.get_or_init(|| {
-        let text = include_str!("../../design/palettes.json");
-        serde_json::from_str(text).expect("fichier écrit par design/source/tokens.mjs")
-    })
-}
-
-/// Couleurs qui suivent celles de chaque palette, pour un champ qui a beaucoup de valeurs. Toutes
-/// différentes.
-fn sequels() -> &'static HashMap<String, Vec<[u8; 3]>> {
-    static SEQUELS: OnceLock<HashMap<String, Vec<[u8; 3]>>> = OnceLock::new();
-    SEQUELS.get_or_init(|| {
-        let text = include_str!("../../design/suites.json");
-        let codes: HashMap<String, Vec<String>> =
-            serde_json::from_str(text).expect("fichier écrit par design/source/tokens.mjs");
-        let read = |codes: Vec<String>| codes.iter().map(|code| rgb(code)).collect();
-        (codes.into_iter().map(|(id, codes)| (id, read(codes)))).collect()
-    })
-}
-
-/// Lit « #d59530 ».
-fn rgb(code: &str) -> [u8; 3] {
-    let code = u32::from_str_radix(code.trim_start_matches('#'), 16).unwrap_or_default();
-    let [_, color @ ..] = code.to_be_bytes();
-    color
-}
-
-/// Couleurs d'une palette, puis leur suite. Un nom inconnu, dans un projet retouché, donne la
-/// première. Inverser ne change que l'ordre des couleurs que montre la palette.
-fn colors(palette: &str, reversed: bool) -> Vec<[u8; 3]> {
-    let all = &palettes().categories;
-    let found = all.iter().find(|one| one.id == palette).unwrap_or(&all[0]);
-    let mut colors: Vec<_> = found.colors.iter().map(|code| rgb(code)).collect();
-    if reversed {
-        colors.reverse();
-    }
-    colors.extend(sequels().get(&found.id).into_iter().flatten());
-    colors
-}
-
 impl Categories {
-    /// `ring` : contour des points de la couche.
-    fn new(field: &str, kind: Option<GeometryKind>, ring: [u8; 3]) -> Self {
+    fn new(field: &str, legend: Legend) -> Self {
         Self {
             field: field.to_owned(),
-            title: None,
-            palette: palettes().categories[0].id.clone(),
-            reversed: false,
+            legend,
             items: Vec::new().into(),
-            empty: Entry::new(rgb(&palettes().empty)),
-            same_outline: false,
-            outline: match kind {
-                Some(GeometryKind::Points) => ring,
-                _ => NEUTRAL,
-            },
+        }
+    }
+
+    pub fn set_palette(&mut self, palette: String, reversed: bool) {
+        (self.legend.palette, self.legend.reversed) = (palette, reversed);
+        self.paint();
+    }
+
+    /// Ligne de la légende. `rank` : celui d'une valeur. `None` : « Sans valeur ».
+    pub fn entry(&mut self, rank: Option<u32>) -> Option<&mut Entry> {
+        match rank {
+            Some(rank) if rank as usize >= self.items.len() => None,
+            Some(rank) => self.items.entries_mut().get_mut(rank as usize),
+            None => Some(&mut self.legend.empty),
         }
     }
 
     /// Redonne à chaque valeur sa couleur dans la palette, qui recommence si elle n'y suffit pas.
     fn paint(&mut self) {
-        let colors = colors(&self.palette, self.reversed);
+        let colors = colors(&self.legend.palette, self.legend.reversed);
         let entries = self.items.entries_mut().iter_mut();
         for (entry, color) in entries.zip(colors.iter().cycle()) {
             entry.color = *color;
@@ -330,7 +209,7 @@ impl Categories {
         if count == known {
             return;
         }
-        let colors = colors(&self.palette, self.reversed);
+        let colors = colors(&self.legend.palette, self.legend.reversed);
         let next = colors.iter().cycle().skip(known % colors.len());
         let next = next.take(count - known).map(|color| Entry::new(*color));
         self.items.entries_mut().extend(next);
@@ -339,15 +218,14 @@ impl Categories {
 
     /// Écarte ce qui n'a pas de sens, dans un projet retouché.
     pub fn settled(mut self) -> Self {
-        self.title = settled(self.title);
-        self.empty = self.empty.settled();
+        self.legend = self.legend.settled();
         self
     }
 
     /// Ce que cachent les catégories cachées, écrit comme un filtre. `None` : rien.
-    fn hidden(&self) -> Option<Filter> {
+    pub fn hidden(&self) -> Option<Filter> {
         let entries = self.items.values.iter().zip(self.items.entries.iter());
-        let entries = entries.chain([(&Value::Empty, &self.empty)]);
+        let entries = entries.chain([(&Value::Empty, &self.legend.empty)]);
         let hidden = entries.filter(|(_, entry)| entry.hidden);
         let values: Vec<_> = hidden.map(|(value, _)| value.clone()).collect();
         (!values.is_empty()).then(|| Filter {
@@ -359,23 +237,12 @@ impl Categories {
         })
     }
 
-    fn show_all(&mut self) {
+    pub fn show_all(&mut self) {
         if self.items.entries.iter().any(|entry| entry.hidden) {
             let entries = self.items.entries_mut().iter_mut();
             entries.for_each(|entry| entry.hidden = false);
         }
-        self.empty.hidden = false;
-    }
-
-    fn tint(&self, entry: &Entry) -> Tint {
-        Tint {
-            fill: entry.color,
-            outline: match entry.outline {
-                _ if self.same_outline => self.outline,
-                Some(own) => own,
-                None => shaded(entry.color),
-            },
-        }
+        self.legend.empty.hidden = false;
     }
 
     /// Lignes de la légende dont la valeur ou le nom contient `search`.
@@ -415,7 +282,7 @@ pub struct Sorting {
 impl Serialize for Sorting {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sorting = serializer.serialize_struct("Sorting", 2)?;
-        sorting.serialize_field("found", &self.is_found())?;
+        sorting.serialize_field("found", &self.lost().is_none())?;
         sorting.serialize_field("empty", &self.empty)?;
         sorting.end()
     }
@@ -446,9 +313,9 @@ impl Sorting {
         }
     }
 
-    /// Le champ existe.
-    pub fn is_found(&self) -> bool {
-        self.of.is_some()
+    /// Champ qui n'existe pas, ou plus.
+    pub fn lost(&self) -> Option<&str> {
+        self.of.is_none().then_some(&self.field)
     }
 
     /// Les valeurs sont celles des catégories, une par une.
@@ -459,22 +326,16 @@ impl Sorting {
     }
 
     fn classes(&self, categories: &Categories) -> Option<Classes> {
-        let entries = categories.items.entries.iter().chain([&categories.empty]);
+        let entries = categories
+            .items
+            .entries
+            .iter()
+            .chain([&categories.legend.empty]);
         Some(Classes {
             of: self.of.clone()?,
-            tints: Arc::new(entries.map(|entry| categories.tint(entry)).collect()),
+            tints: Arc::new(entries.map(|entry| categories.legend.tint(entry)).collect()),
         })
     }
-}
-
-/// Ce que la carte doit savoir des couleurs d'une couche.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Paint {
-    /// Celle de son style.
-    Plain,
-    Classes(Classes),
-    /// On les calcule : elle garde celles qu'elle a.
-    Awaited,
 }
 
 impl LayerInfo {
@@ -482,11 +343,6 @@ impl LayerInfo {
     pub fn shown_categories(&self) -> Option<&Categories> {
         let shown = self.categories.as_ref();
         shown.filter(|_| self.look == Look::Categories)
-    }
-
-    /// Ce que ses catégories cachées retirent de la carte. La table garde ces entités.
-    pub fn hidden(&self) -> Option<Filter> {
-        self.shown_categories()?.hidden()
     }
 
     /// Ce classement est bien celui de ses catégories, d'après ses attributs actuels.
@@ -510,91 +366,30 @@ impl LayerInfo {
         }
     }
 
-    /// Ses entités attendent d'être rangées.
-    pub fn is_unsorted(&self) -> bool {
-        let sorted = self.sorting.as_ref().is_some_and(|s| self.suits(s));
-        let ready = self.state == LayerState::Ready && self.is_drawn();
-        ready && self.shown_categories().is_some() && !sorted
+    /// Son classement est celui de ses catégories.
+    pub fn is_sorted(&self) -> bool {
+        self.sorting.as_ref().is_some_and(|s| self.suits(s))
     }
 
-    pub fn paint(&self) -> Paint {
-        let Some(categories) = self.shown_categories() else {
-            return Paint::Plain;
-        };
-        match &self.sorting {
-            Some(sorting) if sorting.suits(categories) => sorting
-                .classes(categories)
-                .map_or(Paint::Plain, Paint::Classes),
-            _ => Paint::Awaited,
-        }
-    }
-
-    /// Montre de nouveau toutes ses catégories.
-    pub fn show_categories(&mut self) {
-        if let Some(categories) = &mut self.categories {
-            categories.show_all();
-        }
-    }
-
-    pub fn forget_categories(&mut self) {
-        (self.look, self.categories, self.sorting) = (Look::Simple, None, None);
+    /// Couleurs de ses entités. `None` : son champ n'existe plus.
+    pub fn sorted(&self) -> Option<Classes> {
+        self.sorting.as_ref()?.classes(self.shown_categories()?)
     }
 }
 
 impl LayerList {
-    pub fn set_look(&mut self, id: u32, look: Look) {
-        if let Some(rank) = self.rank(id) {
-            self.layers[rank].look = look;
-        }
-    }
-
-    /// `rank` : celui d'une valeur. `None` : la ligne « Sans valeur ».
-    pub fn set_category(&mut self, id: u32, rank: Option<u32>, entry: Entry) {
-        self.with_categories(id, |categories| {
-            let known = match rank {
-                Some(rank) if rank as usize >= categories.items.len() => return,
-                Some(rank) => &mut categories.items.entries_mut()[rank as usize],
-                None => &mut categories.empty,
-            };
-            *known = entry.settled();
-        });
-    }
-
     /// Change une catégorie de place dans la légende.
     pub fn move_category(&mut self, id: u32, from: usize, to: usize) {
-        self.with_categories(id, |categories| {
-            let items = &mut categories.items;
-            if from.max(to) < items.len() {
-                items.turn = turn();
-                let order = Arc::make_mut(&mut items.order);
-                let rank = order.remove(from);
-                order.insert(to, rank);
-            }
-        });
-    }
-
-    pub fn set_legend_title(&mut self, id: u32, title: Option<String>) {
-        self.with_categories(id, |categories| categories.title = settled(title));
-    }
-
-    pub fn set_palette(&mut self, id: u32, palette: String, reversed: bool) {
-        self.with_categories(id, |categories| {
-            (categories.palette, categories.reversed) = (palette, reversed);
-            categories.paint();
-        });
-    }
-
-    /// `same` : `color` pour toutes les entités, au lieu du contour de chaque catégorie.
-    pub fn set_outline(&mut self, id: u32, same: bool, color: [u8; 3]) {
-        self.with_categories(id, |categories| {
-            (categories.same_outline, categories.outline) = (same, color);
-        });
-    }
-
-    fn with_categories(&mut self, id: u32, change: impl FnOnce(&mut Categories)) {
-        let rank = self.rank(id);
-        if let Some(categories) = rank.and_then(|rank| self.layers[rank].categories.as_mut()) {
-            change(categories);
+        let place = self.rank(id);
+        let categories = place.and_then(|place| self.layers[place].categories.as_mut());
+        let Some(items) = categories.map(|categories| &mut categories.items) else {
+            return;
+        };
+        if from.max(to) < items.len() {
+            items.turn = turn();
+            let order = Arc::make_mut(&mut items.order);
+            let rank = order.remove(from);
+            order.insert(to, rank);
         }
     }
 }
@@ -607,14 +402,13 @@ impl Columns {
         layer: &LayerInfo,
         field: &str,
     ) -> Result<(Categories, Sorting), &'static str> {
-        let mut categories = Categories::new(field, layer.kind, layer.style.ring);
-        if let Some(before) = &layer.categories {
-            categories.palette.clone_from(&before.palette);
-            categories.reversed = before.reversed;
-            (categories.same_outline, categories.outline) = (before.same_outline, before.outline);
-        }
-        let sorting = self.sorting(&categories, &layer.attributes, layer.data.features)?;
-        if !sorting.is_found() {
+        let legend = match &layer.categories {
+            Some(before) => before.legend.renewed(),
+            None => Legend::new(first_palette(), layer.kind, &layer.style),
+        };
+        let mut categories = Categories::new(field, legend);
+        let sorting = self.sorting(&categories, layer.facts())?;
+        if sorting.lost().is_some() {
             return Err("content");
         }
         categories.complete(&sorting.values);
@@ -622,14 +416,14 @@ impl Columns {
     }
 
     /// Range les entités d'une couche dans ses catégories.
-    pub fn sorting(
-        &self,
-        categories: &Categories,
-        attributes: &Arc<Attributes>,
-        count: usize,
-    ) -> Result<Sorting, &'static str> {
-        let column = self.get(attributes, count, &categories.field)?;
-        Ok(Sorting::new(categories, attributes, column.as_deref()))
+    pub fn sorting(&self, categories: &Categories, facts: Facts) -> Result<Sorting, &'static str> {
+        let count = facts.data.features;
+        let column = self.get(facts.attributes, count, &categories.field)?;
+        Ok(Sorting::new(
+            categories,
+            facts.attributes,
+            column.as_deref(),
+        ))
     }
 }
 
@@ -638,11 +432,15 @@ mod tests {
     use std::collections::HashSet;
     use std::time::Instant;
 
+    use gisele_core::style::{LayerStyle, shaded};
+    use gisele_render::Tint;
+
     use super::*;
     use crate::filters::features;
     use crate::filters::tests::towns;
     use crate::history::History;
     use crate::joins::tests::{desk, how, settle};
+    use crate::legend::{NEUTRAL, Paint, palettes, rgb};
     use crate::project::Project;
 
     /// Cinq entités, de trois communes : voir `towns`.
@@ -675,10 +473,10 @@ mod tests {
         let items = &known(list).items;
         let rank = value.map(|value| items.values.iter().position(|v| *v == value).unwrap());
         let mut entry = rank
-            .map_or(&known(list).empty, |rank| &items.entries[rank])
+            .map_or(&known(list).legend.empty, |rank| &items.entries[rank])
             .clone();
         change(&mut entry);
-        list.set_category(TOWN, rank.map(|rank| rank as u32), entry);
+        list.set_entry(TOWN, rank.map(|rank| rank as u32), entry);
     }
 
     fn tints(list: &LayerList) -> Vec<Tint> {
@@ -804,7 +602,10 @@ mod tests {
             value: text(&format!("Zone {rank}")),
             entry: Entry::new([0; 3]),
         });
-        let mut categories = Categories::new("zone", None, [0; 3]);
+        let mut categories = Categories::new(
+            "zone",
+            Legend::new("terroir", None, &LayerStyle::new([0; 3])),
+        );
         categories.items = values.collect::<Vec<_>>().into();
         categories.paint();
         let entries = &categories.items.entries;
@@ -864,7 +665,7 @@ mod tests {
         change(&mut list, Some(text("Bourges")), |entry| {
             (entry.name, entry.hidden) = (Some("  ".into()), true);
         });
-        assert_eq!(known(&list).title.as_deref(), Some("Communes"));
+        assert_eq!(known(&list).legend.title.as_deref(), Some("Communes"));
         assert_eq!(known(&list).items.entries[0].name, None);
         list.set_query(TOWN, Some("surface < 100".into()));
         follow(&columns, &mut list);
@@ -879,10 +680,13 @@ mod tests {
         assert_eq!(values(&list).len(), 4);
         let categories = known(&list);
         assert_eq!(
-            (categories.palette.as_str(), categories.reversed),
+            (
+                categories.legend.palette.as_str(),
+                categories.legend.reversed
+            ),
             ("lavis", true)
         );
-        assert_eq!(categories.title, None);
+        assert_eq!(categories.legend.title, None);
     }
 
     #[test]
@@ -910,7 +714,10 @@ mod tests {
         list.layers[0].categories.as_mut().unwrap().field = "ancien".into();
         follow(&columns, &mut list);
         assert_eq!(list.layers[0].paint(), Paint::Plain);
-        assert!(!list.layers[0].sorting.as_ref().unwrap().is_found());
+        assert_eq!(
+            list.layers[0].sorting.as_ref().unwrap().lost(),
+            Some("ancien")
+        );
         assert_eq!(values(&list).len(), 3);
     }
 

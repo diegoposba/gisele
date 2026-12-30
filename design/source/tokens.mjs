@@ -23,7 +23,14 @@ const theme = (nom) => ({
   ...Object.fromEntries(Object.entries(d.themes[nom]).map(([k, v]) => [`couleur-${k}`, oklch(v)])),
   'ombre-panneau': d.ombre[nom],
 });
-const { sequentielles, divergente, qualitative, autresQualitatives, sansValeur } = d.carto;
+const {
+  sequentielles,
+  divergente,
+  autresDivergentes,
+  qualitative,
+  autresQualitatives,
+  sansValeur,
+} = d.carto;
 const numerote = (nom, liste) =>
   Object.fromEntries(liste.map((c, i) => [`carto-${slug(nom)}-${i + 1}`, c]));
 
@@ -99,9 +106,24 @@ const categories = [['Terroir', qualitative], ...autresQualitatives].map(([nom, 
   id: slug(nom),
   colors,
 }));
+/** Couleurs d'un dégradé, à pas égaux. L'application en déduit toutes les autres : impair, pour qu'une
+ *  palette à deux teintes ait bien la sienne au milieu. */
+const PAS = 65;
+const degrades = [
+  ...sequentielles.map(([nom, cles]) => ({
+    id: slug(nom),
+    diverging: false,
+    colors: rampe(cles, PAS),
+  })),
+  ...[divergente, ...autresDivergentes].map(([nom, a, b]) => ({
+    id: slug(nom),
+    diverging: true,
+    colors: [...rampe(a, (PAS + 1) / 2), ...rampe(b, (PAS + 1) / 2).slice(1)],
+  })),
+];
 writeFileSync(
   new URL('../palettes.json', import.meta.url),
-  `${JSON.stringify({ categories, empty: sansValeur }, null, 2)}\n`,
+  `${JSON.stringify({ categories, ramps: degrades, empty: sansValeur })}\n`,
 );
 
 /** Couleurs différentes d'une palette et de sa suite. Au-delà, l'application recommence. */

@@ -1,26 +1,39 @@
 <script lang="ts">
-  // Légende d'une couche : ses catégories, en retrait sous son nom.
-  import { emptyLine, setCategory, setLegendTitle, type Categories, type Line } from './categories';
+  // Légende d'une couche : ses catégories, ses classes ou son dégradé, en retrait sous son nom.
+  import type { Categories } from './categories';
   import { CategoryLines } from './categoryLines.svelte';
-  import CategorySwatch from './CategorySwatch.svelte';
+  import { classLines, endTexts, type Choropleth } from './choropleth';
+  import EntrySwatch from './EntrySwatch.svelte';
+  import GradientBand from './GradientBand.svelte';
   import Icon from './Icon.svelte';
   import { openGroup, type Layer } from './layers';
+  import { emptyLine, setEntry, setLegendTitle, usualTitle, type Line } from './legend';
   import NameInput from './NameInput.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
 
-  type Props = { layer: Layer; categories: Categories; selected: boolean; onstyle: () => void };
-  let { layer, categories, selected, onstyle }: Props = $props();
+  type Props = {
+    layer: Layer;
+    legend: Categories | Choropleth;
+    selected: boolean;
+    onstyle: () => void;
+  };
+  let { layer, legend, selected, onstyle }: Props = $props();
 
-  /** Lignes montrées au repos. Une ou deux de plus se montrent toutes : le bouton prendrait la
+  /** Catégories montrées au repos. Une ou deux de plus se montrent toutes : le bouton prendrait la
    *  même place. */
   const FEW = 5;
 
   const read = new CategoryLines(() => layer);
-  const few = $derived(categories.count <= FEW + 1 ? FEW + 1 : FEW);
-  const lines = $derived(read.whole ? read.lines : read.lines.slice(0, few));
+  const choropleth = $derived('limits' in legend ? legend : null);
+  const count = $derived('limits' in legend ? 0 : legend.count);
+  const few = $derived(count <= FEW + 1 ? FEW + 1 : FEW);
+  const lines = $derived.by(() => {
+    if (choropleth) return layer.grading ? classLines(choropleth, layer.grading) : [];
+    return read.whole ? read.lines : read.lines.slice(0, few);
+  });
   const empty = $derived(emptyLine(layer));
-  const left = $derived(categories.count - lines.length);
+  const left = $derived(choropleth ? 0 : count - lines.length);
 </script>
 
 {#snippet row({ rank, entry, usual }: Line)}
@@ -32,19 +45,19 @@
       title={m.layer_style()}
       onclick={onstyle}
     >
-      <CategorySwatch {entry} {categories} kind={layer.kind} />
+      <EntrySwatch {entry} {legend} kind={layer.kind} />
     </button>
     <NameInput
       label={m.category_name({ name: usual })}
       name={entry.name ?? null}
       {usual}
-      onname={(name) => setCategory(layer.id, rank, { ...entry, name })}
+      onname={(name) => setEntry(layer.id, rank, { ...entry, name })}
     />
     <button
       class="eye"
       aria-label={entry.hidden ? m.category_show({ name }) : m.category_hide({ name })}
       title={entry.hidden ? m.layer_show() : m.layer_hide()}
-      onclick={() => setCategory(layer.id, rank, { ...entry, hidden: !entry.hidden })}
+      onclick={() => setEntry(layer.id, rank, { ...entry, hidden: !entry.hidden })}
     >
       <Icon name={entry.hidden ? 'oeil-barre' : 'oeil'} size={18} />
     </button>
@@ -64,17 +77,24 @@
     </button>
     <NameInput
       label={m.legend_title()}
-      name={categories.title}
-      usual={categories.field}
+      name={legend.title}
+      usual={usualTitle(legend)}
       onname={(title) => setLegendTitle(layer.id, title)}
     />
   </div>
   {#if layer.open}
+    {#if choropleth?.method === 'continuous' && layer.grading?.range}
+      <button class="gradient" title={m.layer_style()} onclick={onstyle}>
+        <GradientBand {choropleth}>
+          {#each endTexts(choropleth, layer.grading) as text, i (i)}<span>{text}</span>{/each}
+        </GradientBand>
+      </button>
+    {/if}
     {#each lines as line (line.rank)}
       {@render row(line)}
     {/each}
     {#if empty}{@render row(empty)}{/if}
-    {#if left > 0 || read.whole}
+    {#if !choropleth && (left > 0 || read.whole)}
       <div class="fold">
         {#if left > 0}
           <button onclick={() => (read.whole ? read.more() : (read.whole = true))}>
@@ -147,6 +167,13 @@
   .swatch:hover {
     outline: 1px solid var(--couleur-texte);
     outline-offset: 1px;
+  }
+
+  .gradient {
+    display: block;
+    width: 100%;
+    padding: 3px 14px 0 0;
+    text-align: inherit;
   }
 
   .hidden {
