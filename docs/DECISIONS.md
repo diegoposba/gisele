@@ -422,7 +422,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Au-delà de sept classes environ, deux classes voisines se distinguent mal d'une seule teinte. Le choix va jusqu'à vingt, comme demandé.
   - Sur des valeurs très étalées, les limites se serrent d'un côté de l'histogramme : les écrire est alors plus précis que les déplacer.
 
-## D035. Choroplèthe bivariée : deux nombres, une grille (à valider par Diego, 2026-12-30)
+## D035. Choroplèthe bivariée : deux nombres, une grille (validé par Diego, 2026-12-30)
 - **Contexte** : colorer des polygones d'après deux nombres à la fois. Diego a choisi un type à part dans le menu, « Bivarié », plutôt qu'une option des choroplèthes ; la palette du départ (Ocre et ardoise) ; une grille 3 × 3 ou 2 × 2 ; les quantiles au départ ; et une légende en losange.
 - **Décision, pour les cases** (`src-tauri/src/bivariate.rs`) :
   - Chaque nombre est classé seul, sur toutes les entités qui l'ont, avec les méthodes de D034 : ses limites sont celles d'une choroplèthe simple. La case est le croisement des deux classes.
