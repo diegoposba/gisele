@@ -440,7 +440,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Vérification** : sur 240 régions d'Europe, les mêmes effectifs par case que R (`classInt`), en 3 × 3 et en 2 × 2, pour les quantiles, Jenks et les intervalles égaux. R n'a servi qu'à obtenir ces valeurs.
 - **Mesures**, sur 690 890 parcelles, en refaisant les mêmes calculs hors de l'application : deux champs en 0,25 s environ, 0,7 s de plus la première fois si l'on divise par la surface, puis 5 ms pour ranger les entités quand une limite bouge. Toutes hachurées, elles se dessinent en 11 ms au plus en Full HD, sur une puce graphique intégrée : pas d'écart mesurable avec des couleurs unies.
 
-## D036. Taille : symboles proportionnels (premier temps, à valider par Diego)
+## D036. Taille : symboles proportionnels (taille validée par Diego ; couleur d'après un second champ à valider)
 - **Contexte** : montrer un nombre par la taille, sur des points, des lignes et des polygones. Diego a choisi un calcul proportionnel, sans classes ni taille minimale ; les cercles seuls au départ, les polygones en option ; et une légende en cercles emboîtés. L'étape se fait en deux temps : une couleur unie, puis la couleur d'après un second champ.
 - **Décision, pour les tailles** (`src-tauri/src/size.rs`) :
   - La **surface** du cercle suit la valeur : son diamètre suit la racine carrée. Pour une ligne, c'est l'épaisseur. Le contour est compris dans la taille.
@@ -451,9 +451,18 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Ordre du dessin** (`crates/gisele-core/src/circles.rs`) : du plus grand au plus petit, pour qu'aucun petit ne disparaisse. Un clic choisit le plus petit sous la souris.
 - **Vitesse** : trier toute la couche empêchait de la dessiner par morceaux, et une image demandait 250 à 440 ms vue de loin. Gisèle prépare donc d'avance, par niveaux de zoom, des listes sans les cercles que huit autres recouvrent déjà : ils ne se verraient pas.
 - **Moteur** : une taille par entité, à côté de son rang de teinte (D033). Aucune dépendance ajoutée.
-- **Vérification** : un projet de trois couches (240 régions d'Europe, des lignes, des points avec des valeurs négatives, nulles et absentes) ouvert avec le code de l'application, puis dessiné dans une image. L'application elle-même reste à essayer par Diego.
+- **Couleur d'après un second champ** : « Unie », « Catégories » ou « Choroplèthe ».
+  - Ce sont les réglages du type « Catégories » ou « Choroplèthe » de la couche, pas une copie : une choroplèthe déjà faite se retrouve sur les cercles, et une couleur changée d'un côté l'est de l'autre. Une couche a donc deux légendes en même temps, et chaque commande dit laquelle elle change.
+  - Le contour reste celui des cercles, clair au départ : il ne suit pas la légende des couleurs.
+  - Un nombre négatif garde la couleur de son entité, mais il est **vide** : il ne reste que le bord de son cercle, de 2 pixels au moins. Une ligne garde ses deux bords, et son cœur prend la couleur claire du contour. Dans la légende, les tailles sont alors grises, pour ne rappeler aucune couleur.
+  - Cacher une catégorie ou une classe ne retire que ses cercles et ses traits. La table et les polygones du fond gardent ces entités, comme pour les lignes de la taille. Sous son propre type, la même ligne cachée retire l'entité de la carte.
+  - Une entité sans taille reste grise, même si elle a une couleur.
+  - Changer de palette ou de classes n'envoie que les couleurs : les cercles ne sont ni triés ni placés de nouveau.
+- **Vérification** : un projet de trois couches (240 régions d'Europe, des lignes, des points avec des valeurs négatives, nulles et absentes) ouvert avec le code de l'application, puis dessiné dans une image. Même contrôle pour les couleurs : régions en choroplèthe, lignes et points en catégories, avec des valeurs négatives. L'application elle-même reste à essayer par Diego pour les couleurs.
 - **Mesures**, sur 690 890 parcelles, cercles de 60 pixels, en Full HD sur une puce graphique intégrée : centres en 50 à 70 ms ; préparation en 0,4 s environ, 1 s au pire ; une image en 15 à 20 ms vue d'ensemble, 5 à 10 ms de près, 72 ms au pire.
 - **Limites** :
   - De très grands cercles (150 pixels) sur une très grosse couche vue de loin restent moins fluides.
   - Très pâles (moins de 44 % d'opacité), les cercles laissent deviner ceux du dessous : tous se dessinent alors. Sur la même couche, une image vue de loin peut demander 0,1 à 0,3 s si les valeurs se ressemblent.
+  - Un cercle vide ne cache rien : dès qu'il y en a, tous les cercles se dessinent, comme quand ils sont très pâles. Sur 690 890 parcelles, une image reste à 10 ou 20 ms avec des valeurs très inégales, comme une population, mais demande 0,1 à 0,4 s vue de loin si elles se ressemblent. Sans valeur négative, la couleur ne ralentit rien.
+  - Une ligne négative très fine (2 pixels ou moins) n'a pas la place d'être creuse : son signe ne se voit pas.
   - Une entité choisie se montre toujours, à 8 pixels au moins, même si son cercle est plus petit.
