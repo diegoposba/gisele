@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import EyeButton from './EyeButton.svelte';
+  import { addsToSelection } from './keys';
   import { describeLayer, isLost, isTable, type Layer, type LayerGroup } from './layers';
   import NameField from './NameField.svelte';
   import OpacityField from './OpacityField.svelte';
@@ -10,12 +11,15 @@
     layer: Layer;
     group: LayerGroup | null;
     selected: boolean;
+    /** Celle que montrent la symbologie et la table, parmi les couches sélectionnées. */
+    active: boolean;
     renaming: boolean;
     /** La souris tient la couche, pour la changer de place. */
     held: boolean;
     /** Décalage vertical pendant un déplacement, en pixels. */
     shift: number;
-    onselect: () => void;
+    /** `more` : l'ajoute à la sélection, ou l'en retire. */
+    onselect: (more: boolean) => void;
     /** Clic sur sa couleur, ou sur la marge d'un tableau. */
     onstyle: () => void;
     /** Clic droit, ou touche Menu du clavier, à cet endroit de la fenêtre. */
@@ -30,6 +34,7 @@
     layer,
     group,
     selected,
+    active,
     renaming,
     held,
     shift,
@@ -63,7 +68,7 @@
     style:--layer="rgb({layer.style.color.join(' ')})"
     aria-label={flat ? m.table_open({ name: layer.name }) : m.style_open({ name: layer.name })}
     title={flat ? m.tool_table() : m.layer_style()}
-    onclick={onstyle}
+    onclick={(event) => (addsToSelection(event) ? onselect(true) : onstyle())}
   ></button>
   {#if renaming}
     <div class="content">
@@ -75,7 +80,7 @@
       id="layer-{layer.id}"
       class="content"
       aria-pressed={selected}
-      onclick={onselect}
+      onclick={(event) => onselect(addsToSelection(event))}
       aria-keyshortcuts="F2 Alt+ArrowUp Alt+ArrowDown"
       {onkeydown}
     >
@@ -86,7 +91,7 @@
   {/if}
   {#if !flat}
     <EyeButton id={layer.id} visible={layer.visible} />
-    {#if selected}<OpacityField {layer} />{/if}
+    {#if active}<OpacityField {layer} />{/if}
   {/if}
   {@render children()}
 </li>

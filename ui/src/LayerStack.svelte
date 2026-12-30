@@ -5,19 +5,24 @@
   import GroupRow from './GroupRow.svelte';
   import JoinedRow from './JoinedRow.svelte';
   import LayerRow from './LayerRow.svelte';
-  import { renameLayer, type LayerList } from './layers';
+  import { renameLayer, type Layer, type LayerList } from './layers';
   import { blocksFor, groupAt, linesOf, moveBlock, type Block, type Line } from './stack';
 
   type Props = {
     list: LayerList;
-    selected: number | null;
+    /** Couche active. */
+    active: number | null;
+    /** Couches sélectionnées, dont l'active. */
+    chosen: Layer[];
     /** Couche ou groupe dont on saisit le nom. */
     renaming: number | null;
+    /** `more` : l'ajoute à la sélection, ou l'en retire. */
+    onselect: (id: number, more: boolean) => void;
     /** Clic sur la couleur d'une couche. */
     onstyle: (id: number) => void;
     onmenu: (id: number, x: number, y: number) => void;
   };
-  let { list, selected = $bindable(), renaming = $bindable(), onstyle, onmenu }: Props = $props();
+  let { list, active, chosen, renaming = $bindable(), onselect, onstyle, onmenu }: Props = $props();
 
   /** En dessous, c'est un clic un peu tremblé, pas un déplacement. */
   const THRESHOLD = 4;
@@ -131,7 +136,7 @@
     if (!done || event.type !== 'pointerup') return;
     // Choisie une fois posée : son curseur d'opacité aurait décalé la liste en route.
     const { type, id } = shown[blocks[done.from].start];
-    if (type === 'layer') selected = id;
+    if (type === 'layer') onselect(id, false);
     void reorder(blocks, done.from, done.to);
   }
 
@@ -189,11 +194,12 @@
         <LayerRow
           layer={line.layer}
           group={groupAt(shown, rank)}
-          selected={line.id === selected}
+          selected={chosen.includes(line.layer)}
+          active={line.id === active}
           renaming={line.id === renaming}
           held={isHeld(rank)}
           shift={shift(rank)}
-          onselect={() => (selected = line.id)}
+          onselect={(more) => onselect(line.id, more)}
           onstyle={() => onstyle(line.id)}
           onmenu={(x, y) => onmenu(line.id, x, y)}
           onkeydown={(event) => shortcut(event, rank)}
@@ -203,9 +209,9 @@
             <JoinedRow
               {table}
               {again}
-              selected={table.id === selected}
+              selected={chosen.includes(table)}
               renaming={table.id === renaming && !again}
-              onselect={() => (selected = table.id)}
+              onselect={(more) => onselect(table.id, more)}
               onmenu={(x, y) => onmenu(table.id, x, y)}
               onrename={() => (renaming = table.id)}
               onrenamed={(name, refocus) => renamed(table.id, name, refocus)}

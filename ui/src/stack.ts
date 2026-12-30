@@ -45,6 +45,14 @@ export function linesOf({ layers, groups }: LayerList): Line[] {
   return lines;
 }
 
+/** Couches que montre le panneau, tableaux reliés compris : pas celles d'un groupe replié. */
+export function shownLayers(list: LayerList): Layer[] {
+  const shown = linesOf(list).flatMap((line) =>
+    line.type === 'layer' ? [line.layer, ...line.tables.map(({ table }) => table)] : [],
+  );
+  return [...new Set(shown)];
+}
+
 /** Groupe où se trouve une ligne, d'après celles qui l'entourent. */
 export function groupAt(lines: Line[], rank: number): LayerGroup | null {
   for (const line of lines.slice(0, rank).reverse()) {

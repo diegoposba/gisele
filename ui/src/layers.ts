@@ -104,8 +104,9 @@ export function showLayer(id: number, visible: boolean) {
 }
 
 /** Un groupe part avec ses couches. Les fichiers ne sont pas touchés : il suffit de les rouvrir. */
-export function removeLayer(id: number) {
-  void invoke('remove_layer', { id });
+/** Des couches, ou un groupe avec les siennes. Annuler les ramène d'un coup. */
+export function removeLayers(ids: number[]) {
+  void invoke('remove_layers', { ids });
 }
 
 /** Renvoie l'identifiant de la copie, ou rien si la couche vient d'être retirée. */

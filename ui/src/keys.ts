@@ -15,6 +15,11 @@ export function keyName(letter: string, shift = false): string {
 export const REDO_KEY = keyName(mac ? 'Z' : 'Y', mac);
 export const REFRESH_KEY = mac ? keyName('R') : 'F5';
 
+/** Ce clic ajoute à la sélection, ou en retire. */
+export function addsToSelection(event: MouseEvent): boolean {
+  return mac ? event.metaKey : event.ctrlKey;
+}
+
 /** Un texte en cours de saisie a sa propre histoire. */
 function isWriting({ target }: KeyboardEvent): boolean {
   if (target instanceof HTMLTextAreaElement) return true;

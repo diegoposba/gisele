@@ -216,6 +216,7 @@ mod tests {
 
     use super::*;
     use crate::filters::tests::towns;
+    use crate::joins::Junction;
     use crate::layers::tests::list;
     use crate::map_view::Basemap;
 
@@ -385,6 +386,31 @@ mod tests {
         assert_eq!(desk.go(true).unwrap().copies, [(20, 0)]);
         assert_eq!(desk.names(), ["a", "copie", "b", "c"]);
         assert!(Arc::ptr_eq(&desk.list.layers[0].data, &data));
+    }
+
+    #[test]
+    fn several_removed_layers_come_back_at_once() {
+        let mut desk = Desk::new(&["a", "tableau", "b", "c"]);
+        desk.list.layers[1].kind = None;
+        let how = Junction {
+            field: "code".into(),
+            key: "code".into(),
+            columns: None,
+        };
+        desk.act(0, None, |list| list.set_join(2, 1, Some(how)));
+        desk.act(0, None, |list| assert!(list.wrap(3, 9, "groupe".into())));
+        let before: Vec<String> = desk.names().iter().map(ToString::to_string).collect();
+        // Une couche avec son tableau, dans les deux ordres, et la seule couche d'un groupe.
+        for ids in [[2, 1, 3], [1, 3, 2]] {
+            desk.act(0, None, |list| assert_eq!(list.remove_all(&ids), ids));
+            assert_eq!(desk.names(), ["a"]);
+            assert!(desk.list.groups.is_empty());
+            desk.go(true);
+            assert_eq!(desk.names(), before);
+            let joined = desk.list.layers.iter().find(|layer| layer.id == 2).unwrap();
+            assert_eq!(joined.joins[0].table, 1);
+            assert_eq!(desk.list.groups.len(), 1);
+        }
     }
 
     #[test]

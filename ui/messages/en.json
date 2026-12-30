@@ -105,6 +105,7 @@
   "layer_duplicate": "Duplicate",
   "layer_group": "Add to a group",
   "layer_export_this": "Export…",
+  "layers_remove": "Remove the {count} layers",
   "layer_remove": "Remove the layer",
   "layer_hidden": "Hidden",
   "layer_name_label": "Layer name",

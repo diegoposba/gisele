@@ -423,11 +423,11 @@ impl Layers {
         })
     }
 
-    /// Retire de la carte une couche, ou un groupe avec ses couches. Les fichiers ne sont pas
+    /// Retire de la carte des couches, ou des groupes avec leurs couches. Les fichiers ne sont pas
     /// touchés.
-    pub fn remove(&self, app: &AppHandle, id: u32) {
+    pub fn remove(&self, app: &AppHandle, ids: &[u32]) {
         self.act(app, None, |list| {
-            for layer in list.remove(id) {
+            for layer in list.remove_all(ids) {
                 app.state::<MapView>().send(Message::RemoveLayer(layer));
             }
         });

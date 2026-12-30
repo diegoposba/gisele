@@ -38,6 +38,7 @@
   import Preferences from './Preferences.svelte';
   import { followProject, project } from './project.svelte';
   import SidePanel from './SidePanel.svelte';
+  import { shownLayers } from './stack';
   import type { CursorPlace, Orientation, RenderStats } from './stats';
   import StatusBar from './StatusBar.svelte';
   import StylePanel from './StylePanel.svelte';
@@ -85,7 +86,10 @@
   let layersOpen = $state(true);
   /** Barre de raccourcis gardée ouverte, d'une session à l'autre. */
   let shortcutsPinned = $state(localStorage.getItem(PIN_KEY) === 'oui');
+  /** Couche active : celle que montrent la symbologie et la table. */
   let selectedId = $state<number | null>(null);
+  /** Couches sélectionnées avec elle, `to`, d'un Ctrl+clic. En choisir une autre les oublie. */
+  let added = $state.raw<{ to: number | null; ids: number[] }>({ to: null, ids: [] });
   let renamingId = $state<number | null>(null);
   /** Clic droit sur une couche ou un groupe. */
   let layerClick = $state<{ id: number; x: number; y: number } | null>(null);
@@ -102,6 +106,11 @@
   let innerHeight = $state(window.innerHeight);
 
   const selected = $derived(findLayer(selectedId));
+  /** Toutes les couches sélectionnées, parmi celles que montre le panneau. */
+  const chosen = $derived.by(() => {
+    const more = added.to === selectedId ? added.ids : [];
+    return shownLayers(layerList).filter(({ id }) => id === selectedId || more.includes(id));
+  });
   const rightOpen = $derived(preferencesOpen || styleOpen);
   /** Place de la table d'attributs entre les panneaux, si elle est ouverte. */
   const tableZone = $derived(
@@ -117,6 +126,7 @@
     history: layerList.history,
     loading: layerList.loading > 0,
     selected,
+    chosen,
     is3d: stats?.is3d ?? false,
     layersOpen,
     styleOpen,
@@ -167,6 +177,15 @@
     return layerList.layers.find((layer) => layer.id === id);
   }
 
+  /** `more` : ajoute la couche à la sélection, ou l'en retire. L'active reste alors la même, tant
+      qu'elle est sélectionnée : la liste ne bouge pas sous la souris. */
+  function select(id: number, more = false) {
+    const ids = more ? chosen.map((layer) => layer.id).filter((other) => other !== id) : [];
+    if (!more || ids.length === chosen.length) ids.push(id);
+    if (selectedId === null || !ids.includes(selectedId)) selectedId = ids.at(-1) ?? null;
+    added = { to: selectedId, ids };
+  }
+
   async function duplicate(layer: Layer) {
     selectedId = (await duplicateLayer(layer)) ?? selectedId;
   }
@@ -181,7 +200,7 @@
     const layer = findLayer(id);
     if (layer && isTable(layer)) return context.openTable(layer);
     styleOpen = !styleOpen || selectedId !== id;
-    selectedId = id;
+    select(id);
   }
 
   function closeStyle() {
@@ -200,7 +219,9 @@
   }
 
   function openLayerMenu(id: number, x: number, y: number) {
-    selectedId = findLayer(id)?.id ?? selectedId;
+    const layer = findLayer(id);
+    // Sur une couche déjà sélectionnée, la sélection reste : le menu permet de la retirer entière.
+    if (layer && !chosen.includes(layer)) select(id);
     layerClick = { id, x, y };
   }
 
@@ -348,10 +369,12 @@
     <LayersPanel
       basemap={stats?.basemap ?? 'osm-original'}
       list={layerList}
-      bind:selected={selectedId}
+      active={selectedId}
+      {chosen}
       bind:renaming={renamingId}
       {styleOpen}
       ontogglestyle={context.toggleStyle}
+      onselect={select}
       onstyle={openMargin}
       onmenu={openLayerMenu}
     />

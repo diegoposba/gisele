@@ -105,6 +105,7 @@
   "layer_duplicate": "Dupliquer",
   "layer_group": "Ajouter à un groupe",
   "layer_export_this": "Exporter…",
+  "layers_remove": "Retirer les {count} couches",
   "layer_remove": "Retirer la couche",
   "layer_hidden": "Cachée",
   "layer_name_label": "Nom de la couche",
