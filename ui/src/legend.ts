@@ -7,12 +7,13 @@ import { ends, measureName, type Choropleth } from './choropleth';
 import { shaded, type Rgb } from './color';
 import type { Layer } from './layers';
 import { m } from './paraglide/messages.js';
+import { signsOf, type Size } from './size';
 
 /** Types de représentation. Mêmes noms que `Look`, dans src-tauri/src/legend.rs. */
-export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate';
+export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate' | 'size';
 
 /** Réglages d'un type de représentation, sauf `simple`. */
-export type AnyLegend = Categories | Choropleth | Bivariate;
+export type AnyLegend = Categories | Choropleth | Bivariate | Size;
 
 /** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. `hatched` :
  *  des hachures, de la couleur du contour, sur l'intérieur des polygones. */
@@ -55,7 +56,7 @@ export function looksFor(kind: Layer['kind']): { text: string; look?: Look }[] {
     ...(kind === 'polygons' || kind === 'mixed'
       ? [{ text: m.look_bivariate(), look: 'bivariate' as const }]
       : []),
-    ...(kind === 'mixed' ? [] : [{ text: m.look_size() }]),
+    { text: m.look_size(), look: 'size' },
     ...(kind === 'points' ? [{ text: m.look_heatmap() }, { text: m.look_h3() }] : []),
   ];
 }
@@ -66,10 +67,11 @@ export function legendOf({ look, ...layer }: Layer): AnyLegend | null {
 }
 
 /** Ce que Rust a trouvé en rangeant les entités. `null` : il les range encore. */
-function foundIn({ look, sorting, grading, crossing }: Layer) {
+function foundIn({ look, sorting, grading, crossing, sizing }: Layer) {
   if (look === 'categories') return sorting;
   if (look === 'choropleth') return grading;
-  return look === 'bivariate' ? crossing : null;
+  if (look === 'bivariate') return crossing;
+  return look === 'size' ? sizing : null;
 }
 
 /** Légende que la couche montre. `null` aussi si son champ n'existe plus. */
@@ -80,7 +82,7 @@ export function shownLegend(layer: Layer): AnyLegend | null {
 /** Son titre, tant que l'utilisateur n'en écrit pas un autre. */
 export function usualTitle(legend: AnyLegend): string {
   if ('axes' in legend) return legend.axes.map(axisName).join(' × ');
-  return 'limits' in legend ? measureName(legend) : legend.field;
+  return 'first' in legend ? legend.field : measureName(legend);
 }
 
 /** La ligne « Sans valeur ». Aucune si toutes les entités en ont une. */
@@ -104,7 +106,10 @@ export function paintOf(layer: Layer): string {
   if (legend && 'limits' in legend && legend.method === 'continuous') {
     return `${shape}${ends(legend).map(css).join(', ')})`;
   }
-  const entries = !legend ? [] : 'items' in legend ? legend.items : legend.first;
+  const entries =
+    legend && 'scale' in legend
+      ? signsOf(layer.sizing).map((rank) => legend.items[rank])
+      : ((legend && ('items' in legend ? legend.items : legend.first)) ?? []);
   const shown = entries.filter(({ hidden }) => !hidden);
   if (!shown.length) return css(layer.style.color);
   const bands = shown.map(({ color }, i) => {

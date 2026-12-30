@@ -253,6 +253,8 @@ pub struct Sizing {
     hidden: [bool; 3],
     /// Ou le champ qui n'existe pas, ou plus.
     numbers: Result<Arc<Numbers>, String>,
+    /// Tous sont entiers.
+    whole: bool,
     centers: Arc<Vec<Option<Position>>>,
     circles: Vec<Share>,
     widths: Arc<Vec<Share>>,
@@ -267,12 +269,14 @@ impl Serialize for Sizing {
         struct Brief {
             found: bool,
             empty: bool,
+            whole: bool,
             range: Option<[f64; 2]>,
         }
         let numbers = self.numbers.as_ref().ok();
         Brief {
             found: numbers.is_some(),
             empty: numbers.is_some_and(|n| n.spread.count() < n.values.len()),
+            whole: self.whole,
             range: numbers.and_then(|numbers| numbers.spread.range()),
         }
         .serialize(serializer)
@@ -320,6 +324,7 @@ impl Sizing {
             crs: facts.crs,
             measure: size.measure.clone(),
             hidden,
+            whole: values.iter().all(|v| v.is_nan() || v.fract() == 0.0),
             centers: match known {
                 Some(known) => known.centers.clone(),
                 None if round && !values.is_empty() => {
@@ -859,7 +864,7 @@ mod tests {
         list.layers[0].style = LayerStyle::new([1, 2, 3]);
         size(&columns, &mut list, "solde");
         let text = serde_json::to_string(&list.layers[0]).unwrap();
-        let expected = r#""size":{"field":"solde","title":null,"scale":{"largest":60.0,"widest":12.0,"opacity":75,"ringWidth":1.0},"ground":{"shown":false,"color":[244,239,228],"opacity":85,"outline":[185,176,160],"outlineWidth":0.5},"items":[{"color":[1,2,3]},{"color":[53,118,133]}],"palette":"","reversed":false,"empty":{"color":EMPTY},"sameOutline":true,"outline":[252,249,240]},"sizing":{"found":true,"empty":true,"range":[-100.0,25.0]}"#;
+        let expected = r#""size":{"field":"solde","title":null,"scale":{"largest":60.0,"widest":12.0,"opacity":75,"ringWidth":1.0},"ground":{"shown":false,"color":[244,239,228],"opacity":85,"outline":[185,176,160],"outlineWidth":0.5},"items":[{"color":[1,2,3]},{"color":[53,118,133]}],"palette":"","reversed":false,"empty":{"color":EMPTY},"sameOutline":true,"outline":[252,249,240]},"sizing":{"found":true,"empty":true,"whole":true,"range":[-100.0,25.0]}"#;
         let empty = serde_json::to_string(&known(&list).legend.empty.color).unwrap();
         assert!(text.contains(&expected.replace("EMPTY", &empty)), "{text}");
     }

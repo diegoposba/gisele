@@ -1,9 +1,10 @@
 <script lang="ts">
-  // Légende d'une couche : ses catégories, ses classes, son dégradé ou sa grille, en retrait sous son
-  // nom.
+  // Légende d'une couche : ses catégories, ses classes, son dégradé, sa grille ou ses tailles, en
+  // retrait sous son nom.
   import { axisName, hasCells, setAxisTitle } from './bivariate';
   import { CategoryLines } from './categoryLines.svelte';
   import { classLines, endTexts, measureName } from './choropleth';
+  import Circles from './Circles.svelte';
   import Diamond from './Diamond.svelte';
   import EntrySwatch from './EntrySwatch.svelte';
   import GradientBand from './GradientBand.svelte';
@@ -20,6 +21,7 @@
   import NameInput from './NameInput.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
+  import { markOf, signLines } from './size';
 
   type Props = {
     layer: Layer;
@@ -36,10 +38,12 @@
   const read = new CategoryLines(() => layer);
   const choropleth = $derived('limits' in legend ? legend : null);
   const bivariate = $derived('axes' in legend ? legend : null);
+  const size = $derived('scale' in legend ? legend : null);
   const count = $derived('count' in legend ? legend.count : 0);
   const few = $derived(count <= FEW + 1 ? FEW + 1 : FEW);
   const lines = $derived.by(() => {
     if (bivariate) return [];
+    if (size) return layer.sizing ? signLines(size, layer.sizing) : [];
     if (choropleth) return layer.grading ? classLines(choropleth, layer.grading) : [];
     return read.whole ? read.lines : read.lines.slice(0, few);
   });
@@ -56,7 +60,7 @@
       title={m.layer_style()}
       onclick={onstyle}
     >
-      <EntrySwatch {entry} {legend} kind={layer.kind} />
+      <EntrySwatch {entry} {legend} kind={size ? markOf(layer.kind) : layer.kind} />
     </button>
     <NameInput
       label={m.category_name({ name: usual })}
@@ -121,6 +125,11 @@
           {/snippet}
         </Diamond>
       </div>
+    {/if}
+    {#if size && layer.sizing?.range}
+      <button class="sizes" title={m.layer_style()} onclick={onstyle}>
+        <Circles {size} sizing={layer.sizing} kind={layer.kind} />
+      </button>
     {/if}
     {#each lines as line (line.rank)}
       {@render row(line)}
@@ -205,6 +214,12 @@
     display: block;
     width: 100%;
     padding: 3px 14px 0 0;
+    text-align: inherit;
+  }
+
+  .sizes {
+    display: block;
+    padding: 4px 14px 6px 0;
     text-align: inherit;
   }
 

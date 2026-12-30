@@ -12,6 +12,7 @@
   import MenuField from './MenuField.svelte';
   import { m } from './paraglide/messages.js';
   import RangeField from './RangeField.svelte';
+  import SizePanel from './SizePanel.svelte';
   import {
     sectionsFor,
     setLayerStyle,
@@ -40,7 +41,11 @@
   let open = $state<ColorKey | null>(null);
   const looks = $derived(looksFor(layer.kind));
   // Sans champ choisi, il n'y a pas encore de contours à accorder.
-  const sections = $derived(legend ? sharedSections(layer.kind) : sectionsFor(layer.kind));
+  // Une taille a ses propres sections.
+  const sections = $derived.by(() => {
+    if (!legend) return sectionsFor(layer.kind);
+    return layer.look === 'size' ? [] : sharedSections(layer.kind);
+  });
 
   function set(change: Partial<LayerStyle>) {
     style = { ...style, ...change };
@@ -81,6 +86,7 @@
   {#if layer.look === 'categories'}<CategoriesPanel {layer} />{/if}
   {#if layer.look === 'choropleth'}<ChoroplethPanel {layer} />{/if}
   {#if layer.look === 'bivariate'}<BivariatePanel {layer} />{/if}
+  {#if layer.look === 'size'}<SizePanel {layer} />{/if}
 </div>
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>
