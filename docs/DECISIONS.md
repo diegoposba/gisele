@@ -335,3 +335,44 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Conséquences** :
   - Le projet garde la version 1 : les filtres et la requête sont des rubriques facultatives. Une Gisèle plus ancienne ouvre le projet sans eux.
   - Une colonne où tout est différent, comme un identifiant, coûte plus cher : 1,5 s au premier tri de 690 890 parcelles, contre 0,1 s pour une contenance.
+
+## D030. Tableaux CSV (en cours, 2026-12-29)
+- **Contexte** : un CSV ne dit ni son séparateur, ni son encodage, ni le type de ses colonnes. Il n'a pas non plus de géométrie, alors que tout dans Gisèle part d'une couche.
+- **Décision** :
+  - Un tableau est une couche sans géométrie. Table, tri, filtres, requête, projet, Annuler et Rafraîchir marchent sans rien écrire de particulier. Sur sa ligne, pas d'œil, d'opacité ni de couleur : la case de la couleur est vide, et ouvre sa table. Il se trouve dans le panneau Couches et s'ouvre sans rien demander. Choix de Diego.
+  - Séparateur : celui qui coupe le plus de lignes en autant de cases que la première, parmi point-virgule, virgule, tabulation et barre.
+  - Encodage : UTF-8 si tout le fichier s'y prête, sinon Windows. MS-DOS se choisit à la main. L'UTF-16 est refusé, avec une explication.
+  - Type : une colonne est faite de nombres si toutes ses cases remplies en sont, ce qui demande de lire tout le fichier. Un code qui perdrait un caractère (`01004`, `+33…`, entier trop long pour être exact) en fait une colonne de textes. Point ou virgule décimale se décide colonne par colonne : un même fichier peut mélanger les deux.
+  - Forcée en nombres, une colonne garde telles quelles les cases qui n'en sont pas, comme « NA » ou « . », dans l'esprit de D029.
+  - Une colonne sans nom s'appelle `field_3`, d'après sa place, et disparaît si elle est aussi sans valeur. Un nom en double prend un numéro. Il faut un nom à chacune : c'est lui que retiennent les filtres et les requêtes.
+  - Les valeurs restent dans le fichier, comme pour un Shapefile (D024). Seule la place de chaque ligne est en mémoire.
+  - Le projet ne retient que ce que l'utilisateur a corrigé ; le reste est reconnu à chaque lecture, ce qui suit un fichier modifié.
+  - Bibliothèque `csv` 1.4 (MIT ou Unlicense), avec `csv-core`.
+- **Mesures**, en version finale : 0,18 s pour ouvrir 690 890 lignes (50 Mo), 0,04 s pour 150 253 lignes ; 1 ms pour 100 lignes au hasard ; 0,1 s pour une colonne, 0,4 s si toutes ses valeurs diffèrent.
+- **Conséquences** : un projet qui contient un tableau passe en version 2 du format, car une Gisèle plus ancienne ne saurait pas le lire ; elle dira qu'il vient d'une version plus récente. Les autres projets restent en version 1.
+
+## D031. Relier un tableau à une couche (2026-12-29)
+- **Contexte** : les chiffres à cartographier sont souvent dans un tableau à part. Il faut les rapprocher de la couche par un champ commun, sans modifier aucun des deux fichiers.
+- **Décision** :
+  - Rien n'est recopié : chaque entité retient seulement la place de sa ligne dans le tableau (`crates/gisele-io/src/join.rs`). Les attributs de la couche se présentent avec les colonnes du tableau à la suite ; table, tri, filtres, requête, fiche, et plus tard les cartes, les lisent sans savoir d'où elles viennent.
+  - Comparaison : majuscules et espaces autour ne comptent pas, accents et zéros si. Un nombre vaut le texte qui l'écrit. Une case vide ne se relie à rien.
+  - Plusieurs lignes pour une entité : la première est gardée, comme dans QGIS, et la fenêtre dit combien d'entités sont dans ce cas. Choix de Diego. Si le tableau est filtré, seules les lignes gardées comptent.
+  - Une colonne garde son nom, précédé de celui du fichier du tableau si la couche en a déjà une du même nom. Par défaut, toutes sont ajoutées, sauf celle qui répète le champ de la couche ; une colonne ajoutée plus tard au fichier suit alors d'elle-même.
+  - Champs proposés : ceux dont les valeurs se retrouvent d'un côté à l'autre, d'après 1 000 lignes de chaque fichier cherchées dans 30 000 lignes au plus de l'autre. Les cases vides, les valeurs qui se répètent et les paires de nombres font baisser la note, un même nom la fait monter. En dessous d'un seuil, rien n'est proposé.
+  - Le lien est vivant : il se refait, à l'écart du fil principal, quand le tableau est relu, filtré ou lu autrement (`src-tauri/src/joins.rs`). Si un des deux champs disparaît, le tableau est laissé de côté avec un message, comme un filtre dont la colonne n'existe plus.
+  - Retirer le tableau, le délier ou décocher une colonne retire aussi les filtres posés sur ces colonnes. Annuler ramène tout.
+  - Un tableau relié se montre dans la rangée de sa couche, pour que l'on voie d'où viennent ses colonnes. Demande de Diego. Il quitte donc son groupe : retirer ce groupe ne l'emporte plus. Délié, ou sa couche retirée, il reprend une rangée à cet endroit.
+  - Pas de couche reliée à une autre couche, ni de tableau relié à un tableau.
+- **Mesures**, en version finale, sur 690 890 parcelles : champs proposés en 0,2 s, bilan et jointure avec un tableau par commune en moins de 0,1 s ; avec un tableau de 690 890 lignes, 0,35 s puis 0,15 s, et 0,5 s pour lire une colonne ajoutée.
+- **Conséquences** : le projet désigne le tableau par son rang parmi les couches.
+
+## D032. Placer les lignes d'un tableau sur la carte (2026-12-29)
+- **Contexte** : beaucoup de CSV donnent un lieu par ligne, avec deux colonnes de coordonnées, mais rien n'y dit lesquelles ni dans quel système.
+- **Décision** :
+  - Un tableau placé reste la même couche, lue autrement (`CsvSettings.points`, dans `crates/gisele-io/src/points.rs`) : filtres, requête, table, F5, projet et Annuler suivent sans code à part. Le fichier n'est pas modifié. « Revenir au tableau » fait le chemin inverse, et délie les tableaux qui lui étaient reliés.
+  - Colonnes proposées d'après leurs noms seulement (longitude et latitude, lon et lat, x et y, abscisse et ordonnée…), en français ou en anglais. Sinon, rien n'est proposé.
+  - Système proposé d'après les coordonnées, avec les mêmes règles que pour un fichier qui n'indique pas le sien (D018). Un dixième des points de chaque côté est ignoré, pour que quelques lignes à (0, 0) ne faussent rien. Si aucun système ne va, sauf en échangeant les deux colonnes, la fenêtre le dit et propose de les inverser ; elle ne le fait jamais d'elle-même.
+  - Une ligne sans coordonnées, ou dont une coordonnée n'est pas un nombre, n'est pas placée mais reste dans la table. La fenêtre les compte et montre jusqu'à 20 valeurs illisibles, sans les corriger.
+  - Un tableau déjà relié le reste : ses points forment une couche de plus, du même nom, en haut de la liste.
+- **Mesures**, en version finale, sur 441 734 ventes (30 Mo) : bilan en 0,15 s, lecture et mise en place en 0,4 s.
+- **Conséquences** : si les colonnes disparaissent du fichier, la couche garde sa place, un message le dit, et « Position des points » relit le fichier pour en choisir d'autres. Une position écrite dans une seule colonne (« 48.85, 2.35 ») n'est pas lue pour l'instant.

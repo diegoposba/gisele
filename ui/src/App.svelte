@@ -6,14 +6,18 @@
   import Attribution from './Attribution.svelte';
   import AttributeTable from './AttributeTable.svelte';
   import ContextMenu from './ContextMenu.svelte';
+  import CsvDialog from './CsvDialog.svelte';
   import { placeFile, setLayerCrs } from './crs';
+  import JoinDialog from './JoinDialog.svelte';
   import LayerCrsDialog from './LayerCrsDialog.svelte';
-  import { feature, followAnchor, pickAt, unselect } from './feature.svelte';
+  import { feature, followAnchor, pickAt, reread, unselect } from './feature.svelte';
   import FeatureCard from './FeatureCard.svelte';
   import { shortcutKeys } from './keys';
   import {
     duplicateLayer,
+    isJoined,
     isLost,
+    isTable,
     newGroup,
     type FileError,
     type Layer,
@@ -30,6 +34,7 @@
   import Notices from './Notices.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale, setLocale, type Locale } from './paraglide/runtime.js';
+  import PointsDialog from './PointsDialog.svelte';
   import Preferences from './Preferences.svelte';
   import { followProject, project } from './project.svelte';
   import SidePanel from './SidePanel.svelte';
@@ -87,6 +92,12 @@
   let mapCrsOpen = $state(false);
   /** Couche dont on change le système de coordonnées. */
   let layerCrsId = $state<number | null>(null);
+  /** Tableau dont on règle la lecture. */
+  let csvId = $state<number | null>(null);
+  /** Tableau à placer sur la carte. */
+  let pointsId = $state<number | null>(null);
+  /** Couche et tableau à relier. */
+  let joinIds = $state<{ layer: number; table: number } | null>(null);
   let innerWidth = $state(window.innerWidth);
   let innerHeight = $state(window.innerHeight);
 
@@ -130,6 +141,9 @@
     },
     chooseMapCrs: () => (mapCrsOpen = true),
     chooseLayerCrs: (layer) => (layerCrsId = layer.id),
+    chooseCsv: (layer) => (csvId = layer.id),
+    choosePoints: (layer) => (pointsId = layer.id),
+    chooseJoin: (layer, table) => (joinIds = { layer: layer.id, table: table.id }),
   });
   const clicked = $derived.by(() => {
     const layer = findLayer(layerClick?.id);
@@ -138,6 +152,9 @@
     return group && { name: group.name, menu: groupMenu(group, context) };
   });
   const layerCrs = $derived(findLayer(layerCrsId));
+  const csv = $derived(findLayer(csvId));
+  const points = $derived(findLayer(pointsId));
+  const join = $derived({ layer: findLayer(joinIds?.layer), table: findLayer(joinIds?.table) });
   const lost = $derived(layerList.layers.filter(isLost));
   /** Couche de l'entité choisie d'un clic. */
   const featureLayer = $derived(findLayer(feature.hit?.layer));
@@ -158,8 +175,11 @@
     renamingId = await newGroup(layer.id);
   }
 
-  /** Un second clic sur la couleur d'une couche referme le panneau. */
-  function toggleStyleOf(id: number) {
+  /** Clic sur la marge d'une couche : sa symbologie, qu'un second clic referme, ou la table d'un
+      tableau. */
+  function openMargin(id: number) {
+    const layer = findLayer(id);
+    if (layer && isTable(layer)) return context.openTable(layer);
     styleOpen = !styleOpen || selectedId !== id;
     selectedId = id;
   }
@@ -251,6 +271,7 @@
       // Les derniers messages seulement : ils ne doivent pas envahir la carte.
       listen<FileError>('file-error', (e) => (fileErrors = [...fileErrors, e.payload].slice(-3))),
       listen('files-missing', () => (missingOpen = true)),
+      listen<number[]>('attributes-changed', ({ payload }) => reread(payload)),
       listen<typeof hovering>('files-hovering', (e) => (hovering = e.payload)),
     ];
     void invoke<LayerList>('layer_list').then((list) => (layerList = list));
@@ -331,7 +352,7 @@
       bind:renaming={renamingId}
       {styleOpen}
       ontogglestyle={context.toggleStyle}
-      onstyle={toggleStyleOf}
+      onstyle={openMargin}
       onmenu={openLayerMenu}
     />
   {/if}
@@ -345,7 +366,9 @@
     {/if}
     {#if styleOpen}
       <SidePanel id="symbology" title={m.layer_style()} onclose={closeStyle}>
-        {#if selected}
+        {#if selected && isTable(selected)}
+          <p>{m.style_table()}</p>
+        {:else if selected}
           {#key selected.id}<StylePanel layer={selected} />{/key}
         {:else}
           <p>{m.style_none()}</p>
@@ -356,7 +379,12 @@
   {#if tableZone}
     <AttributeTable
       layer={selected}
-      choices={layerChoices(context, (id) => (selectedId = id))}
+      choices={layerChoices(
+        layerList.layers,
+        layerList.groups,
+        ({ id }) => id === selectedId,
+        ({ id }) => (selectedId = id),
+      )}
       place={tableZone}
       onclose={closeTable}
     />
@@ -417,6 +445,16 @@
       }}
       onclose={() => (layerCrsId = null)}
     />
+  {:else if csv}
+    <CsvDialog layer={csv} onclose={() => (csvId = null)} />
+  {:else if points}
+    <PointsDialog
+      layer={points}
+      joined={isJoined(points, layerList.layers)}
+      onclose={() => (pointsId = null)}
+    />
+  {:else if join.layer && join.table}
+    <JoinDialog layer={join.layer} table={join.table} onclose={() => (joinIds = null)} />
   {:else if mapCrsOpen}
     <MapCrsDialog current={stats?.crs ?? 3857} onclose={() => (mapCrsOpen = false)} />
   {/if}

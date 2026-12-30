@@ -143,7 +143,8 @@ impl Seen {
     }
 }
 
-fn shorten(value: Value) -> Value {
+/// Coupe un texte trop long pour une cellule.
+pub fn shorten(value: Value) -> Value {
     match value {
         Value::Text(text) if text.len() > TEXT => match text.char_indices().nth(TEXT) {
             Some((end, _)) => Value::Text(format!("{}…", &text[..end])),

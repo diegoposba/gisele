@@ -379,6 +379,7 @@ mod tests {
 
     use super::*;
     use crate::attributes::Field;
+    use crate::csv::CsvSettings;
     use crate::vector::{Contents, read_again, read_file, read_table};
     use crate::wkb::tests::{geometry as wkb, numbers};
 
@@ -444,21 +445,22 @@ mod tests {
     /// Un projet garde le nom de la couche : elle se retrouve même si d'autres s'ajoutent.
     #[test]
     fn a_layer_is_read_again_by_its_name() {
+        let again = |path: &Path, table| read_again(path, table, &CsvSettings::default());
         let (_folder, path) = package("ville.gpkg", |base| {
             add(base, "rues", 2154, &[Some(point(1.0, 2.0))]);
         });
         let first = only_layer(&path);
         assert_eq!(first.table.as_deref(), Some("rues"));
-        assert_eq!(read_again(&path, Some("rues")).unwrap(), first);
+        assert_eq!(again(&path, Some("rues")).unwrap(), first);
         let base = Connection::open(&path).unwrap();
         add(&base, "arbres", 2154, &[Some(point(3.0, 4.0))]);
         drop(base);
-        assert_eq!(read_again(&path, Some("rues")).unwrap(), first);
+        assert_eq!(again(&path, Some("rues")).unwrap(), first);
         for absent in [Some("parcs"), None] {
-            assert_eq!(read_again(&path, absent), Err(ReadError::Content));
+            assert_eq!(again(&path, absent), Err(ReadError::Content));
         }
         let gone = path.with_file_name("absent.gpkg");
-        assert_eq!(read_again(&gone, Some("rues")), Err(ReadError::File));
+        assert_eq!(again(&gone, Some("rues")), Err(ReadError::File));
     }
 
     #[test]

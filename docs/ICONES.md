@@ -1,6 +1,6 @@
 # Icônes de Gisèle
 
-Les 83 icônes sont dessinées et l'application les utilise. Ce document garde la liste et le rôle de chacune. Pour le reste, dans `design/icones/` :
+Les 85 icônes sont dessinées et l'application les utilise. Ce document garde la liste et le rôle de chacune. Pour le reste, dans `design/icones/` :
 
 - `catalogue.html` : les voir toutes, d'un double-clic
 - `ICON_ART_DIRECTION.md` : comment les dessiner. Elle remplace les réglages de trait donnés ici auparavant (bouts droits, angles vifs) : les icônes ont des bouts ronds
@@ -75,6 +75,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `selectionner` | Outil de sélection | A |
 | `identifier` | Interroger une entité ; dessinée, sans emploi depuis M2.9 | A |
 | `geometrie-mixte` | Géométries mélangées | B |
+| `tableau` | Tableau sans géométrie, un CSV par exemple ; à ne pas confondre avec `table` | B |
 | `fond-de-carte` | Couche de fond | B |
 | `fichier` | Fichier local | B |
 | `dossier-ouvrir` | Ouvrir un fichier | B |
@@ -102,6 +103,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `trier-croissant` | Tri croissant | B |
 | `trier-decroissant` | Tri décroissant | B |
 | `requete` | Requête | B |
+| `jointure` | Relier un tableau à une couche | B |
 | `colonne` | Choisir les colonnes | B |
 | `etiquette` | Étiquettes | B |
 | `flux` | Service en ligne (WMS, WMTS, WFS) | B |

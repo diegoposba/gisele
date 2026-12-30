@@ -46,18 +46,26 @@ pub struct Kept {
     /// Différent à chaque choix : l'interface sait que la table est à relire.
     turn: u32,
     sieve: Sieve,
+    /// Attributs qui ont permis ce choix.
+    attributes: Weak<Attributes>,
     /// Leurs rangs dans la couche, par ordre croissant.
     pub features: Vec<u32>,
 }
 
 impl Kept {
-    fn new(sieve: Sieve, features: Vec<u32>) -> Self {
+    fn new(sieve: Sieve, attributes: &Arc<Attributes>, features: Vec<u32>) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         Self {
             turn: NEXT.fetch_add(1, Ordering::Relaxed),
             sieve,
+            attributes: Arc::downgrade(attributes),
             features,
         }
+    }
+
+    /// Le même choix, à garder tel quel avec d'autres attributs.
+    pub fn moved(&self, attributes: &Arc<Attributes>) -> Self {
+        Self::new(self.sieve.clone(), attributes, self.features.clone())
     }
 }
 
@@ -104,6 +112,8 @@ impl Columns {
         features: usize,
         name: &str,
     ) -> Result<Option<Arc<ColumnValues>>, &'static str> {
+        // Une colonne de la couche ne change pas avec les tableaux qui lui sont reliés.
+        let attributes = attributes.owner(name).unwrap_or(attributes);
         let place = |known: &Vec<Known>| {
             let mut known = known.iter();
             known.position(|known| {
@@ -169,7 +179,7 @@ impl Columns {
                 Err(Refusal::File(code)) => return Err(code),
             }
         }
-        Ok(Some(Arc::new(Kept::new(sieve.clone(), kept))))
+        Ok(Some(Arc::new(Kept::new(sieve.clone(), attributes, kept))))
     }
 
     /// Requête prête à être calculée, et les colonnes dont elle dépend.
@@ -239,7 +249,13 @@ pub enum Refusal {
 impl LayerInfo {
     /// La table et la carte montrent bien ce que garde son tamis.
     pub fn is_sifted(&self) -> bool {
-        *behind(&self.kept) == self.sieve && *behind(&self.shown) == self.sieve
+        self.agrees(&self.kept) && self.agrees(&self.shown)
+    }
+
+    /// Ce choix est bien celui de ses filtres, d'après ses attributs actuels.
+    pub fn agrees(&self, kept: &Option<Arc<Kept>>) -> bool {
+        let current = |kept: &Arc<Kept>| kept.attributes.as_ptr() == Arc::as_ptr(&self.attributes);
+        *behind(kept) == self.sieve && kept.as_ref().is_none_or(current)
     }
 
     /// Ses filtres attendent d'être suivis. Une couche à lire les suivra à ce moment-là.
@@ -326,7 +342,8 @@ pub mod tests {
         let layer = &mut list.layers[0];
         layer.features = dataset.data.features;
         layer.data = Arc::new(dataset.data);
-        layer.attributes = dataset.attributes;
+        layer.own = dataset.attributes;
+        layer.attributes = layer.own.clone();
         list
     }
 
@@ -450,7 +467,8 @@ pub mod tests {
     /// L'interface lit ces champs par leur nom : ce test fige le contrat.
     #[test]
     fn what_is_kept_matches_what_the_interface_reads() {
-        let [first, second] = [1, 2].map(|features| Kept::new(Sieve::default(), vec![0; features]));
+        let [first, second] =
+            [1, 2].map(|features| Kept::new(Sieve::default(), &Arc::default(), vec![0; features]));
         assert_ne!(first.turn, second.turn);
         let expected = format!(r#"{{"turn":{},"count":2}}"#, second.turn);
         assert_eq!(serde_json::to_string(&second).unwrap(), expected);

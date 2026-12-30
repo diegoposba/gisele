@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::joins::Basis;
 use crate::layers::{LayerInfo, LayerList, LayerState};
 use crate::project::Project;
 
@@ -45,7 +46,9 @@ pub struct History {
 fn light(list: &LayerList) -> LayerList {
     let layers = list.layers.iter().map(|layer| LayerInfo {
         data: Arc::default(),
+        own: Arc::default(),
         attributes: Arc::default(),
+        basis: Basis::default(),
         index: Arc::default(),
         kept: None,
         shown: None,
@@ -122,6 +125,7 @@ impl History {
 pub struct Followup {
     /// Couches revenues dont une copie est déjà sur la carte : la copie, puis la couche.
     pub copies: Vec<(u32, u32)>,
+    /// Couches parties, ou à relire autrement.
     pub removed: Vec<u32>,
 }
 
@@ -136,6 +140,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         opacity: then.opacity,
         group: then.group,
         sieve: then.sieve,
+        joins: then.joins,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()
@@ -151,6 +156,7 @@ impl LayerList {
         for then in then.layers {
             let layer = if let Some(layer) = now.iter().find(|layer| layer.id == then.id) {
                 let (crs, declared) = (then.crs, then.declared);
+                let (csv, kind) = (then.source.csv.clone(), then.kind);
                 let mut layer = dress(layer, then);
                 // Relu entre-temps dans un autre système, le fichier a raison.
                 if layer.crs != crs && layer.declared == declared {
@@ -158,6 +164,14 @@ impl LayerList {
                     if layer.state == LayerState::Ready {
                         layer.state = LayerState::Loading;
                     }
+                }
+                // Un tableau lu autrement n'a plus les mêmes colonnes, ou n'est plus sur la carte.
+                if layer.source.csv != csv {
+                    layer.source.csv = csv;
+                    layer.kind = kind;
+                    layer.state = LayerState::Loading;
+                    layer.empty();
+                    follow.removed.push(layer.id);
                 }
                 layer
             } else {
@@ -179,7 +193,7 @@ impl LayerList {
             self.layers.push(layer);
         }
         let gone = now.iter().map(|layer| layer.id);
-        follow.removed = gone.filter(|id| self.rank(*id).is_none()).collect();
+        (follow.removed).extend(gone.filter(|id| self.rank(*id).is_none()));
         // Déplier un groupe ne s'annule pas.
         let open = |id| self.groups.iter().find(|g| g.id == id).map(|g| g.open);
         let groups = then.groups.into_iter().map(|mut group| {
@@ -198,7 +212,7 @@ mod tests {
     use gisele_core::layer::VectorData;
     use gisele_core::projection::Projection;
     use gisele_core::style::LayerStyle;
-    use gisele_io::Rule;
+    use gisele_io::{CsvSettings, Encoding, Rule};
 
     use super::*;
     use crate::filters::tests::towns;
@@ -390,6 +404,25 @@ mod tests {
         desk.go(true);
         let layer = &desk.list.layers[0];
         assert_eq!((layer.crs, layer.state), (4326, LayerState::Ready));
+    }
+
+    #[test]
+    fn the_reading_of_a_table_is_undone() {
+        let mut desk = Desk::new(&["population"]);
+        desk.list.layers[0].kind = None;
+        let settings = CsvSettings {
+            encoding: Some(Encoding::Dos),
+            ..CsvSettings::default()
+        };
+        desk.act(0, None, |list| assert!(list.set_csv(0, settings.clone())));
+        desk.list.layers[0].state = LayerState::Ready;
+        // La carte retire le tableau, qui revient une fois relu.
+        assert_eq!(desk.go(true).unwrap().removed, [0]);
+        let layer = &desk.list.layers[0];
+        assert!(layer.source.csv.is_empty());
+        assert_eq!((layer.state, layer.features), (LayerState::Loading, 0));
+        desk.go(false);
+        assert_eq!(desk.list.layers[0].source.csv, settings);
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use crate::attributes::{self, Page, Value};
 use crate::column::{Builder, ColumnValues};
+use crate::encoding::{Encoding, decode};
 use crate::vector::ReadError;
 
 /// Au-delà, un nombre à virgule perdrait des chiffres.
@@ -22,7 +23,8 @@ pub struct Dbf {
     /// Le `.shp`, dont le `.dbf` est voisin.
     path: PathBuf,
     header: Header,
-    encoding: Encoding,
+    /// `None` : le fichier ne le dit pas.
+    encoding: Option<Encoding>,
     /// Dernière modification du `.shp`. Ensuite, les lignes ne correspondent plus forcément.
     modified: Option<SystemTime>,
     /// Lignes supprimées, que la couche ne compte pas. Vide s'il n'y en a pas.
@@ -119,7 +121,7 @@ impl Dbf {
         let declared = fs::read(path.with_extension("cpg")).unwrap_or_default();
         Some(Self {
             path: path.to_owned(),
-            encoding: Encoding::new(&declared, header.alphabet),
+            encoding: Encoding::declared(&declared, header.alphabet),
             header,
             modified: modified(path),
             deleted,
@@ -176,7 +178,7 @@ impl Dbf {
             rows.push(header.columns.iter().map(value).collect());
         }
         let column = |column: &Column| attributes::Column {
-            name: self.encoding.decode(&column.name),
+            name: decode(self.encoding, &column.name).into_owned(),
             numeric: column.is_numeric(),
         };
         Ok(Page {
@@ -189,7 +191,7 @@ impl Dbf {
     pub fn column(&self, name: &str, features: usize) -> Result<Option<ColumnValues>, ReadError> {
         let mut file = self.reopen()?;
         let mut columns = self.header.columns.iter();
-        let Some(column) = columns.find(|c| self.encoding.decode(&c.name) == name) else {
+        let Some(column) = columns.find(|c| decode(self.encoding, &c.name) == name) else {
             return Ok(None);
         };
         file.seek(SeekFrom::Start(self.header.start))
@@ -225,7 +227,7 @@ impl Dbf {
         if !matches!(kind, b'C' | b'N' | b'F' | b'L' | b'D') {
             return Value::Binary { size: bytes.len() };
         }
-        let text = self.encoding.decode(bytes);
+        let text = decode(self.encoding, bytes);
         let text = text.trim_end_matches(['\0', ' ']);
         match (kind, text.trim_start()) {
             (_, "") => Value::Empty,
@@ -248,61 +250,6 @@ impl Dbf {
             }
             (_, text) => Value::Text(text.to_owned()),
         }
-    }
-}
-
-/// Alphabet des textes. Les autres, comme le cyrillique, s'affichent mal s'ils ne sont pas en
-/// UTF-8.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Encoding {
-    Utf8,
-    /// Windows et ISO 8859-1, l'Europe de l'Ouest.
-    Windows,
-    /// Ancien MS-DOS, l'Europe de l'Ouest.
-    Dos,
-    /// Rien de déclaré : UTF-8 si le texte s'y prête, sinon Windows.
-    Unknown,
-}
-
-/// Lettres de 128 à 255 pour MS-DOS, et de 128 à 159 pour Windows, qui suit ensuite Unicode.
-const DOS: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u{ad}±‗¾¶§÷¸°¨·¹³²■\u{a0}";
-const WINDOWS: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
-
-impl Encoding {
-    /// `declared` : contenu du `.cpg`, écrit de bien des façons (« UTF-8 », « ISO 88591 »,
-    /// « ANSI 1252 »). `alphabet` : numéro dans le `.dbf`, à défaut.
-    fn new(declared: &[u8], alphabet: u8) -> Self {
-        let digits = declared.iter().filter(|byte| byte.is_ascii_digit());
-        let digits: String = digits.map(|byte| char::from(*byte)).collect();
-        match (digits.as_str(), alphabet) {
-            ("8" | "65001", _) => Self::Utf8,
-            ("1252" | "88591" | "28591" | "885915", _) => Self::Windows,
-            ("850" | "437", _) => Self::Dos,
-            (_, 0x01 | 0x02) => Self::Dos,
-            (_, 0x03 | 0x57..=0x59) => Self::Windows,
-            _ => Self::Unknown,
-        }
-    }
-
-    fn decode(self, bytes: &[u8]) -> String {
-        let table = match (self, str::from_utf8(bytes)) {
-            (Self::Utf8 | Self::Unknown, Ok(text)) => return text.to_owned(),
-            // Un texte trop long a pu être coupé au milieu d'une lettre.
-            (Self::Utf8, Err(_)) => {
-                let text = String::from_utf8_lossy(bytes);
-                return text.trim_end_matches('\u{fffd}').to_owned();
-            }
-            (Self::Unknown | Self::Windows, _) => WINDOWS,
-            (Self::Dos, _) => DOS,
-        };
-        let letter = |byte: &u8| match byte.checked_sub(128) {
-            Some(rank) => table.chars().nth(rank.into()),
-            None => None,
-        };
-        let letters = bytes.iter();
-        letters
-            .map(|byte| letter(byte).unwrap_or(char::from(*byte)))
-            .collect()
     }
 }
 

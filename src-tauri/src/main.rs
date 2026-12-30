@@ -1,12 +1,15 @@
 // Pas de console derrière la fenêtre dans la version livrée sous Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod csv;
 mod filters;
 mod groups;
 mod history;
+mod joins;
 mod layers;
 mod map_view;
 mod measure;
+mod points;
 mod project;
 mod selection;
 mod session;
@@ -14,12 +17,14 @@ mod table;
 
 use std::path::PathBuf;
 
+use csv::Preview;
 use filters::Refusal;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::{ColumnSummary, Field, Rule};
+use gisele_io::{ColumnSummary, CsvSettings, Field, Points, Rule};
+use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
@@ -375,6 +380,77 @@ fn open_tables(id: u32, ranks: Vec<usize>, app: AppHandle) {
     layers::open_tables(app, id, &ranks);
 }
 
+/// Début d'un tableau CSV, lu avec ces réglages, ou un code d'erreur. Sans réglages : les siens.
+#[tauri::command(async)]
+fn csv_preview(
+    id: u32,
+    settings: Option<CsvSettings>,
+    layers: tauri::State<'_, Layers>,
+) -> Result<Preview, &'static str> {
+    csv::preview(&layers.layer(id).ok_or("content")?, settings)
+}
+
+/// Change la façon de lire un tableau CSV.
+#[tauri::command]
+fn set_csv(id: u32, settings: CsvSettings, app: AppHandle) {
+    layers::set_csv(app, id, settings);
+}
+
+/// Colonnes entre lesquelles choisir pour placer un tableau sur la carte, ou un code d'erreur.
+#[tauri::command(async)]
+fn point_columns(
+    id: u32,
+    layers: tauri::State<'_, Layers>,
+) -> Result<points::Choices, &'static str> {
+    points::choices(&layers.layer(id).ok_or("content")?)
+}
+
+/// Ce que donneraient deux colonnes, ou un code d'erreur.
+#[tauri::command(async)]
+fn try_points(
+    id: u32,
+    points: Points,
+    layers: tauri::State<'_, Layers>,
+) -> Result<points::Trial, &'static str> {
+    points::try_points(&layers.layer(id).ok_or("content")?, &points)
+}
+
+/// Place les lignes d'un tableau sur la carte. Sans `points` : en refait un tableau.
+#[tauri::command]
+fn set_points(id: u32, points: Option<Points>, code: u16, app: AppHandle) {
+    if let Some(crs) = Crs::from_code(code) {
+        layers::set_points(app, id, points, crs);
+    }
+}
+
+/// Champs entre lesquels choisir pour relier un tableau à une couche, ou un code d'erreur.
+#[tauri::command(async)]
+fn join_fields(
+    id: u32,
+    table: u32,
+    layers: tauri::State<'_, Layers>,
+) -> Result<Fields, &'static str> {
+    joins::fields(&layers.list(), id, table)
+}
+
+/// Ce que donneraient deux champs, ou un code d'erreur.
+#[tauri::command(async)]
+fn try_join(
+    id: u32,
+    table: u32,
+    field: &str,
+    key: &str,
+    layers: tauri::State<'_, Layers>,
+) -> Result<Trial, &'static str> {
+    joins::try_join(&layers.columns, &layers.list(), id, table, field, key)
+}
+
+/// Relie un tableau à une couche. Sans `how` : le délie.
+#[tauri::command]
+fn set_join(id: u32, table: u32, how: Option<Junction>, app: AppHandle) {
+    app.state::<Layers>().set_join(&app, id, table, how);
+}
+
 /// Hors du fil principal : une grande couche demande de parcourir toutes ses positions.
 #[tauri::command(async)]
 fn crs_hints(id: u32, layers: tauri::State<'_, Layers>) -> CrsHints {
@@ -637,6 +713,14 @@ fn main() {
             set_layer_crs,
             place_file,
             open_tables,
+            csv_preview,
+            set_csv,
+            point_columns,
+            try_points,
+            set_points,
+            join_fields,
+            try_join,
+            set_join,
             crs_hints,
             search_crs,
             project_info,

@@ -6,13 +6,17 @@ import { keyName, REDO_KEY, REFRESH_KEY } from './keys';
 import {
   chooseLayers,
   isFiltered,
+  isJoined,
   isLost,
+  isPlaced,
+  isTable,
   joinGroup,
   moveLayer,
   redo,
   refreshLayers,
   removeLayer,
   showLayer,
+  tablesOf,
   undo,
   ungroup,
   type Layer,
@@ -79,6 +83,12 @@ export type Context = {
   openTable: (layer: Layer) => void;
   chooseMapCrs: () => void;
   chooseLayerCrs: (layer: Layer) => void;
+  /** Réglages d'un tableau CSV. */
+  chooseCsv: (layer: Layer) => void;
+  /** Colonnes qui placent un tableau sur la carte. */
+  choosePoints: (layer: Layer) => void;
+  /** Champs qui relient un tableau à une couche. */
+  chooseJoin: (layer: Layer, table: Layer) => void;
 };
 
 function later(text: string, icon?: string) {
@@ -144,13 +154,13 @@ export function mainMenus(context: Context): MenuContent[] {
           items: [
             {
               text: m.view_all_layers(),
-              run: layers.some(({ offMap }) => !offMap)
-                ? () => showLayers(layers.map(({ id }) => id))
-                : undefined,
+              run: layers.some(isPlaced) ? () => showLayers(layers.map(({ id }) => id)) : undefined,
             },
             {
               text: m.view_selected_layer(),
-              run: onLayer(selected?.offMap ? undefined : selected, ({ id }) => showLayers([id])),
+              run: onLayer(selected && isPlaced(selected) ? selected : undefined, ({ id }) =>
+                showLayers([id]),
+              ),
             },
           ],
         },
@@ -169,7 +179,7 @@ export function mainMenus(context: Context): MenuContent[] {
             {
               text: m.layer_crs_menu(),
               run: onLayer(
-                selected?.state === 'ready' ? selected : undefined,
+                selected?.state === 'ready' && !isTable(selected) ? selected : undefined,
                 context.chooseLayerCrs,
               ),
             },
@@ -231,7 +241,7 @@ function grouping(layer: Layer, { layers, groups, wrap }: Context): Item[] {
 /** Menu du clic droit sur un groupe. */
 export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group[] {
   const inside = layers.filter((layer) => layer.group === group.id);
-  const placed = inside.some(({ offMap }) => !offMap);
+  const placed = inside.some(isPlaced);
   return [
     {
       items: [
@@ -252,27 +262,51 @@ export function groupMenu(group: LayerGroup, { layers, rename }: Context): Group
   ];
 }
 
-/** Choix d'une couche, dans l'ordre du panneau Couches et sous le nom de leur groupe. */
+/** Choix d'une couche, dans l'ordre du panneau Couches et sous le nom de leur groupe. Un tableau
+    relié suit sa couche. */
 export function layerChoices(
-  { layers, groups, selected }: Context,
-  choose: (id: number) => void,
+  layers: Layer[],
+  groups: LayerGroup[],
+  isCurrent: (layer: Layer) => boolean,
+  choose: (layer: Layer) => void,
 ): Group[] {
   const choices: Group[] = [];
+  const met = new Set<number>();
   let current: number | null | undefined;
-  for (const { id, name, style, group } of layers.toReversed()) {
-    if (group !== current) {
-      choices.push({ title: groups.find((g) => g.id === group)?.name, items: [] });
-      current = group;
+  for (const top of layers.toReversed()) {
+    if (isJoined(top, layers)) continue;
+    if (top.group !== current) {
+      choices.push({ title: groups.find(({ id }) => id === top.group)?.name, items: [] });
+      current = top.group;
     }
-    const checked = id === selected?.id;
-    choices[choices.length - 1].items.push({
-      text: name,
-      color: style.color,
-      checked,
-      run: () => choose(id),
-    });
+    for (const layer of [top, ...tablesOf(top, layers)]) {
+      if (met.has(layer.id)) continue;
+      met.add(layer.id);
+      choices[choices.length - 1].items.push({
+        text: layer.name,
+        color: isTable(layer) ? undefined : layer.style.color,
+        checked: isCurrent(layer),
+        run: () => choose(layer),
+      });
+    }
   }
   return choices;
+}
+
+/** Relier un tableau à une couche, depuis l'un ou l'autre. Ceux qui le sont déjà sont cochés. */
+function joining(layer: Layer, { layers, groups, chooseJoin }: Context): Item {
+  const flat = isTable(layer);
+  const pair = (other: Layer) => (flat ? ([other, layer] as const) : ([layer, other] as const));
+  const partners = layers.filter((other) => other.state === 'ready' && isTable(other) !== flat);
+  const areJoined = (other: Layer) => {
+    const [to, from] = pair(other);
+    return to.joins.some(({ table }) => table === from.id);
+  };
+  const choices = layerChoices(partners, groups, areJoined, (other) => chooseJoin(...pair(other)));
+  return {
+    text: flat ? m.join_layer() : m.join_table(),
+    choices: layer.state === 'ready' && choices.length ? choices : undefined,
+  };
 }
 
 /** Menu du clic droit sur une couche. */
@@ -280,24 +314,42 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
   const { duplicate, rename, openStyle, openTable, chooseLayerCrs } = context;
   const { id, source, state } = layer;
   const locate = { text: m.layer_locate(), run: () => locateFile(id, source.file) };
+  const ready = state === 'ready';
+  const table = [
+    { text: m.layer_table(), run: () => openTable(layer) },
+    ...(isFiltered(layer) ? [{ text: m.filters_clear(), run: () => clearFilters(layer.id) }] : []),
+  ];
+  const settings = {
+    text: m.csv_menu(),
+    run: ready ? () => context.chooseCsv(layer) : undefined,
+  };
+  // Des colonnes disparues du fichier rendent la couche illisible : il faut pouvoir en changer.
+  const points = {
+    text: layer.source.points ? m.points_menu() : m.points_place(),
+    run: ready || state === 'unreadable' ? () => context.choosePoints(layer) : undefined,
+  };
+  const about: Group[] = isTable(layer)
+    ? [{ items: [...table, points, joining(layer, context), settings] }]
+    : [
+        {
+          items: [
+            { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
+            visibility(layer),
+          ],
+        },
+        {
+          items: [
+            { text: m.layer_style(), run: () => openStyle(layer) },
+            ...table,
+            joining(layer, context),
+            { text: m.layer_crs(), run: ready ? () => chooseLayerCrs(layer) : undefined },
+          ],
+        },
+        ...(layer.source.points ? [{ items: [points, settings] }] : []),
+      ];
   return [
     ...(isLost(layer) ? [{ items: [locate] }] : []),
-    {
-      items: [
-        { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
-        visibility(layer),
-      ],
-    },
-    {
-      items: [
-        { text: m.layer_style(), run: () => openStyle(layer) },
-        { text: m.layer_table(), run: () => openTable(layer) },
-        ...(isFiltered(layer)
-          ? [{ text: m.filters_clear(), run: () => clearFilters(layer.id) }]
-          : []),
-        { text: m.layer_crs(), run: state === 'ready' ? () => chooseLayerCrs(layer) : undefined },
-      ],
-    },
+    ...about,
     {
       items: [
         { text: m.layer_rename(), run: () => rename(layer.id) },
@@ -305,7 +357,8 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
         later(m.layer_export_this()),
       ],
     },
-    { items: grouping(layer, context) },
+    // Un tableau relié suit sa couche.
+    ...(isJoined(layer, context.layers) ? [] : [{ items: grouping(layer, context) }]),
     { items: [{ text: m.layer_remove(), run: () => removeLayer(layer.id) }] },
   ];
 }

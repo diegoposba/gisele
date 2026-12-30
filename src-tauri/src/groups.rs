@@ -9,7 +9,7 @@ use std::ops::Range;
 use gisele_core::style::LayerStyle;
 use serde::Serialize;
 
-use crate::layers::LayerList;
+use crate::layers::{LayerInfo, LayerList};
 use crate::map_view::Placed;
 
 #[derive(Debug, Clone, Serialize)]
@@ -33,7 +33,7 @@ impl LayerList {
 
     /// Rangs des couches d'un groupe.
     fn members(&self, group: u32) -> Option<Range<usize>> {
-        let inside = |layer: &crate::layers::LayerInfo| layer.group == Some(group);
+        let inside = |layer: &LayerInfo| layer.group == Some(group);
         let start = self.layers.iter().position(inside)?;
         let end = self.layers.iter().rposition(inside)? + 1;
         Some(start..end)
@@ -105,13 +105,20 @@ impl LayerList {
         true
     }
 
-    /// Retire une couche, ou un groupe avec ses couches. Renvoie les couches retirées.
+    /// Retire une couche, ou un groupe avec ses couches. Renvoie les couches retirées. Leurs
+    /// tableaux restent.
     pub fn remove(&mut self, id: u32) -> Vec<u32> {
-        let gone = self
-            .layers
-            .extract_if(.., |layer| layer.id == id || layer.group == Some(id));
-        let gone = gone.map(|layer| layer.id).collect();
+        let goes = |layer: &LayerInfo| layer.id == id || layer.group == Some(id);
+        let Some(place) = self.layers.iter().position(goes) else {
+            return Vec::new();
+        };
+        let gone: Vec<_> = self.layers.extract_if(.., |layer| goes(layer)).collect();
         self.forget_empty();
+        for join in gone.iter().flat_map(|layer| &layer.joins) {
+            self.release(join.table, place);
+        }
+        let gone: Vec<u32> = gone.iter().map(|layer| layer.id).collect();
+        self.forget_tables(&gone);
         gone
     }
 

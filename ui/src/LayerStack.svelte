@@ -3,6 +3,7 @@
   // avec Alt et les flèches.
   import { tick } from 'svelte';
   import GroupRow from './GroupRow.svelte';
+  import JoinedRow from './JoinedRow.svelte';
   import LayerRow from './LayerRow.svelte';
   import { renameLayer, type LayerList } from './layers';
   import { blocksFor, groupAt, linesOf, moveBlock, type Block, type Line } from './stack';
@@ -52,7 +53,7 @@
   async function reorder(blocks: Block[], from: number, to: number) {
     if (from === to || to < 0 || to >= blocks.length) return;
     const { id } = shown[blocks[from].start];
-    wanted = moveBlock(shown, blocks, from, to);
+    wanted = moveBlock(shown, list.layers, blocks, from, to);
     // Déplacer la ligne dans la page lui fait perdre le clavier.
     await tick();
     document.getElementById(`layer-${id}`)?.focus();
@@ -197,7 +198,20 @@
           onmenu={(x, y) => onmenu(line.id, x, y)}
           onkeydown={(event) => shortcut(event, rank)}
           onrenamed={(name, refocus) => renamed(line.id, name, refocus)}
-        />
+        >
+          {#each line.tables as { table, again } (table.id)}
+            <JoinedRow
+              {table}
+              {again}
+              selected={table.id === selected}
+              renaming={table.id === renaming && !again}
+              onselect={() => (selected = table.id)}
+              onmenu={(x, y) => onmenu(table.id, x, y)}
+              onrename={() => (renaming = table.id)}
+              onrenamed={(name, refocus) => renamed(table.id, name, refocus)}
+            />
+          {/each}
+        </LayerRow>
       {:else if line.type === 'group'}
         <GroupRow
           group={line.group}

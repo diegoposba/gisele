@@ -1,4 +1,4 @@
-// Les 83 icônes, dans l'ordre du cahier des charges. Le nom est celui du fichier SVG.
+// Les 85 icônes, dans l'ordre du cahier des charges. Le nom est celui du fichier SVG.
 // Priorité A ou B ; vide pour celles qui ne figurent que dans la barre de raccourcis.
 const icone = (nom, role, priorite, idee) => ({ nom, role, priorite, idee });
 
@@ -45,6 +45,12 @@ export const groupes = [
       icone('selectionner', 'Outil de sélection', 'A', 'Une flèche empennée.'),
       icone('identifier', 'Interroger une entité', 'A', 'Un losange de terrain qui répond.'),
       icone('geometrie-mixte', 'Géométries mélangées', 'B', 'Une surface, un point, une ligne.'),
+      icone(
+        'tableau',
+        'Tableau sans géométrie',
+        'B',
+        'Un en-tête plein, puis des rangs de valeurs.',
+      ),
       icone('fond-de-carte', 'Couche de fond', 'B', 'Une carte dépliée, ses plis en perles.'),
       icone('fichier', 'Fichier local', 'B', 'Une feuille, une ligne et des perles.'),
       icone('dossier-ouvrir', 'Ouvrir un fichier', 'B', 'Une pochette, le rabat plein.'),
@@ -87,6 +93,7 @@ export const groupes = [
       icone('trier-croissant', 'Tri croissant', 'B', 'Une flèche, du plus court au plus long.'),
       icone('trier-decroissant', 'Tri décroissant', 'B', 'Une flèche, du plus long au plus court.'),
       icone('requete', 'Requête', 'B', 'Deux chevrons qui serrent un losange.'),
+      icone('jointure', 'Jointure', 'B', 'Deux losanges, la partie commune pleine.'),
       icone('colonne', 'Choisir les colonnes', 'B', 'Trois piliers, un seul plein.'),
       icone('etiquette', 'Étiquettes', 'B', 'Une étiquette percée.'),
       icone('flux', 'Service en ligne', 'B', 'Un point qui émet deux arcs.'),

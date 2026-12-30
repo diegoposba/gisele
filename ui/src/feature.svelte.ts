@@ -75,6 +75,13 @@ async function show({ place, hits }: Picked, rank: number) {
   if (mine === turn) chosen = { place, hits, rank, fields, error };
 }
 
+/** Des couches ont reçu ou perdu des colonnes : la fiche ouverte se remplit à nouveau. */
+export function reread(layers: number[]) {
+  if (chosen?.place && layers.includes(chosen.hits[chosen.rank].layer)) {
+    void show({ place: chosen.place, hits: chosen.hits }, chosen.rank);
+  }
+}
+
 /** Entité de la table que la carte doit encore montrer. */
 let waiting: { hit: Hit; zoom: boolean } | null = null;
 let showing = false;

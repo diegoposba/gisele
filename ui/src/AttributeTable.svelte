@@ -9,7 +9,7 @@
   import FilterPanel from './FilterPanel.svelte';
   import { clearFilters } from './filters';
   import Icon from './Icon.svelte';
-  import { describeContent, describeKept, describeState, isFiltered, type Layer } from './layers';
+  import { describeCount, describeState, isFiltered, isTable, type Layer } from './layers';
   import { PANEL_TOP, type Zone } from './map';
   import Menu from './Menu.svelte';
   import type { Group } from './menus';
@@ -63,6 +63,9 @@
   /** Entités que gardent ses filtres et sa requête. */
   const kept = $derived(layer?.kept?.turn);
   const sort = $derived(layer && table.sorts[layer.id]);
+  /** Un tableau n'est pas sur la carte : il se montre toujours en entier. */
+  const flat = $derived(!!layer && isTable(layer));
+  const onlySeen = $derived(table.onlySeen && !flat);
   /** Le champ de requête se montre de lui-même quand la couche a une requête. */
   const asking = $derived(!!layer && (table.asking[layer.id] ?? layer.query !== null));
   /** Une seule couche, déjà montrée : il n'y a rien à choisir. */
@@ -72,12 +75,8 @@
   );
   const total = $derived.by(() => {
     if (layer?.state !== 'ready') return '';
+    if (!onlySeen || rows?.layer !== layer.id) return describeCount(layer);
     const count = layer.kept?.count ?? layer.features;
-    if (!table.onlySeen || rows?.layer !== layer.id) {
-      return layer.kept
-        ? describeKept(count, layer.features)
-        : describeContent(null, layer.features);
-    }
     const [seen, all] = [rows.count, count].map((n) => n.toLocaleString(getLocale()));
     return m.table_seen_count({ seen, all });
   });
@@ -92,7 +91,7 @@
     }
     const { id } = layer;
     widths[id] ??= {};
-    const next = await surveyRows(layer, table.onlySeen, sort);
+    const next = await surveyRows(layer, onlySeen, sort);
     if (mine !== turn) return;
     await next.need(0, 0);
     if (mine !== turn) return;
@@ -109,7 +108,7 @@
   }
 
   $effect(() => {
-    void [layerId, reading, edition, kept, sort, table.onlySeen];
+    void [layerId, reading, edition, kept, sort, onlySeen];
     untrack(() => void refresh());
   });
 
@@ -122,11 +121,11 @@
   // Tout ce qui change la partie visible de la carte ou de la couche.
   $effect(() => {
     void [layer, left, top, right, bottom];
-    untrack(() => table.onlySeen && later());
+    untrack(() => onlySeen && later());
   });
 
   $effect(() => {
-    if (!table.onlySeen) return;
+    if (!onlySeen) return;
     const off = listen('view-moved', later);
     return () => {
       clearTimeout(timer);
@@ -178,7 +177,7 @@
     if (!rows) return;
     void chooseRow({ layer: rows.layer, feature }, zoom);
     // En grand, la table cacherait l'entité sur laquelle on vient de zoomer.
-    if (zoom) table.enlarged = false;
+    if (zoom && !flat) table.enlarged = false;
   }
 
   async function ask(id: number) {
@@ -259,7 +258,7 @@
       ></div>
     {/if}
     <header>
-      {#if layer}
+      {#if layer && !flat}
         <span class="color" style:background="rgb({layer.style.color.join(' ')})"></span>
       {/if}
       <div class="name">
@@ -299,7 +298,7 @@
         <button class="clear" onclick={() => clearFilters(layer.id)}>{m.filters_clear()}</button>
       {/if}
       <span class="space"></span>
-      {#if layer}
+      {#if layer && !flat}
         <Segment
           label={m.table_scope()}
           options={[
@@ -310,6 +309,8 @@
           hint={m.table_scope_hint()}
           onchoose={(scope) => (table.onlySeen = scope === 'seen')}
         />
+      {/if}
+      {#if layer}
         <button
           class={['square', { active: layer.query !== null }]}
           aria-label={m.query()}
@@ -358,7 +359,7 @@
             widths={widths[layer.id]}
             {chosen}
             {found}
-            empty={table.onlySeen ? m.table_none_seen() : m.table_none_kept()}
+            empty={onlySeen ? m.table_none_seen() : m.table_none_kept()}
             {sort}
             filtered={layer.filters.map(({ column }) => column)}
             filtering={filtering?.column ?? null}

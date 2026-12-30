@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mapSystems, setMapCrs } from './crs';
+  import { mapSystems, setMapCrs, type CrsChoice } from './crs';
   import CrsList from './CrsList.svelte';
   import Dialog from './Dialog.svelte';
   import { m } from './paraglide/messages.js';
@@ -7,7 +7,7 @@
   type Props = { current: number; onclose: () => void };
   let { current, onclose }: Props = $props();
 
-  function pick(code: number) {
+  function pick({ code }: CrsChoice) {
     setMapCrs(code);
     onclose();
   }

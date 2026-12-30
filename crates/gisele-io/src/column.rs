@@ -13,6 +13,8 @@ use crate::attributes::Value;
 
 /// Un nombre écrit avec plus de chiffres ne tiendrait pas dans un nombre à virgule.
 const DIGITS: usize = 15;
+/// À la place d'un rang : aucun.
+pub(crate) const NOWHERE: u32 = u32::MAX;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ColumnValues {
@@ -211,6 +213,39 @@ impl ColumnValues {
     /// Rang, parmi les valeurs différentes, de celle d'une entité.
     pub fn code(&self, feature: usize) -> usize {
         self.codes[feature] as usize
+    }
+
+    /// Nombre d'entités.
+    pub(crate) fn features(&self) -> usize {
+        self.codes.len()
+    }
+
+    /// Valeurs de ces entités-là, dans cet ordre. `NOWHERE` donne une case vide.
+    pub(crate) fn through(&self, features: &[u32]) -> Self {
+        let mut distinct = Vec::new();
+        let mut places = vec![NOWHERE; self.distinct.len() + 1];
+        let codes = features.iter().map(|feature| {
+            let value = match *feature {
+                NOWHERE => &Value::Empty,
+                feature => self.value(feature as usize),
+            };
+            // Toutes les cases vides n'en font qu'une, au dernier rang.
+            let place = match value {
+                Value::Empty => &mut places[self.distinct.len()],
+                _ => &mut places[self.code(*feature as usize)],
+            };
+            if *place == NOWHERE {
+                *place = distinct.len() as u32;
+                distinct.push(value.clone());
+            }
+            *place
+        });
+        Self {
+            codes: codes.collect(),
+            numeric: self.numeric,
+            distinct,
+            ranks: OnceLock::new(),
+        }
     }
 
     /// Valeur d'une entité.

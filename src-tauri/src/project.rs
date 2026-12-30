@@ -10,11 +10,12 @@ use gisele_core::camera::View;
 use gisele_core::layer::GeometryKind;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::Filter;
+use gisele_io::{CsvSettings, Filter};
 use serde::{Deserialize, Serialize};
 
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
+use crate::joins::{Basis, Junction};
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
 use crate::map_view::Basemap;
 
@@ -22,7 +23,9 @@ pub const EXTENSION: &str = "gisele";
 /// Version du format. Elle n'augmente que si un Gisèle plus ancien se tromperait en lisant le
 /// fichier. Une rubrique ajoutée doit rester facultative (`#[serde(default)]`), pour que les
 /// projets déjà enregistrés s'ouvrent toujours.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Suffit à un projet sans tableau.
+const WITHOUT_TABLE: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,8 +61,8 @@ struct SavedLayer {
     /// Nom de la couche dans son fichier. Voir [`Source::table`].
     table: Option<String>,
     crs: u16,
-    /// Pour présenter la couche même si son fichier manque.
-    kind: GeometryKind,
+    /// Pour présenter la couche même si son fichier manque. `None` : un tableau, sans géométrie.
+    kind: Option<GeometryKind>,
     /// Rang de son groupe dans la liste.
     group: Option<usize>,
     visible: bool,
@@ -71,6 +74,18 @@ struct SavedLayer {
     filters: Vec<Filter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     query: Option<String>,
+    #[serde(default, skip_serializing_if = "CsvSettings::is_empty")]
+    csv: CsvSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joins: Vec<SavedJoin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SavedJoin {
+    /// Rang du tableau parmi les couches.
+    table: usize,
+    #[serde(flatten)]
+    how: Junction,
 }
 
 /// Emplacement d'un fichier. Le premier suit un projet déplacé avec ses données, le second un
@@ -149,6 +164,15 @@ impl Project {
             first_color: layer.first_style.color,
             filters: layer.sieve.filters.clone(),
             query: layer.sieve.query.clone(),
+            csv: layer.source.csv.clone(),
+            joins: (layer.joins.iter())
+                .filter_map(|join| {
+                    Some(SavedJoin {
+                        table: list.rank(join.table)?,
+                        how: join.how.clone(),
+                    })
+                })
+                .collect(),
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
             name: group.name.clone(),
@@ -156,7 +180,13 @@ impl Project {
             open: group.open,
         });
         Self {
-            version: VERSION,
+            version: if (list.layers.iter())
+                .any(|layer| layer.kind.is_none() || !layer.source.csv.is_empty())
+            {
+                VERSION
+            } else {
+                WITHOUT_TABLE
+            },
             map: MapSettings {
                 basemap: list.basemap,
                 crs: list.wanted.code(),
@@ -199,7 +229,9 @@ impl Project {
             ..LayerList::default()
         };
         let mut above = None;
+        let mut joins = Vec::new();
         for layer in self.layers {
+            joins.push(layer.joins);
             let group = layer.group.and_then(|rank| list.groups.get(rank));
             let mut group = group.map(|group| group.id);
             // Les couches d'un groupe se suivent. Dans un fichier retouché, les autres en sortent.
@@ -219,6 +251,7 @@ impl Project {
                 source: Source {
                     path,
                     table: layer.table,
+                    csv: layer.csv,
                 },
                 style: layer.style.settled(),
                 first_style: LayerStyle::new(layer.first_color),
@@ -235,14 +268,25 @@ impl Project {
                     filters: layer.filters,
                     query: layer.query,
                 },
+                joins: Vec::new(),
                 kept: None,
                 shown: None,
                 data: Arc::default(),
+                own: Arc::default(),
                 attributes: Arc::default(),
+                basis: Basis::default(),
                 index: Arc::default(),
             });
         }
         list.forget_empty();
+        let ids: Vec<u32> = list.layers.iter().map(|layer| layer.id).collect();
+        for (id, joins) in ids.iter().zip(joins) {
+            for SavedJoin { table, how } in joins {
+                if let Some(table) = ids.get(table) {
+                    list.set_join(*id, *table, Some(how));
+                }
+            }
+        }
         (list, self.map.view)
     }
 
@@ -302,7 +346,7 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use gisele_io::Rule;
+    use gisele_io::{Kind, Points, Rule};
 
     use super::*;
     use crate::layers::tests::list;
@@ -361,6 +405,13 @@ mod tests {
         };
         before.set_filter(3, "contenance", Some(rule));
         before.set_query(3, Some("commune = 'Bourges'".into()));
+        before.layers[1].kind = None;
+        let how = Junction {
+            field: "insee".into(),
+            key: "code".into(),
+            columns: Some(vec!["habitants".into()]),
+        };
+        before.set_join(3, 1, Some(how.clone()));
         before.basemap = Some(Basemap::None);
         before.wanted = Projection::Lambert93;
         let view = View {
@@ -385,8 +436,19 @@ mod tests {
         assert_eq!(Project::new(&after, shown, Some(folder.path())), saved);
         assert_eq!(after.projection, Projection::Lambert93);
         assert!(after.layers[0].first_style != after.layers[0].style);
+        // Relié, le tableau a quitté le groupe pour le haut de la liste.
         let groups: Vec<_> = after.layers.iter().map(|layer| layer.group).collect();
-        assert_eq!(groups, [None, Some(100), Some(100), None]);
+        assert_eq!(groups, [None, Some(100), None, None]);
+        let join = &after.layers[2].joins[0];
+        assert_eq!((join.table, &join.how), (after.layers[3].id, &how));
+
+        // Dans un fichier retouché, un tableau peut manquer ou ne pas en être un.
+        let mut odd = saved;
+        for table in [0, 2, 42] {
+            let how = how.clone();
+            odd.layers[2].joins.push(SavedJoin { table, how });
+        }
+        assert_eq!(open(odd, folder.path()).layers[2].joins.len(), 1);
     }
 
     #[test]
@@ -460,13 +522,50 @@ mod tests {
     }
 
     #[test]
+    fn a_table_is_saved_with_its_settings() {
+        let mut before = list(&["communes", "population"]);
+        assert_eq!(Project::new(&before, None, None).version, WITHOUT_TABLE);
+        let settings = CsvSettings {
+            kinds: [("code".into(), Kind::Text)].into(),
+            ..CsvSettings::default()
+        };
+        before.layers[1].kind = None;
+        before.layers[1].source.csv = settings.clone();
+        let saved = Project::new(&before, None, None);
+        assert_eq!(saved.version, VERSION);
+        let text = serde_json::to_string(&saved).unwrap();
+        assert_eq!(
+            text.matches(r#""csv":{"kinds":{"code":"text"}}"#).count(),
+            1
+        );
+        let after = open(Project::parse(&text).unwrap(), Path::new("."));
+        assert_eq!(after.layers[1].kind, None);
+        assert_eq!(after.layers[1].source.csv, settings);
+        assert!(after.layers[0].source.csv.is_empty());
+
+        // Placé sur la carte, il demande encore cette version.
+        before.layers[1].kind = Some(GeometryKind::Points);
+        before.layers[1].source.csv.points = Some(Points {
+            x: "lon".into(),
+            y: "lat".into(),
+        });
+        let saved = Project::new(&before, None, None);
+        assert_eq!(saved.version, VERSION);
+        let text = serde_json::to_string(&saved).unwrap();
+        assert!(text.contains(r#""points":{"x":"lon","y":"lat"}"#));
+        let after = open(Project::parse(&text).unwrap(), Path::new("."));
+        assert_eq!(after.layers[1].source.csv, before.layers[1].source.csv);
+        assert_eq!(after.layers[1].kind, Some(GeometryKind::Points));
+    }
+
+    #[test]
     fn a_damaged_project_is_refused() {
         let error = |text: &str| Project::parse(text).unwrap_err();
         assert_eq!(error(""), "project_content");
         assert_eq!(error("{}"), "project_content");
         assert_eq!(error(&FIRST[..400]), "project_content");
         assert_eq!(
-            error(&FIRST.replace("\"kind\"", "\"autre\"")),
+            error(&FIRST.replace("\"visible\"", "\"autre\"")),
             "project_content"
         );
         assert_eq!(error(r#"{"version": 99, "autre": 1}"#), "project_newer");
