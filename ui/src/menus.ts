@@ -42,6 +42,8 @@ export type Item = {
   icon?: string;
   /** Couleur d'une couche, montrée devant son nom. */
   color?: Rgb;
+  /** Couleurs d'une palette, montrées devant son nom. */
+  bands?: Rgb[];
   /** Absent : l'entrée est grisée. */
   run?: () => void;
   /** Remplace la liste par ces choix, au lieu d'agir. */

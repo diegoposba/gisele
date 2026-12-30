@@ -47,6 +47,14 @@ export function toRgb({ hue, saturation, value }: Hsv): Rgb {
   return [part(5), part(3), part(1)];
 }
 
+/** Contour assorti à une couleur. Même calcul que `shaded`, dans crates/gisele-core/src/style.rs. */
+export function shaded(color: Rgb): Rgb {
+  const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+  const [r, g, b] = color.map((part) => Math.round(toSrgb(toLinear(part / 255) * 0.35) * 255));
+  return [r, g, b];
+}
+
 /** Les huit couleurs que Gisèle donne aux nouvelles couches. Elles viennent de design/tokens.css. */
 export function defaultColors(): Rgb[] {
   const styles = getComputedStyle(document.documentElement);

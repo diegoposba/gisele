@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { linesFor, shownCategories } from './categories';
+  import { shownCategories } from './categories';
   import EyeButton from './EyeButton.svelte';
   import { addsToSelection } from './keys';
   import { describeLayer, isLost, isTable, type Layer, type LayerGroup } from './layers';
@@ -52,12 +52,11 @@
   const concealed = $derived(!flat && (!layer.visible || group?.visible === false));
   const detail = $derived(describeLayer(layer));
   const categories = $derived(shownCategories(layer));
-  /** Une couleur, ou celles de ses catégories en bandes égales. */
+  /** Une couleur, ou celles de ses premières catégories en bandes égales. */
   const paint = $derived.by(() => {
-    const lines = categories ? linesFor(categories, layer.sorting) : [];
-    const shown = lines.filter(({ entry }) => !entry.hidden);
+    const shown = categories?.first.filter(({ hidden }) => !hidden) ?? [];
     if (!shown.length) return `rgb(${layer.style.color.join(' ')})`;
-    const bands = shown.map(({ entry: { color } }, i) => {
+    const bands = shown.map(({ color }, i) => {
       const [from, to] = [i, i + 1].map((rank) => `${(100 * rank) / shown.length}%`);
       return `rgb(${color.join(' ')}) ${from} ${to}`;
     });
@@ -79,7 +78,7 @@
   oncontextmenu={contextmenu}
 >
   <button
-    class={['stratum', layer.kind ?? 'table', { short: categories, active }]}
+    class={['stratum', layer.kind ?? 'table', { bands: categories }]}
     style:--layer={paint}
     aria-label={flat ? m.table_open({ name: layer.name }) : m.style_open({ name: layer.name })}
     title={flat ? m.tool_table() : m.layer_style()}
@@ -108,7 +107,7 @@
     <EyeButton id={layer.id} visible={layer.visible} />
     {#if active}<OpacityField {layer} />{/if}
   {/if}
-  {#if categories}<Legend {layer} {categories} {onstyle} />{/if}
+  {#if categories}<Legend {layer} {categories} {selected} {onstyle} />{/if}
   {@render children()}
 </li>
 
@@ -182,15 +181,9 @@
     background: var(--layer);
   }
 
-  /* La légende continue la colonne. */
-  .short {
-    bottom: auto;
-    height: 56px;
-  }
-
-  /* Avec son curseur d'opacité. */
-  .short.active {
-    height: 82px;
+  /* Elle borde aussi la légende, tant que ses bandes restent des bandes. */
+  .bands {
+    max-height: 320px;
   }
 
   .stratum:hover {

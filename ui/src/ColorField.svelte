@@ -12,6 +12,8 @@
     section: string;
     color: Rgb;
     open: boolean;
+    /** Couleurs proposées. Sans elles, celles des nouvelles couches. */
+    ready?: Rgb[];
     /** Présent si la couleur peut se choisir toute seule, comme le dit `matchText`. */
     matched?: boolean;
     matchText?: string;
@@ -24,6 +26,7 @@
     section,
     color,
     open,
+    ready = defaultColors(),
     matched,
     matchText = m.style_match(),
     ontoggle,
@@ -32,7 +35,6 @@
   }: Props = $props();
 
   const id = $props.id();
-  const defaults = defaultColors();
 </script>
 
 <div class="row">
@@ -60,7 +62,7 @@
 </div>
 
 {#if open}
-  <ColorChooser id="{id}-chooser" label={section} {color} ready={defaults} {oncolor}>
+  <ColorChooser id="{id}-chooser" label={section} {color} {ready} {oncolor}>
     {#if matched !== undefined}
       <label class="match">
         <input

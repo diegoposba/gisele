@@ -23,9 +23,6 @@ export type LayerStyle = {
   ringWidth: number;
 };
 
-/** Contour assorti d'une couche dont chaque entité a sa couleur. Voir `NEUTRAL` dans style.rs. */
-export const NEUTRAL: Rgb = [0x4d, 0x49, 0x43];
-
 export type ColorKey = 'color' | 'outline' | 'ring';
 type SizeKey = 'outlineWidth' | 'lineWidth' | 'pointSize' | 'ringWidth';
 
@@ -33,16 +30,25 @@ export type Field = { text: string } & (
   | { type: 'color'; key: ColorKey }
   | { type: 'opacity'; key: 'fillOpacity' }
   | { type: 'size'; key: SizeKey; min: number; max: number }
+  /** Contour des catégories : une couleur chacune, ou la même pour toutes. */
+  | { type: 'shared'; key: 'sameOutline' }
 );
 
 export type Section = { title: string; fields: Field[] };
 
-/** Réglages communs à tous les types de représentation : sans la couleur, que chacun choisit. */
-export function commonSections(kind: Layer['kind']): Section[] {
+/** Ce qui reste à régler quand chaque catégorie a ses couleurs. */
+export function sharedSections(kind: Layer['kind']): Section[] {
+  const shared: Field = { type: 'shared', key: 'sameOutline', text: m.category_same_outline() };
+  const outline = m.style_outline();
   const sections = sectionsFor(kind).map(({ title, fields }) => ({
     title,
-    fields: fields.filter((field) => field.type !== 'color' || field.key !== 'color'),
+    fields: [
+      ...(title === outline ? [shared] : []),
+      ...fields.filter((field) => field.type !== 'color'),
+    ],
   }));
+  // Une couche qui mélange les géométries n'a pas de section pour ses contours.
+  if (kind === 'mixed') sections.unshift({ title: outline, fields: [shared] });
   return sections.filter(({ fields }) => fields.length > 0);
 }
 

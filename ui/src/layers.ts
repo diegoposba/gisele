@@ -19,8 +19,6 @@ export type Layer = {
   /** D'où elle vient. `points` : colonnes qui la placent, si c'est un tableau mis sur la carte. */
   source: { file: string; folder: string; points: Points | null };
   style: LayerStyle;
-  /** Aspect à l'ouverture du fichier. */
-  firstStyle: LayerStyle;
   /** `null` : un tableau, sans géométrie. */
   kind: 'points' | 'lines' | 'polygons' | 'mixed' | null;
   features: number;

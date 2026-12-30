@@ -1,51 +1,56 @@
 // Catégories d'une couche : une couleur par valeur d'un champ. Rust les garde, et range les
-// entités.
+// entités. Un champ peut avoir des milliers de valeurs : seules les premières viennent avec la
+// couche, les autres se lisent à mesure (`CategoryLines`).
 import { invoke } from '@tauri-apps/api/core';
 import source from '../../design/palettes.json';
-import { fromHex, type Rgb } from './color';
+import { fromHex, shaded, type Rgb } from './color';
 import { formatValue, type Value } from './feature.svelte';
-import type { ColumnSummary } from './filters';
 import type { Layer } from './layers';
 import { m } from './paraglide/messages.js';
 
 /** Types de représentation. Mêmes noms que `Look`, dans src-tauri/src/categories.rs. */
 export type Look = 'simple' | 'categories';
 
-/** Une ligne de la légende. `name` : écrit à la main, ou `null` si c'est la valeur elle-même. */
-export type Entry = { name: string | null; color: Rgb; hidden: boolean };
-export type Category = Entry & { value: Exclude<Value, null> };
+/** Aspect d'une catégorie. `name` : écrit à la main. `outline` : absent s'il suit la couleur. */
+export type Entry = {
+  name?: string | null;
+  color: Rgb;
+  outline?: Rgb | null;
+  hidden?: boolean;
+};
+/** `rank` : ce qui la désigne auprès de Rust. Il ne change pas quand l'ordre change. */
+export type Category = Entry & { rank: number; value: Exclude<Value, null> };
 
-/** Mêmes champs que `Categories`, dans src-tauri/src/categories.rs. */
+/** Mêmes champs que `Brief`, dans src-tauri/src/categories.rs. */
 export type Categories = {
   field: string;
   /** Titre de la légende. `null` : le nom du champ. */
   title: string | null;
   palette: string;
   reversed: boolean;
-  /** Dans l'ordre de la légende. */
-  items: Category[];
-  /** Valeurs qui ne sont pas dans la liste. */
-  other: Entry;
-  /** Cases vides. */
+  /** Les premières, dans l'ordre de la légende. */
+  first: Category[];
+  count: number;
+  /** Change dès que l'une d'elles change : ce que l'on a lu est à relire. */
+  turn: number;
+  /** Entités sans valeur. */
   empty: Entry;
+  /** Le même contour, `outline`, pour toutes les entités. */
+  sameOutline: boolean;
+  outline: Rgb;
 };
 
 export type Sorting = {
   /** Faux : le champ n'existe plus. */
   found: boolean;
-  /** Valeurs différentes rangées dans « Autres ». */
-  others: number;
   /** Des entités n'ont pas de valeur. */
   empty: boolean;
 };
 
-/** Rang d'une catégorie, ou une des deux lignes toujours à la fin. */
-export type Part = number | 'other' | 'empty';
-
+/** Une ligne de la légende. */
 export type Line = {
-  /** Ne change pas quand l'ordre change. */
-  key: string;
-  part: Part;
+  /** `null` : « Sans valeur », toujours à la fin. */
+  rank: number | null;
   entry: Entry;
   /** Son nom, tant que l'utilisateur n'en écrit pas un autre. */
   usual: string;
@@ -68,42 +73,35 @@ export function palettes(): Palette[] {
   }));
 }
 
+/** Types de représentation d'une couche. Sans `look` : prévu, pas encore fait (docs/M3.md). */
+export function looksFor(kind: Layer['kind']): { text: string; look?: Look }[] {
+  return [
+    { text: m.look_simple(), look: 'simple' },
+    { text: m.look_categories(), look: 'categories' },
+    { text: m.look_choropleth() },
+    ...(kind === 'mixed' ? [] : [{ text: m.look_size() }]),
+    ...(kind === 'points' ? [{ text: m.look_heatmap() }, { text: m.look_h3() }] : []),
+  ];
+}
+
 /** Les catégories que la couche montre, si elle est représentée ainsi et que son champ existe. */
 export function shownCategories({ look, categories, sorting }: Layer): Categories | null {
   return look === 'categories' && sorting?.found !== false ? categories : null;
 }
 
-/** Lignes de la légende. « Autres » et « Sans valeur » n'y sont que s'il y en a. */
-export function linesFor({ items, other, empty }: Categories, sorting: Sorting | null): Line[] {
-  const lines: Line[] = items.map((entry, part) => ({
-    key: JSON.stringify(entry.value),
-    part,
-    entry,
-    usual: formatValue(entry.value),
-  }));
-  if (sorting?.others) {
-    lines.push({ key: 'other', part: 'other', entry: other, usual: m.category_other() });
-  }
-  if (sorting?.empty) {
-    lines.push({ key: 'empty', part: 'empty', entry: empty, usual: m.category_empty() });
-  }
-  return lines;
+export function lineOf(category: Category): Line {
+  return { rank: category.rank, entry: category, usual: formatValue(category.value) };
 }
 
-/** Les mêmes catégories, une ligne changée. */
-export function withEntry(categories: Categories, part: Part, change: Partial<Entry>): Categories {
-  if (typeof part === 'string') {
-    return { ...categories, [part]: { ...categories[part], ...change } };
-  }
-  const items = categories.items.map((item, i) => (i === part ? { ...item, ...change } : item));
-  return { ...categories, items };
+/** La ligne « Sans valeur ». Aucune si toutes les entités en ont une. */
+export function emptyLine({ categories, sorting }: Layer): Line | null {
+  if (!categories || !sorting?.empty) return null;
+  return { rank: null, entry: categories.empty, usual: m.category_empty() };
 }
 
-/** Les mêmes catégories, l'une à une autre place. */
-export function moved(categories: Categories, from: number, to: number): Categories {
-  const items = [...categories.items];
-  items.splice(to, 0, ...items.splice(from, 1));
-  return { ...categories, items };
+/** Contour d'une catégorie sur la carte. Mêmes règles que `Categories::tint`, dans Rust. */
+export function outlineOf(entry: Entry, { sameOutline, outline }: Categories): Rgb {
+  return sameOutline ? outline : (entry.outline ?? shaded(entry.color));
 }
 
 export function setLook(id: number, look: Look) {
@@ -114,25 +112,41 @@ export function readFields(id: number): Promise<{ name: string; numeric: boolean
   return invoke('layer_fields', { id });
 }
 
-/** Sur le même champ, reprend les valeurs les plus fréquentes parmi les entités filtrées. */
 export function sortBy(id: number, field: string): Promise<void> {
   return invoke('sort_by', { id, field });
 }
 
-export function setCategories(id: number, categories: Categories) {
-  void invoke('set_categories', { id, categories });
+/** Catégories dont la valeur ou le nom contient `search`. `total` : combien, en tout. */
+export function readCategories(
+  layer: number,
+  search: string,
+  count: number,
+): Promise<{ rows: Category[]; total: number }> {
+  return invoke('category_page', { layer, search, skip: 0, count });
+}
+
+export function setCategory(
+  id: number,
+  rank: number | null,
+  { name, color, outline, hidden }: Entry,
+) {
+  const entry = { name, color, outline, hidden: hidden ?? false };
+  void invoke('set_category', { id, rank, entry });
+}
+
+/** `from`, `to` : places dans la légende. */
+export function moveCategory(id: number, from: number, to: number) {
+  void invoke('move_category', { id, from, to });
+}
+
+export function setLegendTitle(id: number, title: string | null) {
+  void invoke('set_legend_title', { id, title });
 }
 
 export function setPalette(id: number, palette: string, reversed: boolean) {
   void invoke('set_palette', { id, palette, reversed });
 }
 
-/** Valeurs d'« Autres », les plus fréquentes d'abord. Voir `readColumn`. */
-export function readOthers(layer: number, search: string, skip = 0): Promise<ColumnSummary> {
-  return invoke('other_values', { layer, search, skip });
-}
-
-/** Sort une valeur d'« Autres ». */
-export function addCategory(id: number, value: Value) {
-  void invoke('add_category', { id, value });
+export function setCategoryOutline(id: number, same: boolean, color: Rgb) {
+  void invoke('set_category_outline', { id, same, color });
 }

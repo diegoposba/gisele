@@ -1,33 +1,60 @@
 <script lang="ts">
-  // Légende d'une couche, sous son nom. Ses couleurs continuent la colonne de gauche, une strate
-  // par catégorie.
-  import {
-    linesFor,
-    setCategories,
-    withEntry,
-    type Categories,
-    type Entry,
-    type Part,
-  } from './categories';
+  // Légende d'une couche : ses catégories, en retrait sous son nom.
+  import { emptyLine, setCategory, setLegendTitle, type Categories, type Line } from './categories';
+  import { CategoryLines } from './categoryLines.svelte';
+  import CategorySwatch from './CategorySwatch.svelte';
   import Icon from './Icon.svelte';
   import { openGroup, type Layer } from './layers';
   import NameInput from './NameInput.svelte';
   import { m } from './paraglide/messages.js';
+  import { getLocale } from './paraglide/runtime.js';
 
-  type Props = { layer: Layer; categories: Categories; onstyle: () => void };
-  let { layer, categories, onstyle }: Props = $props();
+  type Props = { layer: Layer; categories: Categories; selected: boolean; onstyle: () => void };
+  let { layer, categories, selected, onstyle }: Props = $props();
 
-  const lines = $derived(linesFor(categories, layer.sorting));
+  /** Lignes montrées au repos. Une ou deux de plus se montrent toutes : le bouton prendrait la
+   *  même place. */
+  const FEW = 5;
 
-  function change(part: Part, entry: Partial<Entry>) {
-    setCategories(layer.id, withEntry(categories, part, entry));
-  }
+  const read = new CategoryLines(() => layer);
+  const few = $derived(categories.count <= FEW + 1 ? FEW + 1 : FEW);
+  const lines = $derived(read.whole ? read.lines : read.lines.slice(0, few));
+  const empty = $derived(emptyLine(layer));
+  const left = $derived(categories.count - lines.length);
 </script>
 
-<div class="legend" role="group" aria-label={m.legend_of({ name: layer.name })}>
+{#snippet row({ rank, entry, usual }: Line)}
+  {const name = $derived(entry.name ?? usual)}
+  <div class={['line', { hidden: entry.hidden }]}>
+    <button
+      class="swatch"
+      aria-label={m.style_open({ name })}
+      title={m.layer_style()}
+      onclick={onstyle}
+    >
+      <CategorySwatch {entry} {categories} kind={layer.kind} />
+    </button>
+    <NameInput
+      label={m.category_name({ name: usual })}
+      name={entry.name ?? null}
+      {usual}
+      onname={(name) => setCategory(layer.id, rank, { ...entry, name })}
+    />
+    <button
+      class="eye"
+      aria-label={entry.hidden ? m.category_show({ name }) : m.category_hide({ name })}
+      title={entry.hidden ? m.layer_show() : m.layer_hide()}
+      onclick={() => setCategory(layer.id, rank, { ...entry, hidden: !entry.hidden })}
+    >
+      <Icon name={entry.hidden ? 'oeil-barre' : 'oeil'} size={18} />
+    </button>
+  </div>
+{/snippet}
+
+<div class={['legend', { selected }]} role="group" aria-label={m.legend_of({ name: layer.name })}>
   <div class="line title">
     <button
-      class={['fold', { open: layer.open }]}
+      class={['turn', { open: layer.open }]}
       aria-expanded={layer.open}
       aria-label={layer.open ? m.legend_fold() : m.legend_unfold()}
       title={layer.open ? m.legend_fold() : m.legend_unfold()}
@@ -39,103 +66,91 @@
       label={m.legend_title()}
       name={categories.title}
       usual={categories.field}
-      onname={(title) => setCategories(layer.id, { ...categories, title })}
+      onname={(title) => setLegendTitle(layer.id, title)}
     />
   </div>
   {#if layer.open}
-    {#each lines as { key, part, entry, usual } (key)}
-      {const name = $derived(entry.name ?? usual)}
-      <div class={['line', { hidden: entry.hidden }]}>
-        <button
-          class={['stratum', layer.kind]}
-          style:--layer="rgb({entry.color.join(' ')})"
-          aria-label={m.style_open({ name })}
-          title={m.layer_style()}
-          onclick={onstyle}
-        ></button>
-        <NameInput
-          label={m.category_name({ name: usual })}
-          name={entry.name}
-          {usual}
-          onname={(name) => change(part, { name })}
-        />
-        <button
-          class="eye"
-          aria-label={entry.hidden ? m.category_show({ name }) : m.category_hide({ name })}
-          title={entry.hidden ? m.layer_show() : m.layer_hide()}
-          onclick={() => change(part, { hidden: !entry.hidden })}
-        >
-          <Icon name={entry.hidden ? 'oeil-barre' : 'oeil'} size={18} />
-        </button>
-      </div>
+    {#each lines as line (line.rank)}
+      {@render row(line)}
     {/each}
+    {#if empty}{@render row(empty)}{/if}
+    {#if left > 0 || read.whole}
+      <div class="fold">
+        {#if left > 0}
+          <button onclick={() => (read.whole ? read.more() : (read.whole = true))}>
+            {m.category_more({ count: left.toLocaleString(getLocale()) })}
+          </button>
+        {/if}
+        {#if read.whole}
+          <button onclick={() => read.fold()}>{m.category_less()}</button>
+        {/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
 <style>
+  /* En retrait sous le nom de sa couche, dont la colonne de couleur la borde à gauche. */
   .legend {
-    padding-bottom: 6px;
+    padding: 0 0 8px 62px;
     font: 400 var(--texte-legende) var(--police-texte);
+  }
+
+  .selected {
+    background: var(--couleur-choix);
   }
 
   .line {
     position: relative;
     display: flex;
     align-items: center;
+    gap: 9px;
     height: 26px;
-    padding: 0 14px 0 44px;
+    padding-right: 14px;
   }
 
   .title {
     color: var(--couleur-texte-2);
   }
 
-  .fold {
+  .turn {
     position: absolute;
-    inset: 0 auto 0 0;
+    top: 3px;
+    left: -20px;
     display: grid;
     place-items: center;
-    width: var(--strate-largeur);
+    width: 20px;
+    height: 20px;
     transform: rotate(-90deg);
   }
 
-  .fold.open {
+  .turn.open {
     transform: none;
   }
 
-  .fold:hover {
+  .turn:hover {
     color: var(--couleur-texte);
   }
 
   button:focus-visible {
-    outline-offset: -2px;
+    outline-offset: -1px;
   }
 
-  .stratum {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: var(--strate-largeur);
-    background: var(--layer);
+  .swatch {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    height: 16px;
   }
 
-  .stratum:hover {
-    box-shadow: inset 0 0 0 2px var(--couleur-texte);
-  }
-
-  .lines {
-    background: linear-gradient(var(--layer), var(--layer)) center / 4px 100% no-repeat;
-  }
-
-  .points {
-    background: radial-gradient(circle, var(--layer) 6px, transparent 6.5px);
+  .swatch:hover {
+    outline: 1px solid var(--couleur-texte);
+    outline-offset: 1px;
   }
 
   .hidden {
     color: var(--couleur-texte-2);
-  }
-
-  .hidden .stratum {
-    opacity: 0.3;
   }
 
   .eye {
@@ -156,5 +171,19 @@
   .eye:hover {
     background: var(--couleur-retrait);
     color: var(--couleur-texte);
+  }
+
+  .fold {
+    display: flex;
+    gap: 16px;
+    padding-top: 4px;
+  }
+
+  .fold button {
+    color: var(--couleur-accent-texte);
+  }
+
+  .fold button:hover {
+    text-decoration: underline;
   }
 </style>
