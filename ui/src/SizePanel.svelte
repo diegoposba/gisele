@@ -1,29 +1,37 @@
 <script lang="ts">
-  // Réglages d'une taille, dans la symbologie : le nombre, l'aspect des cercles ou des traits, puis
-  // les polygones que l'on peut montrer dessous.
+  // Réglages d'une taille, dans la symbologie : le nombre, l'aspect des cercles ou des traits, leur
+  // couleur, puis les polygones que l'on peut montrer dessous.
   import { untrack } from 'svelte';
   import { Ahead } from './ahead.svelte';
+  import CategoriesPanel from './CategoriesPanel.svelte';
   import type { Measure } from './choropleth';
+  import ChoroplethPanel from './ChoroplethPanel.svelte';
   import { defaultColors, type Rgb } from './color';
   import ColorField from './ColorField.svelte';
   import EntryRow, { type Part } from './EntryRow.svelte';
   import { describeFailure } from './feature.svelte';
   import { formatPercent, formatSize, type Layer } from './layers';
-  import { emptyLine, outlineOf, setLegendOutline, type Line } from './legend';
+  import { emptyLine, outlineOf, setLegendOutline, type Line, type Look } from './legend';
   import MeasureField from './MeasureField.svelte';
+  import MenuField from './MenuField.svelte';
   import NameInput from './NameInput.svelte';
   import { m } from './paraglide/messages.js';
   import RangeField from './RangeField.svelte';
-  import { markOf, setScale, signsOf, sizeBy, type Ground, type Scale } from './size';
+  import { markOf, setScale, setSizeColor, signsOf, sizeBy, type Ground, type Scale } from './size';
 
   let { layer }: { layer: Layer } = $props();
 
   const size = $derived(layer.size);
   const mark = $derived(markOf(layer.kind));
-  const ahead = new Ahead(() => layer);
-  const empty = $derived(emptyLine(layer));
+  const ahead = new Ahead(() => layer, 'size');
+  const empty = $derived(emptyLine(layer, 'size'));
   const signs = $derived(signsOf(layer.sizing));
   const ready = defaultColors();
+  const hues: { text: string; look: Look }[] = [
+    { text: m.size_plain(), look: 'simple' },
+    { text: m.look_categories(), look: 'categories' },
+    { text: m.look_choropleth(), look: 'choropleth' },
+  ];
 
   // Attendre la réponse de Rust ferait reculer les curseurs : elle ne compte que si autre chose les
   // change, l'annulation par exemple.
@@ -92,17 +100,6 @@
   {const title = $derived(mark === 'lines' ? m.size_lines() : m.size_circles())}
   <section aria-label={title}>
     <h3>{title}</h3>
-    {#each lines.map((line) => ahead.latest(line)) as line (line.rank)}
-      {const label = $derived(line.rank ? m.size_below() : m.style_color())}
-      <ColorField
-        {label}
-        section="{title}, {label}"
-        color={line.entry.color}
-        open={open === line.rank}
-        ontoggle={() => toggle(line.rank)}
-        oncolor={(color) => ahead.change(line, { color })}
-      />
-    {/each}
     {#if mark === 'points'}
       <RangeField
         label={m.size_largest()}
@@ -155,24 +152,71 @@
       </div>
     {/if}
   </section>
+  <div class="colors">
+    <h3>{m.style_color()}</h3>
+    <MenuField
+      label={m.look_label()}
+      read={() => [
+        {
+          items: hues.map(({ text, look }) => ({
+            text,
+            checked: look === size.color,
+            run: () => setSizeColor(layer.id, look),
+          })),
+        },
+      ]}
+    >
+      <span>{hues.find(({ look }) => look === size.color)?.text}</span>
+    </MenuField>
+    {#if size.color === 'categories'}
+      <CategoriesPanel {layer} />
+    {:else if size.color === 'choropleth'}
+      <ChoroplethPanel {layer} />
+    {:else}
+      {#each lines.map((line) => ahead.latest(line)) as line (line.rank)}
+        {const label = $derived(line.rank ? m.size_below() : m.style_color())}
+        <ColorField
+          {label}
+          section="{title}, {label}"
+          color={line.entry.color}
+          open={open === line.rank}
+          ontoggle={() => toggle(line.rank)}
+          oncolor={(color) => ahead.change(line, { color })}
+        />
+      {/each}
+    {/if}
+  </div>
   {#if mark === 'points'}
     {const outline = $derived(picked ?? outlineOf(ahead.latest(lines[0]).entry, size))}
     <section aria-label={m.style_outline()}>
       <h3>{m.style_outline()}</h3>
-      <ColorField
-        label={m.style_color()}
-        section={m.style_outline()}
-        color={outline}
-        open={open === 'ring'}
-        matched={!size.sameOutline}
-        matchText={m.category_match()}
-        ontoggle={() => toggle('ring')}
-        oncolor={(color) => {
-          picked = color;
-          setLegendOutline(layer.id, true, color);
-        }}
-        onmatch={(matched) => setLegendOutline(layer.id, !matched, outline)}
-      />
+      {#if size.color !== 'simple'}
+        <label class="show">
+          <input
+            type="checkbox"
+            checked={size.sameOutline}
+            onchange={({ currentTarget }) =>
+              setLegendOutline(layer.id, 'size', currentTarget.checked, size.outline)}
+          />
+          {m.category_same_outline()}
+        </label>
+      {/if}
+      {#if size.color === 'simple' || size.sameOutline}
+        <ColorField
+          label={m.style_color()}
+          section={m.style_outline()}
+          color={outline}
+          open={open === 'ring'}
+          matched={size.color === 'simple' ? !size.sameOutline : undefined}
+          matchText={m.category_match()}
+          ontoggle={() => toggle('ring')}
+          oncolor={(color) => {
+            picked = color;
+            setLegendOutline(layer.id, 'size', true, color);
+          }}
+          onmatch={(matched) => setLegendOutline(layer.id, 'size', !matched, outline)}
+        />
+      {/if}
       <RangeField
         label={m.style_width()}
         value={scale.ringWidth}
@@ -232,12 +276,18 @@
 {/if}
 
 <style>
-  section {
+  section,
+  .colors {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 9px;
     padding: 10px 0 12px;
     border-top: 1px solid var(--couleur-filet);
+  }
+
+  /* Les réglages de ses couleurs suivent leur type. */
+  .colors > :global(section:first-of-type) {
+    padding-top: 0;
   }
 
   .first {

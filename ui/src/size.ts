@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { type Measure } from './choropleth';
 import type { Rgb } from './color';
 import type { Layer } from './layers';
-import type { Entry, LegendStyle, Line } from './legend';
+import type { Entry, LegendStyle, Line, Look } from './legend';
 import { m } from './paraglide/messages.js';
 
 /** Mêmes champs que `Scale`, dans src-tauri/src/size.rs. En pixels, sauf l'opacité. */
@@ -32,6 +32,8 @@ export type Ground = {
 /** Mêmes champs que `Brief`, dans src-tauri/src/size.rs. */
 export type Size = LegendStyle &
   Measure & {
+    /** Type dont viennent les couleurs, avec les mêmes réglages. `simple` : celles d'`items`. */
+    color: Look;
     scale: Scale;
     ground: Ground;
     /** Aspect des nombres positifs, puis des négatifs. */
@@ -70,6 +72,14 @@ export function signLines({ items }: Size, sizing: Sizing): Line[] {
   return signs.map((rank) => ({ rank, entry: items[rank], usual: names[rank] }));
 }
 
+/** Pour montrer des tailles seules, quand la couleur dit autre chose. */
+const NEUTRAL: Rgb = [138, 130, 117];
+
+/** Aspect d'un signe de la légende, `rank`, sans sa couleur : les nombres négatifs sont vides. */
+export function neutral(entry: Entry, rank: number): Entry {
+  return { ...entry, color: NEUTRAL, outline: null, hollow: rank === 1 };
+}
+
 const ROUND = [9, 8, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1];
 
 /** Le nombre rond juste en dessous. */
@@ -100,6 +110,10 @@ export function examples(
 
 export function sizeBy(id: number, measure: Measure): Promise<void> {
   return invoke('size_by', { id, measure });
+}
+
+export function setSizeColor(id: number, look: Look) {
+  void invoke('set_size_color', { id, look });
 }
 
 export function setScale(id: number, scale: Scale, ground: Ground) {

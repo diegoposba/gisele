@@ -8,7 +8,7 @@
 </script>
 
 <span
-  class={[kind, { hidden: entry.hidden, hatched: entry.hatched }]}
+  class={[kind, { hidden: entry.hidden, hatched: entry.hatched, hollow: entry.hollow }]}
   style:--fond="rgb({entry.color.join(' ')})"
   style:--contour="rgb({outlineOf(entry, legend).join(' ')})"
 ></span>
@@ -40,5 +40,17 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
+  }
+
+  /* Il dit le signe d'un nombre, pas sa couleur. */
+  .hollow {
+    border-color: var(--couleur-texte-2);
+    background: none;
+  }
+
+  .hollow.lines {
+    height: 6px;
+    border: solid var(--couleur-texte-2);
+    border-width: 2px 0;
   }
 </style>

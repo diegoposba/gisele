@@ -8,7 +8,7 @@
   import { describeFailure } from './feature.svelte';
   import Icon from './Icon.svelte';
   import type { Layer } from './layers';
-  import { emptyLine, readFields, setPalette, type Line } from './legend';
+  import { drawnAs, emptyLine, readFields, setPalette, type Line } from './legend';
   import MenuField from './MenuField.svelte';
   import type { Group } from './menus';
   import NameInput from './NameInput.svelte';
@@ -27,10 +27,10 @@
   const categories = $derived(layer.categories);
   const palette = $derived(choices.find((choice) => choice.id === categories?.palette));
   const read = new CategoryLines(() => layer);
-  const ahead = new Ahead(() => layer);
+  const ahead = new Ahead(() => layer, 'categories');
   const lines = $derived(read.lines.map((line) => ahead.latest(line)));
   const empty = $derived.by(() => {
-    const line = emptyLine(layer);
+    const line = emptyLine(layer, 'categories');
     return line && ahead.latest(line);
   });
 
@@ -141,7 +141,7 @@
           text: name,
           bands: colors,
           checked: id === palette.id,
-          run: () => setPalette(layer.id, id, categories.reversed),
+          run: () => setPalette(layer.id, 'categories', id, categories.reversed),
         }));
         return [{ items }];
       }}
@@ -154,7 +154,8 @@
       <input
         type="checkbox"
         checked={categories.reversed}
-        onchange={(event) => setPalette(layer.id, palette.id, event.currentTarget.checked)}
+        onchange={({ currentTarget }) =>
+          setPalette(layer.id, 'categories', palette.id, currentTarget.checked)}
       />
       {m.palette_reverse()}
     </label>
@@ -164,6 +165,7 @@
 {#snippet row(line: Line, place: number | null)}
   {const name = $derived(line.entry.name ?? line.usual)}
   {const offset = $derived(shift(place))}
+  {const { kind, outlines } = $derived(drawnAs(layer, categories!))}
   <div
     class={['place', { moving: drag, held: place !== null && drag?.from === place }]}
     style:transform={offset ? `translateY(${offset}px)` : undefined}
@@ -184,8 +186,8 @@
     {/if}
     <EntryRow
       {line}
-      legend={categories!}
-      kind={layer.kind}
+      legend={outlines}
+      {kind}
       ready={palette!.colors}
       part={open?.rank === line.rank ? open.part : undefined}
       onpart={(part) => (open = part === undefined ? null : { rank: line.rank, part })}

@@ -4,10 +4,16 @@
   import { writer } from './choropleth';
   import type { Layer } from './layers';
   import { outlineOf } from './legend';
-  import { examples, markOf, signsOf, type Size, type Sizing } from './size';
+  import { examples, markOf, neutral, signsOf, type Size, type Sizing } from './size';
 
-  type Props = { size: Size; sizing: Sizing; kind: Layer['kind'] };
-  let { size, sizing, kind }: Props = $props();
+  type Props = {
+    size: Size;
+    sizing: Sizing;
+    kind: Layer['kind'];
+    /** Les couleurs disent autre chose : elles ont leur propre légende. */
+    colored: boolean;
+  };
+  let { size, sizing, kind, colored }: Props = $props();
 
   /** Entre deux valeurs écrites, en pixels. */
   const LINE = 15;
@@ -17,7 +23,7 @@
   const mark = $derived(markOf(kind));
   /** Des nombres tous négatifs gardent leur signe et leur couleur. */
   const sign = $derived(signsOf(sizing)[0]);
-  const entry = $derived(size.items[sign]);
+  const entry = $derived(colored ? neutral(size.items[sign], sign) : size.items[sign]);
   const css = (color: number[]) => `rgb(${color.join(' ')})`;
   const shown = $derived.by(() => {
     const list = examples(sizing, mark);
@@ -38,8 +44,14 @@
 
 {#if mark === 'lines'}
   {#each shown as { text, wide }, i (i)}
+    {const edge = $derived(Math.min(2, Math.max(1, wide / 4)))}
     <span class="stroke" style:height="{Math.max(LINE + 3, wide + 4)}px">
-      <span style:width="{LONG}px" style:height="{wide}px" style:background={css(entry.color)}
+      <span
+        style:width="{LONG}px"
+        style:height="{wide}px"
+        style:background={entry.hollow
+          ? `linear-gradient(${css(entry.color)} ${edge}px, transparent 0 calc(100% - ${edge}px), ${css(entry.color)} 0)`
+          : css(entry.color)}
       ></span>
       {text}
     </span>
@@ -48,14 +60,15 @@
   <span class="circles" style:height="{height}px" style:width="{right + 20}px">
     <svg width={right + 17} {height} aria-hidden="true">
       {#each shown as { wide }, i (i)}
-        {const ring = $derived(Math.min(size.scale.ringWidth, wide / 6))}
+        {const least = $derived(entry.hollow ? 2 : 0)}
+        {const ring = $derived(Math.min(Math.max(size.scale.ringWidth, least), wide / 6))}
         <circle
           cx={right / 2}
           cy={height - wide / 2}
           r={(wide - ring) / 2}
-          fill={css(entry.color)}
+          fill={entry.hollow ? 'none' : css(entry.color)}
           fill-opacity={size.scale.opacity / 100}
-          stroke={css(outlineOf(entry, size))}
+          stroke={css(entry.hollow ? entry.color : outlineOf(entry, size))}
           stroke-width={ring}
         />
       {/each}

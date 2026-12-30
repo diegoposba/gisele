@@ -40,8 +40,7 @@
   /** Couleur dont le choix est déplié. */
   let open = $state<ColorKey | null>(null);
   const looks = $derived(looksFor(layer.kind));
-  // Sans champ choisi, il n'y a pas encore de contours à accorder.
-  // Une taille a ses propres sections.
+  // Sans champ choisi, il n'y a pas encore de contours à accorder. Une taille a ses propres sections.
   const sections = $derived.by(() => {
     if (!legend) return sectionsFor(layer.kind);
     return layer.look === 'size' ? [] : sharedSections(layer.kind);
@@ -108,7 +107,8 @@
           <input
             type="checkbox"
             checked={same}
-            onchange={(event) => setLegendOutline(layer.id, event.currentTarget.checked, outline!)}
+            onchange={({ currentTarget }) =>
+              setLegendOutline(layer.id, layer.look, currentTarget.checked, outline!)}
           />
           {field.text}
         </label>
@@ -121,7 +121,7 @@
             ontoggle={() => toggle('outline')}
             oncolor={(color) => {
               outline = color;
-              setLegendOutline(layer.id, true, color);
+              setLegendOutline(layer.id, layer.look, true, color);
             }}
           />
         {/if}

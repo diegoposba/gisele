@@ -39,7 +39,7 @@
   const bivariate = $derived(layer.bivariate);
   const crossing = $derived(layer.crossing);
   const palette = $derived(choices.find(({ id }) => id === bivariate?.palette) ?? choices[0]);
-  const ahead = new Ahead(() => layer);
+  const ahead = new Ahead(() => layer, 'bivariate');
   /** Choisis l'un après l'autre : la carte attend les deux. */
   let first = $derived.by<(Measure | null)[]>(() => {
     void id;
@@ -133,7 +133,7 @@
       text: grid.name,
       grid: { colors: cellColors(bivariate!, grid), columns },
       checked: grid.id === palette.id,
-      run: () => setPalette(layer.id, grid.id, false),
+      run: () => setPalette(layer.id, 'bivariate', grid.id, false),
     }));
     return [{ items }];
   }

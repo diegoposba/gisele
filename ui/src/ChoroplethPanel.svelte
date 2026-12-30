@@ -22,7 +22,7 @@
   import { describeFailure } from './feature.svelte';
   import GradientBand from './GradientBand.svelte';
   import Histogram from './Histogram.svelte';
-  import { emptyLine, setPalette } from './legend';
+  import { drawnAs, emptyLine, setPalette } from './legend';
   import type { Layer } from './layers';
   import MeasureField from './MeasureField.svelte';
   import MenuField from './MenuField.svelte';
@@ -41,9 +41,9 @@
   const grading = $derived(layer.grading);
   const palette = $derived(choices.find(({ id }) => id === choropleth?.palette));
   const gradient = $derived(choropleth?.method === 'continuous');
-  const ahead = new Ahead(() => layer);
+  const ahead = new Ahead(() => layer, 'choropleth');
   const lines = $derived(choropleth && grading ? classLines(choropleth, grading) : []);
-  const empty = $derived(emptyLine(layer));
+  const empty = $derived(emptyLine(layer, 'choropleth'));
 
   let error = $state<string | null>(null);
   /** Ligne dont les couleurs sont dépliées. */
@@ -118,7 +118,7 @@
           text: name,
           bands: sample(id),
           checked: id === palette?.id,
-          run: () => setPalette(layer.id, id, choropleth!.reversed),
+          run: () => setPalette(layer.id, 'choropleth', id, choropleth!.reversed),
         })),
     });
     return [group(false), group(true)];
@@ -182,7 +182,8 @@
       <input
         type="checkbox"
         checked={choropleth.reversed}
-        onchange={(event) => setPalette(layer.id, palette.id, event.currentTarget.checked)}
+        onchange={({ currentTarget }) =>
+          setPalette(layer.id, 'choropleth', palette.id, currentTarget.checked)}
       />
       {m.palette_reverse()}
     </label>
@@ -191,6 +192,7 @@
 
 {#if choropleth && palette && grading?.found}
   {const { range, histogram } = $derived(grading)}
+  {const { kind, outlines } = $derived(drawnAs(layer, choropleth))}
   <section class="spread" aria-label={m.choropleth_classes()}>
     {#if range && histogram && range[0] < range[1]}
       <Histogram
@@ -221,8 +223,8 @@
         {const rank = $derived(line.rank!)}
         <EntryRow
           {line}
-          legend={choropleth}
-          kind={layer.kind}
+          legend={outlines}
+          {kind}
           ready={sample(palette.id)}
           part={open?.rank === rank ? open.part : undefined}
           onpart={(part) => (open = part === undefined ? null : { rank, part })}
@@ -246,8 +248,8 @@
         {const line = $derived(ahead.latest(empty))}
         <EntryRow
           {line}
-          legend={choropleth}
-          kind={layer.kind}
+          legend={outlines}
+          {kind}
           ready={sample(palette.id)}
           part={open?.rank === null ? open.part : undefined}
           onpart={(part) => (open = part === undefined ? null : { rank: null, part })}
