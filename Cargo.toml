@@ -17,6 +17,9 @@ gisele-render = { path = "crates/gisele-render" }
 crs-definitions = "0.6.0"
 proj4rs = "0.3.1"
 earcut = "0.4.12"
+# Découpage du monde en hexagones H3, en Rust pur (BSD-3-Clause). 0.9.4 : dernière version compatible
+# avec Rust 1.93. Le découpage est une norme : une version plus récente donne les mêmes hexagones.
+h3o = "=0.9.4"
 csv = "1.4.0"
 geojson = { version = "1.0.0", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png"] }

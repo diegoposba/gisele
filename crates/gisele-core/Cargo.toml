@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 crs-definitions.workspace = true
+h3o.workspace = true
 proj4rs.workspace = true
 serde.workspace = true
 
