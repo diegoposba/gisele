@@ -468,7 +468,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Très pâles (moins de 44 % d'opacité), les cercles laissent deviner ceux du dessous : tous se dessinent alors. Sur la même couche, une image vue de loin peut demander 0,1 à 0,3 s si les valeurs se ressemblent.
   - Une entité choisie se montre toujours, à 8 pixels au moins, même si son cercle est plus petit.
 
-## D037. Heatmap : densité de points et de polygones (à valider par Diego)
+## D037. Heatmap : densité de points et de polygones (validé par Diego, 2026-12-30)
 - **Contexte** : voir où les points se concentrent. Diego a choisi un rayon en pixels au départ, ou en mètres ; une couleur la plus forte fixée sur toute la couche ; et deux palettes, bleu à rouge adoucie et jaune à violet pâle.
 - **Décision, pour le calcul** (`crates/gisele-core/src/density.rs`) :
   - Chaque point s'étale en une tache qui s'annule au rayon choisi (noyau quartique, celui des SIG), et les taches s'ajoutent.
