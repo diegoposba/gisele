@@ -108,6 +108,63 @@ export function deltaE(p, q) {
     Math.sin(60 * Math.exp(-(((H - 275) / 25) ** 2)) * rad);
   return Math.sqrt((dL / sl) ** 2 + (dC / sc) ** 2 + (dH / sh) ** 2 + rt * (dC / sc) * (dH / sh));
 }
+/** OKLab : la distance entre deux couleurs y suit à peu près ce que voit l'œil. */
+function oklab(x) {
+  const [r, g, b] = hexVersLin(x);
+  const L = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const M = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const S = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * L + 0.793617785 * M - 0.0040720468 * S,
+    1.9779984951 * L - 2.428592205 * M + 0.4505937099 * S,
+    0.0259040371 * L + 0.7827717662 * M - 0.808675766 * S,
+  ];
+}
+const distance = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+
+/**
+ * Suite d'une palette, jusqu'à `total` couleurs en tout. À chaque fois, la plus éloignée de toutes
+ * les précédentes, sans quitter le voisinage de la palette ni passer par le violet. `aEviter` :
+ * couleurs dont il faut aussi s'éloigner.
+ */
+export function suite(palette, total, aEviter = []) {
+  const VOISINAGE = 0.1;
+  const base = palette.map(oklab);
+  const bornes = (valeurs) => [Math.min(...valeurs), Math.max(...valeurs)];
+  const [clarteMin, clarteMax] = bornes(base.map(([l]) => l));
+  const [satMin, satMax] = bornes(base.map(([, a, b]) => Math.hypot(a, b)));
+  const candidates = [];
+  for (let l = Math.max(clarteMin, 0.32); l <= Math.min(clarteMax, 0.93); l += 0.02)
+    for (let c = Math.max(satMin, 0.03); c <= satMax; c += 0.01)
+      for (let h = 0; h < 360; h += 6) {
+        if ((h >= 275 && h <= 345) || !dansGamut([l, c, h])) continue;
+        const code = hex([l, c, h]);
+        const point = oklab(code);
+        if (base.some((couleur) => distance(couleur, point) <= VOISINAGE))
+          candidates.push({ code, point });
+      }
+  const connues = [...base, ...aEviter.map(oklab)];
+  const ecarts = candidates.map(({ point }) => Math.min(...connues.map((c) => distance(c, point))));
+  const trouvees = [];
+  while (palette.length + trouvees.length < total) {
+    let rang = 0;
+    ecarts.forEach((ecart, i) => (rang = ecart > ecarts[rang] ? i : rang));
+    if (!(ecarts[rang] > 0)) throw new Error('plus assez de couleurs différentes');
+    const { code, point } = candidates[rang];
+    trouvees.push(code);
+    candidates.forEach((c, i) => (ecarts[i] = Math.min(ecarts[i], distance(c.point, point))));
+  }
+  return trouvees;
+}
+/** Plus petite distance OKLab entre deux couleurs d'une liste. */
+export function distanceMin(liste) {
+  const points = liste.map(oklab);
+  let min = Infinity;
+  points.forEach((p, i) =>
+    points.slice(i + 1).forEach((q) => (min = Math.min(min, distance(p, q)))),
+  );
+  return min;
+}
 export const VISIONS = ['normale', 'deutan', 'protan', 'tritan'];
 /** Plus petit écart CIEDE2000, toutes visions confondues. `voisins` : classes adjacentes seulement. */
 export function ecartMin(liste, voisins = false) {

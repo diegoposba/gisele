@@ -174,8 +174,8 @@ export const directions = [
           ['#b77716', '#0f628d', '#760800', '#596d41', '#cdad45', '#388d97', '#925267', '#0b3741'],
         ],
       ],
-      // Ce qui n'a pas de couleur à soi : « Autres », puis « Sans valeur ».
-      reste: ['#a8a49b', '#d6d2c8'],
+      // Entités sans valeur.
+      sansValeur: '#d6d2c8',
     },
   },
   {

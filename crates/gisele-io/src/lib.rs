@@ -20,7 +20,9 @@ mod wkb;
 
 pub use attributes::{Attributes, Column, Field, Page, Value};
 pub use cache::TileCache;
-pub use column::{ColumnSummary, ColumnValues, Counted, Ranked, firsts, same_values};
+pub use column::{
+    ColumnSummary, ColumnValues, Counted, Ranked, firsts, fold, found, same_values, starts_with,
+};
 pub use csv::{Csv, CsvColumn, CsvSettings, Kind, Separator};
 pub use encoding::Encoding;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};

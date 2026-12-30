@@ -391,7 +391,7 @@ pub mod tests {
                     let categories = layer.shown_categories().unwrap();
                     let sorting = columns.sorting(categories, &layer.attributes, layer.features);
                     let rank = list.rank(layer.id).unwrap();
-                    list.layers[rank].sorting = Some(Arc::new(sorting.unwrap()));
+                    list.layers[rank].sorted_by(&Arc::new(sorting.unwrap()));
                     None
                 }
                 Some(Late::Sieve(layer)) => {

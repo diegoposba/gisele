@@ -14,7 +14,7 @@ use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
     BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene,
-    TileFilter, render_to_image,
+    TileFilter, Tint, render_to_image,
 };
 
 const NW: [u8; 3] = [200, 40, 40];
@@ -443,10 +443,7 @@ fn each_feature_can_have_its_own_color() {
     gpu.layers[0].style.fill_opacity = 100;
     let camera = above(0.0, 0.0, 6.0);
     let mut check = |of: [u32; 3], colors: &[[u8; 3]]| {
-        gpu.layers[0].classes = Some(Classes {
-            of: Arc::new(of.to_vec()),
-            colors: colors.to_vec(),
-        });
+        gpu.layers[0].classes = Some(classes(&of, colors));
         let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
         // Un degré mesure 45,5 pixels.
         for (x, class) in [149, 240, 331].into_iter().zip(of) {
@@ -459,20 +456,87 @@ fn each_feature_can_have_its_own_color() {
         }
         image
     };
-    let first = check([0, 1, 2], &COLORS);
-    // Le contour, commun à deux voisines, garde la couleur du style.
-    let outline = LayerStyle::new(RED).outline;
-    for x in [194, 285] {
-        let pixel = first.at(x, 180);
-        let close = pixel.iter().zip(outline).all(|(a, b)| a.abs_diff(b) < 20);
-        assert!(close, "{pixel:?} au lieu de {outline:?}");
-    }
+    check([0, 1, 2], &COLORS);
     // D'autres couleurs, d'autres classes, puis de nouveau la même pour toutes.
     check([0, 1, 2], &[COLORS[2], COLORS[0], COLORS[1]]);
     check([1, 1, 0], &COLORS[..2]);
     gpu.layers[0].classes = None;
     let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
     assert!([149, 240, 331].iter().all(|x| image.is(*x, 160, RED)));
+}
+
+/// Teintes de ces couleurs, avec un contour noir.
+fn classes(of: &[u32], colors: &[[u8; 3]]) -> Classes {
+    let outline = [0; 3];
+    let tints = colors.iter().map(|&fill| Tint { fill, outline });
+    Classes {
+        of: Arc::new(of.to_vec()),
+        tints: Arc::new(tints.collect()),
+    }
+}
+
+#[test]
+fn each_side_of_a_border_has_its_own_outline() {
+    const OUTLINES: [[u8; 3]; 2] = [[30, 30, 220], [210, 40, 170]];
+    // Un carré dans le trou d'un autre, tracé dans un sens puis dans l'autre.
+    for turned in [
+        [false; 3],
+        [true; 3],
+        [false, true, false],
+        [true, false, false],
+    ] {
+        let Some(mut gpu) = Gpu::new() else { return };
+        let square = |half: f64, turned: bool| {
+            let mut ring = ring(-half, -half, half, half);
+            if turned {
+                ring.reverse();
+            }
+            ring
+        };
+        let mut data = VectorData::default();
+        data.polygons
+            .push(vec![square(3.0, turned[0]), square(1.0, turned[1])]);
+        data.close_feature();
+        data.polygons.push(vec![square(1.0, turned[2])]);
+        data.close_feature();
+        gpu.add_layer(&data, RED);
+        let tint = |outline| Tint { fill: RED, outline };
+        gpu.layers[0].style.fill_opacity = 0;
+        gpu.layers[0].classes = Some(Classes {
+            of: Arc::new(vec![0, 1]),
+            tints: Arc::new(OUTLINES.map(tint).to_vec()),
+        });
+        // Un degré mesure 45,5 pixels : la limite est à 45,5 pixels du centre. Même de biais.
+        for (width, bearing) in [(4.0, 0.0), (10.0, 0.0), (10.0, PI / 2.0)] {
+            gpu.layers[0].style.outline_width = width;
+            let mut camera = above(0.0, 0.0, 6.0);
+            camera.bearing = bearing;
+            let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+            let check = |[x, y]: [i32; 2], class: usize| {
+                let [x, y] = [240 + x, 160 + y].map(|place| place as u32);
+                let found = image.at(x, y);
+                let what = format!("{turned:?}, {width} px, {bearing} en {x}, {y} : {found:?}");
+                assert!(image.is(x, y, OUTLINES[class]), "{what}");
+            };
+            // Des deux côtés de la limite, au milieu puis dans les coins. Un pixel se nomme par son
+            // coin : vers l'ouest et le nord, c'est le plus éloigné du centre.
+            for sign in [-1, 1] {
+                for (away, class) in [(44, 1), (46, 0)] {
+                    let away = if sign < 0 { -away - 1 } else { away };
+                    check([away, 0], class);
+                    check([0, away], class);
+                }
+            }
+            if width > 5.0 {
+                for [x, y] in [[1, 1], [1, -1], [-1, 1], [-1, -1]] {
+                    check([42 * x, 42 * y], 1);
+                    check([48 * x, 48 * y], 0);
+                    check([48 * x, 42 * y], 0);
+                    check([42 * x, 48 * y], 0);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -490,10 +554,8 @@ fn colors_stay_readable_from_afar() {
     gpu.layers[0].style.fill_opacity = 100;
     // Moitié gauche en bleu, moitié droite en rouge.
     let side = |rank: u32| u32::from(rank % 250 >= 125);
-    gpu.layers[0].classes = Some(Classes {
-        of: Arc::new((0..data.polygons.len() as u32).map(side).collect()),
-        colors: vec![BLUE, RED],
-    });
+    let of: Vec<_> = (0..data.polygons.len() as u32).map(side).collect();
+    gpu.layers[0].classes = Some(classes(&of, &[BLUE, RED]));
     // De 0,2 à 1,8 pixel par parcelle.
     for (zoom, half) in [(5.0, 28), (6.0, 56), (7.0, 113)] {
         let image = gpu.draw_from(&above(0.0, 0.0, zoom), SIZE, LOGICAL, &[], &[]);

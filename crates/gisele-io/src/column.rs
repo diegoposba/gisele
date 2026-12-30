@@ -372,85 +372,45 @@ impl ColumnValues {
     }
 }
 
-/// Rang de chaque entité parmi des valeurs choisies : le leur, puis un pour toutes les autres
-/// valeurs, puis un pour les cases vides.
+/// Rang de chaque entité parmi des valeurs.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ranked {
+    /// Valeurs de la colonne qui manquaient, les plus fréquentes d'abord. À égalité, l'ordre
+    /// habituel. Leurs rangs suivent ceux des autres.
+    pub missing: Vec<Value>,
+    /// Un rang par entité. Après ceux des valeurs, un dernier pour les cases vides.
     pub of: Vec<u32>,
-    /// Valeurs différentes qui n'ont pas été choisies.
-    pub others: usize,
     /// Des cases sont vides.
     pub empty: bool,
 }
 
 impl ColumnValues {
-    /// Valeurs les plus fréquentes, de la première à la dernière, parmi les entités `kept` ou
-    /// toutes. À égalité, l'ordre habituel. `most` : combien, au plus.
-    pub fn frequent(&self, kept: Option<&[u32]>, most: usize) -> Vec<Value> {
-        let page = self.rest(&[], kept, "", 0..most).values.into_iter();
-        page.map(|counted| counted.value).collect()
-    }
-
-    /// Les autres valeurs que celles déjà choisies, les plus fréquentes d'abord. `search` et `page` :
-    /// voir [`Self::summary`].
-    pub fn rest(
-        &self,
-        chosen: &[Value],
-        kept: Option<&[u32]>,
-        search: &str,
-        page: Range<usize>,
-    ) -> ColumnSummary {
-        let counts = self.counts(kept);
-        let chosen: HashSet<_> = chosen.iter().map(Key::of).collect();
-        let search = fold(search.trim());
-        let wanted = |rank: &u32| {
-            let value = &self.distinct[*rank as usize];
-            let named = !matches!(value, Value::Empty | Value::Binary { .. });
-            named
-                && counts[*rank as usize] > 0
-                && !chosen.contains(&Key::of(value))
-                && found(value, &search)
-        };
-        let mut ranks: Vec<u32> = self.sorted().iter().copied().filter(wanted).collect();
-        ranks.sort_by_key(|rank| std::cmp::Reverse(counts[*rank as usize]));
-        let more = ranks.len() > page.end;
-        let page = ranks.into_iter().skip(page.start).take(page.len());
-        ColumnSummary {
-            numeric: self.numeric,
-            values: page
-                .map(|rank| Counted {
-                    value: self.distinct[rank as usize].clone(),
-                    count: counts[rank as usize],
-                })
-                .collect(),
-            more,
-            ..ColumnSummary::default()
-        }
-    }
-
-    /// Range les entités d'après leur valeur.
+    /// Range les entités d'après leur valeur. Une image n'en est pas une : elle va avec les cases
+    /// vides.
     pub fn ranked(&self, values: &[Value]) -> Ranked {
+        let named =
+            |rank: usize| !matches!(self.distinct[rank], Value::Empty | Value::Binary { .. });
         let places: HashMap<_, _> = values.iter().map(Key::of).zip(0..).collect();
-        let mut others = 0;
-        let ranks: Vec<u32> = (self.distinct.iter().map(Key::of))
-            .map(|key| match (places.get(&key), key) {
-                (Some(place), _) => *place,
-                (None, Key::Empty) => values.len() as u32 + 1,
-                (None, _) => {
-                    others += 1;
-                    values.len() as u32
-                }
-            })
+        let place = |rank: usize| places.get(&Key::of(&self.distinct[rank])).copied();
+        let counts = self.counts(None);
+        let absent = |rank: &usize| named(*rank) && counts[*rank] > 0 && place(*rank).is_none();
+        let sorted = self.sorted().iter().map(|rank| *rank as usize);
+        let mut absent: Vec<usize> = sorted.filter(absent).collect();
+        absent.sort_by_key(|rank| std::cmp::Reverse(counts[*rank]));
+        let last = (values.len() + absent.len()) as u32;
+        let mut ranks: Vec<u32> = (0..self.distinct.len())
+            .map(|rank| place(rank).filter(|_| named(rank)).unwrap_or(last))
             .collect();
+        for (place, rank) in (values.len() as u32..).zip(&absent) {
+            ranks[*rank] = place;
+        }
+        let of = self.codes.iter().map(|code| ranks[*code as usize]);
         Ranked {
-            of: (self.codes.iter())
-                .map(|code| ranks[*code as usize])
+            of: of.collect(),
+            missing: (absent.iter())
+                .map(|rank| self.distinct[*rank].clone())
                 .collect(),
-            others,
-            empty: self
-                .distinct
-                .iter()
-                .any(|value| Key::of(value) == Key::Empty),
+            empty: (0..self.distinct.len()).any(|rank| !named(rank) && counts[rank] > 0),
         }
     }
 
@@ -466,13 +426,19 @@ impl ColumnValues {
 }
 
 /// Une valeur contient le texte cherché, déjà passé par [`fold`]. Une case vide ne contient rien.
-fn found(value: &Value, search: &str) -> bool {
+pub fn found(value: &Value, search: &str) -> bool {
     match value {
         Value::Empty => false,
         Value::Text(text) => search.is_empty() || fold(text).contains(search),
         Value::Number(number) => number.to_string().contains(search),
         _ => search.is_empty(),
     }
+}
+
+/// Une liste commence par toutes les valeurs d'une autre, dans le même ordre.
+pub fn starts_with(list: &[Value], first: &[Value]) -> bool {
+    let mut pairs = list.iter().zip(first);
+    list.len() >= first.len() && pairs.all(|(a, b)| Key::of(a) == Key::of(b))
 }
 
 /// Les deux listes ont les mêmes valeurs, sans tenir compte de l'ordre.
@@ -530,48 +496,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_most_frequent_values_come_first() {
+    fn features_are_ranked_by_value_the_most_frequent_first() {
         let values = ["Eu", "Gap", "", "Gap", "Apt", "Eu", "Gap", "Dax"].map(text);
         let towns = column(false, &values);
         // À égalité, dans l'ordre alphabétique.
-        assert_eq!(
-            towns.frequent(None, 9),
-            ["Gap", "Eu", "Apt", "Dax"].map(text)
-        );
-        assert_eq!(towns.frequent(None, 2), ["Gap", "Eu"].map(text));
-        assert_eq!(
-            towns.frequent(Some(&[0, 2, 4, 5]), 9),
-            ["Eu", "Apt"].map(text)
-        );
-
-        let rest = |chosen: &[&str], search, page| {
-            let chosen: Vec<_> = chosen.iter().map(|value| text(value)).collect();
-            let rest = towns.rest(&chosen, None, search, page);
-            let values = rest.values.into_iter().map(|c| (c.value, c.count));
-            (values.collect::<Vec<_>>(), rest.more)
-        };
-        let one = |value, count| (text(value), count);
-        assert_eq!(rest(&["Gap"], "", 0..1), (vec![one("Eu", 2)], true));
-        assert_eq!(
-            rest(&["Gap"], "", 1..3),
-            (vec![one("Apt", 1), one("Dax", 1)], false)
-        );
-        assert_eq!(
-            rest(&[], " AP", 0..9),
-            (vec![one("Gap", 3), one("Apt", 1)], false)
-        );
-
+        let ranked = towns.ranked(&[]);
+        assert_eq!(ranked.missing, ["Gap", "Eu", "Apt", "Dax"].map(text));
+        assert_eq!(ranked.of, [1, 0, 4, 0, 2, 1, 0, 3]);
+        assert!(ranked.empty);
+        // Celles que l'on connaît gardent leur rang, même absentes de la colonne.
         let ranked = towns.ranked(&["Eu", "Lure", "Gap"].map(text));
-        assert_eq!(ranked.of, [0, 2, 4, 2, 3, 0, 2, 3]);
-        assert_eq!((ranked.others, ranked.empty), (2, true));
+        assert_eq!(ranked.missing, ["Apt", "Dax"].map(text));
+        assert_eq!(ranked.of, [0, 2, 5, 2, 3, 0, 2, 4]);
         // Une image n'est pas une catégorie.
         let images = column(false, &[Value::Binary { size: 3 }, text("Apt")]);
-        assert_eq!(images.frequent(None, 9), [text("Apt")]);
-        let ranked = images.ranked(&[text("Apt")]);
-        assert_eq!(
-            (ranked.of, ranked.others, ranked.empty),
-            (vec![1, 0], 1, false)
-        );
+        let ranked = images.ranked(&[]);
+        assert_eq!(ranked.missing, [text("Apt")]);
+        assert_eq!((ranked.of, ranked.empty), (vec![1, 0], true));
+        assert!(!column(false, &[text("Apt")]).ranked(&[]).empty);
     }
 
     #[test]
@@ -586,6 +528,8 @@ pub(crate) mod tests {
         ));
         let values = [text("Eu"), text(""), text("Apt"), Value::Empty, text("Eu")];
         assert_eq!(firsts(&values), [true, false, true, false, false]);
+        assert!(starts_with(&two, &two[..1]) && starts_with(&two, &[Value::Number(-0.0)]));
+        assert!(!starts_with(&two, &two[1..]) && !starts_with(&two[..1], &two));
     }
 
     #[test]

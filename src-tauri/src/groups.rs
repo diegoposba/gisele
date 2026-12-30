@@ -45,10 +45,7 @@ impl LayerList {
         let layers = self.layers.iter();
         let placed = layers.map(|layer| Placed {
             id: layer.id,
-            style: match layer.shown_categories() {
-                Some(_) => layer.style.for_many(),
-                None => layer.style,
-            },
+            style: layer.style,
             paint: layer.paint(),
             visible: layer.visible && !layer.group.is_some_and(hidden),
             opacity: layer.opacity,
@@ -360,7 +357,6 @@ mod tests {
         let copy = &list.layers[3];
         assert_eq!((copy.id, copy.visible, copy.opacity), (7, false, 40));
         assert_eq!(copy.style, style);
-        assert_eq!(copy.first_style, list.layers[2].first_style);
         assert!(!list.duplicate(42, 8, "absente".into()));
         assert_eq!(list.layers.len(), 5);
     }
@@ -377,7 +373,7 @@ mod tests {
         list.set_style(42, style);
         assert_eq!(list.layers[1].style, style.settled());
         assert_eq!(list.placed()[1].style, style.settled());
-        assert_eq!(list.layers[0].style, list.layers[0].first_style);
+        assert_ne!(list.layers[0].style, list.layers[1].style);
     }
 
     #[test]

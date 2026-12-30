@@ -22,7 +22,7 @@ use veil::Veil;
 
 pub use mesh::LayerMesh;
 pub use tiles::TileFilter;
-pub use vector::{Chosen, Classes, DrawnLayer};
+pub use vector::{Chosen, Classes, DrawnLayer, Tint};
 
 /// Couleur de la carte vide, en sRGB 8 bits, selon le thème.
 pub const BACKGROUND: [u8; 3] = [233, 228, 216];

@@ -16,7 +16,7 @@ use gisele_core::pick::PickIndex;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{
-    Attributes, Contents, CsvSettings, Dataset, EXTENSIONS, Points, ReadError, Rule, Table, Value,
+    Attributes, Contents, CsvSettings, Dataset, EXTENSIONS, Points, ReadError, Rule, Table,
     read_again, read_file, read_table, without_companions,
 };
 use gisele_render::LayerMesh;
@@ -24,7 +24,7 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use crate::categories::{Categories, Look, Sorting};
+use crate::categories::{self, Categories, Entry, Look, Sorting};
 use crate::filters::{self, Columns, Kept, Lost, Refusal, Sieve, behind, same_hidden};
 use crate::groups::LayerGroup;
 use crate::history::{History, Reach, Series};
@@ -92,8 +92,6 @@ pub struct LayerInfo {
     pub state: LayerState,
     pub source: Source,
     pub style: LayerStyle,
-    /// Aspect à l'ouverture du fichier, pour y revenir.
-    pub first_style: LayerStyle,
     /// `None` : un tableau, sans géométrie.
     pub kind: Option<GeometryKind>,
     pub features: usize,
@@ -119,6 +117,7 @@ pub struct LayerInfo {
     pub joins: Vec<Join>,
     pub look: Look,
     /// Réglages de ce type de représentation, gardés même quand elle en a un autre.
+    #[serde(serialize_with = "categories::brief")]
     pub categories: Option<Categories>,
     /// Rang de ses entités parmi ses catégories. `None` : pas encore calculé.
     #[serde(serialize_with = "filters::write")]
@@ -508,37 +507,44 @@ impl Layers {
         follow(app.clone());
     }
 
-    /// Représente une couche par catégories d'un champ, ou les refait.
+    /// Représente une couche par catégories d'un champ.
     pub fn sort_by(&self, app: &AppHandle, id: u32, field: &str) -> Result<(), &'static str> {
         let layer = self.layer(id).ok_or("content")?;
         let (categories, sorting) = self.columns.categories(&layer, field)?;
+        let sorting = Arc::new(sorting);
         self.act(app, None, |list| {
             if let Some(rank) = list.rank(id) {
                 let layer = &mut list.layers[rank];
                 (layer.look, layer.categories) = (Look::Categories, Some(categories));
-                if layer.suits(&sorting) {
-                    layer.sorting = Some(Arc::new(sorting));
-                }
+                layer.sorted_by(&sorting);
             }
         });
         follow(app.clone());
         Ok(())
     }
 
-    /// Change des couleurs, des noms, l'ordre, ou ce qui est caché.
-    pub fn set_categories(&self, app: &AppHandle, id: u32, categories: Categories) {
-        let series = Some(Series::Categories(id));
-        self.act(app, series, |list| list.set_categories(id, categories));
+    /// Change la couleur, le contour ou le nom d'une catégorie, ou la cache.
+    pub fn set_category(&self, app: &AppHandle, id: u32, rank: Option<u32>, entry: Entry) {
+        let series = Some(Series::Category(id, rank));
+        self.act(app, series, |list| list.set_category(id, rank, entry));
         follow(app.clone());
+    }
+
+    pub fn move_category(&self, app: &AppHandle, id: u32, from: usize, to: usize) {
+        self.act(app, None, |list| list.move_category(id, from, to));
+    }
+
+    pub fn set_legend_title(&self, app: &AppHandle, id: u32, title: Option<String>) {
+        self.act(app, None, |list| list.set_legend_title(id, title));
+    }
+
+    pub fn set_outline(&self, app: &AppHandle, id: u32, same: bool, color: [u8; 3]) {
+        let series = Some(Series::Style(id));
+        self.act(app, series, |list| list.set_outline(id, same, color));
     }
 
     pub fn set_palette(&self, app: &AppHandle, id: u32, palette: String, reversed: bool) {
         self.act(app, None, |list| list.set_palette(id, palette, reversed));
-    }
-
-    pub fn add_category(&self, app: &AppHandle, id: u32, value: Value) {
-        self.act(app, None, |list| list.add_category(id, value));
-        follow(app.clone());
     }
 
     /// Ajoute une couche à un groupe.
@@ -951,8 +957,8 @@ fn sort(job: &Job, model: &LayerInfo) {
     let sorting = sorting.unwrap_or_else(|_| Sorting::new(categories, attributes, None));
     let sorting = Arc::new(sorting);
     job.change(|list| {
-        for layer in list.layers.iter_mut().filter(|l| l.suits(&sorting)) {
-            layer.sorting = Some(sorting.clone());
+        for layer in &mut list.layers {
+            layer.sorted_by(&sorting);
         }
     });
 }
@@ -1062,7 +1068,6 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             state: LayerState::Ready,
             source,
             style,
-            first_style: style,
             kind,
             features: data.features,
             visible: true,
@@ -1308,7 +1313,10 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
                 layer.attributes = attributes.clone();
                 layer.basis = basis.clone();
                 layer.kept = kept.clone();
-                layer.sorting = sorting.clone().filter(|sorting| layer.suits(sorting));
+                layer.sorting = None;
+                if let Some(sorting) = &sorting {
+                    layer.sorted_by(sorting);
+                }
                 layer.drawn_from(&mesh, shown.clone());
             }
             let map = job.app.state::<MapView>();
@@ -1398,7 +1406,6 @@ pub mod tests {
                 ..Source::default()
             },
             style: LayerStyle::new(COLORS[0]),
-            first_style: LayerStyle::new(COLORS[0]),
             kind: Some(GeometryKind::Polygons),
             features: 151,
             visible: true,
@@ -1590,7 +1597,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"firstStyle":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

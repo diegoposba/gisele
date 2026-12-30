@@ -18,14 +18,14 @@ mod table;
 
 use std::path::PathBuf;
 
-use categories::{Categories, Look};
+use categories::{Entry, Look, Page};
 use csv::Preview;
 use filters::Refusal;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule, Value};
+use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule};
 use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
@@ -179,21 +179,57 @@ fn layer_fields(id: u32, layers: tauri::State<'_, Layers>) -> Result<Vec<Column>
     layers::guard(|| layer.attributes.columns())
 }
 
-/// Donne une couleur à chaque valeur d'un champ, ou un code d'erreur. Sur le même champ, refait les
-/// catégories d'après les entités que gardent les filtres.
+/// Donne une couleur à chaque valeur d'un champ, ou un code d'erreur.
 #[tauri::command(async)]
 fn sort_by(id: u32, field: &str, app: AppHandle) -> Result<(), &'static str> {
     app.state::<Layers>().sort_by(&app, id, field)
 }
 
+/// Une partie des catégories d'une couche : celles que contient `search`, à partir de `skip`.
+#[tauri::command(async)]
+fn category_page(
+    layer: u32,
+    search: &str,
+    skip: usize,
+    count: usize,
+    layers: tauri::State<'_, Layers>,
+) -> Result<Page, &'static str> {
+    let categories = layers.layer(layer).and_then(|layer| layer.categories);
+    Ok(categories.ok_or("content")?.page(search, skip, count))
+}
+
+/// Change l'aspect d'une catégorie. `rank` : celui de sa valeur. `None` : les entités sans valeur.
 #[tauri::command]
-fn set_categories(
+fn set_category(
     id: u32,
-    categories: Categories,
+    rank: Option<u32>,
+    entry: Entry,
     app: AppHandle,
     layers: tauri::State<'_, Layers>,
 ) {
-    layers.set_categories(&app, id, categories);
+    layers.set_category(&app, id, rank, entry);
+}
+
+/// `from`, `to` : places dans la légende.
+#[tauri::command]
+fn move_category(
+    id: u32,
+    from: usize,
+    to: usize,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.move_category(&app, id, from, to);
+}
+
+#[tauri::command]
+fn set_legend_title(
+    id: u32,
+    title: Option<String>,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_legend_title(&app, id, title);
 }
 
 #[tauri::command]
@@ -207,22 +243,16 @@ fn set_palette(
     layers.set_palette(&app, id, palette, reversed);
 }
 
-/// Valeurs d'« Autres », les plus fréquentes d'abord. `search`, `skip` : voir [`column_summary`].
-#[tauri::command(async)]
-fn other_values(
-    layer: u32,
-    search: &str,
-    skip: usize,
-    layers: tauri::State<'_, Layers>,
-) -> Result<ColumnSummary, &'static str> {
-    let layer = layers.layer(layer).ok_or("content")?;
-    layers.columns.others(&layer, search, skip)
-}
-
-/// Sort une valeur d'« Autres ».
+/// `same` : un seul contour, `color`, pour toutes les catégories.
 #[tauri::command]
-fn add_category(id: u32, value: Value, app: AppHandle, layers: tauri::State<'_, Layers>) {
-    layers.add_category(&app, id, value);
+fn set_category_outline(
+    id: u32,
+    same: bool,
+    color: [u8; 3],
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_outline(&app, id, same, color);
 }
 
 /// Change une couche de place, et de groupe. `to` : rang dans l'ordre de dessin, 0 tout en bas.
@@ -756,10 +786,12 @@ fn main() {
             set_look,
             layer_fields,
             sort_by,
-            set_categories,
+            category_page,
+            set_category,
+            move_category,
+            set_legend_title,
+            set_category_outline,
             set_palette,
-            other_values,
-            add_category,
             move_layer,
             move_group,
             join_group,

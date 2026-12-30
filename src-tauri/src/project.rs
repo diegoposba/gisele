@@ -69,8 +69,6 @@ struct SavedLayer {
     visible: bool,
     opacity: u8,
     style: LayerStyle,
-    /// Couleur à l'ouverture du fichier, pour y revenir.
-    first_color: [u8; 3],
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     filters: Vec<Filter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -169,7 +167,6 @@ impl Project {
             visible: layer.visible,
             opacity: layer.opacity,
             style: layer.style,
-            first_color: layer.first_style.color,
             filters: layer.sieve.filters.clone(),
             query: layer.sieve.query.clone(),
             csv: layer.source.csv.clone(),
@@ -268,7 +265,6 @@ impl Project {
                     csv: layer.csv,
                 },
                 style: layer.style.settled(),
-                first_style: LayerStyle::new(layer.first_color),
                 kind: layer.kind,
                 features: 0,
                 visible: layer.visible,
@@ -284,10 +280,7 @@ impl Project {
                 },
                 joins: Vec::new(),
                 look: layer.look,
-                categories: layer.categories.map(|mut categories| {
-                    categories.settle();
-                    categories
-                }),
+                categories: layer.categories.map(Categories::settled),
                 sorting: None,
                 open: !layer.folded,
                 kept: None,
@@ -456,7 +449,6 @@ mod tests {
         assert_eq!(shown, Some(view));
         assert_eq!(Project::new(&after, shown, Some(folder.path())), saved);
         assert_eq!(after.projection, Projection::Lambert93);
-        assert!(after.layers[0].first_style != after.layers[0].style);
         // Relié, le tableau a quitté le groupe pour le haut de la liste.
         let groups: Vec<_> = after.layers.iter().map(|layer| layer.group).collect();
         assert_eq!(groups, [None, Some(100), None, None]);
@@ -483,7 +475,6 @@ mod tests {
             (layer.style.color, layer.style.line_width),
             ([1, 2, 3], 3.0)
         );
-        assert_eq!(layer.first_style, LayerStyle::new([213, 149, 48]));
         assert_eq!(list.basemap, Some(Basemap::Osm));
         assert_eq!(list.groups[0].name, "Cadastre");
         assert_eq!(layer.state, LayerState::Missing);
