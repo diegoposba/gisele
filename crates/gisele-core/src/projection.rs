@@ -195,6 +195,30 @@ impl Projection {
         }
     }
 
+    /// Unités entières, voir [`Self::to_fixed`], que fait un mètre au sol là où il en fait le moins.
+    pub fn fixed_per_meter(self) -> f64 {
+        let side = match self {
+            Self::Lambert93 => LAMBERT_SIZE * self.fixed_size(),
+            _ => EARTH_CIRCUMFERENCE,
+        };
+        32f64.exp2() / side
+    }
+
+    /// Ailleurs, combien de fois plus : d'ouest en est, puis du nord au sud. `south` : distance au
+    /// nord de la carte, en unités entières. La même formule que dans heat.wgsl.
+    pub(crate) fn stretch_at(self, south: f64) -> [f64; 2] {
+        let south = south / 32f64.exp2();
+        match self {
+            Self::WebMercator => [(PI * (1.0 - 2.0 * south)).cosh(); 2],
+            Self::Wgs84 => {
+                let across = (PI * (1.0 - 2.0 * south)).cos();
+                [1.0 / across.max(0.01), 1.0]
+            }
+            // Fait pour garder les distances en France.
+            Self::Lambert93 => [1.0; 2],
+        }
+    }
+
     /// Agrandissement des tuiles à cet endroit : 1 si elles gardent leur taille d'origine.
     pub(crate) fn stretch(self, world: [f64; 2]) -> f64 {
         match (self, self.lon_lat(world)) {

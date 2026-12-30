@@ -105,7 +105,9 @@ pub struct GroundView {
     /// Force de la perspective vers l'horizon : nulle à plat.
     slope: f64,
     /// Direction de l'observateur, au sol.
-    toward: [f64; 2],
+    pub toward: [f64; 2],
+    /// Hauteur à l'écran d'un carré du sol, au centre de la vue : 1 à plat.
+    pub flatness: f64,
     /// Éloignement du bas de l'écran : rien de visible n'est plus près.
     nearest: f64,
 }
@@ -119,9 +121,8 @@ impl GroundView {
         (1.0 - self.slope * (near[0] + near[1])).max(self.nearest)
     }
 
-    /// Pixels de l'écran que mesure au plus une unité entière dans cette emprise, pour une copie
-    /// du monde. `None` : l'emprise n'est pas à l'écran.
-    pub fn unit_size(&self, area: FixedArea, copy: i32) -> Option<f64> {
+    /// Emprise en positions locales, pour une copie du monde, avec ce qui en dépasse.
+    fn local(&self, area: FixedArea, copy: i32, margin: f64) -> [[f64; 2]; 2] {
         let unit = self.fixed_size / 32f64.exp2();
         let local = |corner: [u32; 2], margin: f64| {
             let shift = [f64::from(copy) * self.fixed_size, 0.0];
@@ -130,10 +131,23 @@ impl GroundView {
                 from_center * unit + shift[k] + margin
             })
         };
-        let min = local(area.min, -SYMBOL_MARGIN);
-        let max = local(area.max, SYMBOL_MARGIN);
+        [local(area.min, -margin), local(area.max, margin)]
+    }
+
+    /// Pixels de l'écran que mesure au plus une unité entière dans cette emprise, pour une copie
+    /// du monde. `None` : l'emprise n'est pas à l'écran.
+    pub fn unit_size(&self, area: FixedArea, copy: i32) -> Option<f64> {
+        let unit = self.fixed_size / 32f64.exp2();
+        let [min, max] = self.local(area, copy, SYMBOL_MARGIN);
         overlaps(min, max, &self.ground)
             .then(|| unit * self.viewport.scale / self.distance(min, max))
+    }
+
+    /// Vrai si l'emprise, ou ce qui en dépasse au sol, est à l'écran. `margin` : en pixels
+    /// logiques.
+    pub fn reaches(&self, area: FixedArea, copy: i32, margin: f64) -> bool {
+        let [min, max] = self.local(area, copy, margin);
+        overlaps(min, max, &self.ground)
     }
 }
 
@@ -430,6 +444,7 @@ impl Camera {
             ground,
             slope,
             toward: [-self.bearing.sin(), self.bearing.cos()],
+            flatness: self.pitch.cos(),
             nearest: 1.0 - slope * self.bottom_of_ground(view),
             center: self.projection.to_fixed(self.center),
             fixed_size: self.world_size() * self.projection.fixed_size(),
