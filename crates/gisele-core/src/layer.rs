@@ -1,5 +1,7 @@
 //! Données d'une couche vecteur, telles que lues dans le fichier.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 /// Position dans le système de la couche : est puis nord, ou longitude puis latitude.
@@ -83,21 +85,30 @@ impl VectorData {
         Some(*owner as usize)
     }
 
+    /// Rangs des géométries d'une entité.
+    pub fn parts(&self, shape: Shape, rank: usize) -> Range<usize> {
+        let owners = self.owners.of(shape);
+        let start = owners.partition_point(|owner| (*owner as usize) < rank);
+        start..owners.partition_point(|owner| *owner as usize <= rank)
+    }
+
     /// Géométries d'une seule entité.
     pub fn feature(&self, rank: usize) -> Self {
-        let part = |shape| {
-            let owners = self.owners.of(shape);
-            let start = owners.partition_point(|owner| (*owner as usize) < rank);
-            start..owners.partition_point(|owner| *owner as usize <= rank)
-        };
         let mut feature = Self {
-            points: self.points[part(Shape::Points)].to_vec(),
-            lines: self.lines[part(Shape::Lines)].to_vec(),
-            polygons: self.polygons[part(Shape::Polygons)].to_vec(),
+            points: self.points[self.parts(Shape::Points, rank)].to_vec(),
+            lines: self.lines[self.parts(Shape::Lines, rank)].to_vec(),
+            polygons: self.polygons[self.parts(Shape::Polygons, rank)].to_vec(),
             ..Self::default()
         };
         feature.close_feature();
         feature
+    }
+
+    /// Une seule entité, dont un cercle au centre remplace les points.
+    pub fn with_center(mut self, center: Option<Position>) -> Self {
+        self.points = center.into_iter().collect();
+        self.owners.points = vec![0; self.points.len()];
+        self
     }
 
     /// Ajoute la suite d'une couche lue en plusieurs parts.

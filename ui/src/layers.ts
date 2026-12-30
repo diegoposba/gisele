@@ -9,6 +9,7 @@ import type { Look } from './legend';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 import type { Points } from './points';
+import type { Size, Sizing } from './size';
 import type { LayerStyle } from './style';
 
 /** Où en est la lecture de son fichier : introuvable (`missing`) ou illisible, elle garde sa place. */
@@ -52,6 +53,9 @@ export type Layer = {
   bivariate: Bivariate | null;
   /** Répartition de ses deux nombres. `null` : elle se calcule. */
   crossing: Crossing | null;
+  size: Size | null;
+  /** Valeurs dont dépendent les tailles. `null` : elles se calculent. */
+  sizing: Sizing | null;
   /** Sa légende est dépliée. */
   open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */

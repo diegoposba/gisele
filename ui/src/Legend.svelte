@@ -1,33 +1,40 @@
 <script lang="ts">
-  // Légende d'une couche : ses catégories, ses classes, son dégradé ou sa grille, en retrait sous son
-  // nom.
+  // Légende d'une couche : ses catégories, ses classes, son dégradé, sa grille ou ses tailles. Quand
+  // la couleur des tailles dit autre chose, une seconde légende la suit.
   import { axisName, hasCells, setAxisTitle } from './bivariate';
   import { CategoryLines } from './categoryLines.svelte';
   import { classLines, endTexts, measureName } from './choropleth';
+  import Circles from './Circles.svelte';
   import Diamond from './Diamond.svelte';
   import EntrySwatch from './EntrySwatch.svelte';
   import GradientBand from './GradientBand.svelte';
   import Icon from './Icon.svelte';
   import { openGroup, type Layer } from './layers';
   import {
+    drawnAs,
     emptyLine,
+    legendOf,
     setEntry,
     setLegendTitle,
+    sizeColors,
     usualTitle,
     type AnyLegend,
     type Line,
   } from './legend';
+  import Self from './Legend.svelte';
   import NameInput from './NameInput.svelte';
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
+  import { neutral, signLines } from './size';
 
   type Props = {
     layer: Layer;
     legend: AnyLegend;
-    selected: boolean;
+    /** Type de cette légende. */
+    look?: Layer['look'];
     onstyle: () => void;
   };
-  let { layer, legend, selected, onstyle }: Props = $props();
+  let { layer, legend, look = layer.look, onstyle }: Props = $props();
 
   /** Catégories montrées au repos. Une ou deux de plus se montrent toutes : le bouton prendrait la
    *  même place. */
@@ -36,14 +43,19 @@
   const read = new CategoryLines(() => layer);
   const choropleth = $derived('limits' in legend ? legend : null);
   const bivariate = $derived('axes' in legend ? legend : null);
+  const size = $derived('scale' in legend ? legend : null);
+  /** Type de la légende qui suit. `simple` : aucune. */
+  const colors = $derived(size ? sizeColors(layer) : 'simple');
+  const { kind, outlines } = $derived(drawnAs(layer, legend));
   const count = $derived('count' in legend ? legend.count : 0);
   const few = $derived(count <= FEW + 1 ? FEW + 1 : FEW);
   const lines = $derived.by(() => {
     if (bivariate) return [];
+    if (size) return layer.sizing ? signLines(size, layer.sizing) : [];
     if (choropleth) return layer.grading ? classLines(choropleth, layer.grading) : [];
     return read.whole ? read.lines : read.lines.slice(0, few);
   });
-  const empty = $derived(emptyLine(layer));
+  const empty = $derived(emptyLine(layer, look));
   const left = $derived(count - lines.length);
 </script>
 
@@ -56,41 +68,47 @@
       title={m.layer_style()}
       onclick={onstyle}
     >
-      <EntrySwatch {entry} {legend} kind={layer.kind} />
+      <EntrySwatch
+        entry={colors === 'simple' || rank === null ? entry : neutral(entry, rank)}
+        legend={outlines}
+        {kind}
+      />
     </button>
     <NameInput
       label={m.category_name({ name: usual })}
       name={entry.name ?? null}
       {usual}
-      onname={(name) => setEntry(layer.id, rank, { ...entry, name })}
+      onname={(name) => setEntry(layer.id, look, rank, { ...entry, name })}
     />
     <button
       class="eye"
       aria-label={entry.hidden ? m.category_show({ name }) : m.category_hide({ name })}
       title={entry.hidden ? m.layer_show() : m.layer_hide()}
-      onclick={() => setEntry(layer.id, rank, { ...entry, hidden: !entry.hidden })}
+      onclick={() => setEntry(layer.id, look, rank, { ...entry, hidden: !entry.hidden })}
     >
       <Icon name={entry.hidden ? 'oeil-barre' : 'oeil'} size={18} />
     </button>
   </div>
 {/snippet}
 
-<div class={['legend', { selected }]} role="group" aria-label={m.legend_of({ name: layer.name })}>
+<div role="group" aria-label={m.legend_of({ name: layer.name })}>
   <div class="line title">
-    <button
-      class={['turn', { open: layer.open }]}
-      aria-expanded={layer.open}
-      aria-label={layer.open ? m.legend_fold() : m.legend_unfold()}
-      title={layer.open ? m.legend_fold() : m.legend_unfold()}
-      onclick={() => openGroup(layer.id, !layer.open)}
-    >
-      <Icon name="chevron-bas" size={14} />
-    </button>
+    {#if look === layer.look}
+      <button
+        class={['turn', { open: layer.open }]}
+        aria-expanded={layer.open}
+        aria-label={layer.open ? m.legend_fold() : m.legend_unfold()}
+        title={layer.open ? m.legend_fold() : m.legend_unfold()}
+        onclick={() => openGroup(layer.id, !layer.open)}
+      >
+        <Icon name="chevron-bas" size={14} />
+      </button>
+    {/if}
     <NameInput
       label={m.legend_title()}
       name={legend.title}
       usual={usualTitle(legend)}
-      onname={(title) => setLegendTitle(layer.id, title)}
+      onname={(title) => setLegendTitle(layer.id, look, title)}
     />
   </div>
   {#if layer.open}
@@ -122,6 +140,11 @@
         </Diamond>
       </div>
     {/if}
+    {#if size && layer.sizing?.range}
+      <button class="sizes" title={m.layer_style()} onclick={onstyle}>
+        <Circles {size} sizing={layer.sizing} kind={layer.kind} colored={colors !== 'simple'} />
+      </button>
+    {/if}
     {#each lines as line (line.rank)}
       {@render row(line)}
     {/each}
@@ -138,18 +161,15 @@
         {/if}
       </div>
     {/if}
+    {#if colors !== 'simple'}
+      <Self {layer} legend={legendOf(layer, colors)!} look={colors} {onstyle} />
+    {/if}
   {/if}
 </div>
 
 <style>
-  /* En retrait sous le nom de sa couche, dont la colonne de couleur la borde à gauche. */
-  .legend {
-    padding: 0 0 8px 62px;
+  div {
     font: 400 var(--texte-legende) var(--police-texte);
-  }
-
-  .selected {
-    background: var(--couleur-choix);
   }
 
   .line {
@@ -205,6 +225,12 @@
     display: block;
     width: 100%;
     padding: 3px 14px 0 0;
+    text-align: inherit;
+  }
+
+  .sizes {
+    display: block;
+    padding: 4px 14px 6px 0;
     text-align: inherit;
   }
 

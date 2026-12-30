@@ -3,6 +3,8 @@
 pub mod area;
 pub mod block;
 pub mod camera;
+pub mod center;
+pub mod circles;
 pub mod classes;
 pub mod crs;
 pub mod layer;

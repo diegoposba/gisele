@@ -8,6 +8,7 @@ use std::panic::resume_unwind;
 use std::thread;
 
 use crate::camera::{Camera, FixedArea, Viewport};
+use crate::circles::{Circles, Share, pixels};
 use crate::crs::{Placed, Placer};
 use crate::layer::{Shape, VectorData};
 use crate::projection::Projection;
@@ -15,6 +16,8 @@ use crate::style::LayerStyle;
 
 /// Écart toléré autour d'un trait ou d'un point, en pixels : viser juste serait pénible.
 const MARGIN: f64 = 4.0;
+/// Cercles examinés d'un coup.
+const BATCH: usize = 16384;
 
 /// Entités voisines, d'un même type.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +38,11 @@ pub struct PickIndex {
 /// Point de l'écran, vu depuis la carte.
 #[derive(Debug, Clone, Copy)]
 pub struct Spot {
+    camera: Camera,
+    view: Viewport,
+    screen: [f64; 2],
+    /// D'est en ouest, sur la copie du monde que l'on vise.
+    copy: f64,
     world: [f64; 2],
     projection: Projection,
     /// Dans le monde, un pixel vers la droite, puis un pixel vers le bas. En 3D, ils dépendent de
@@ -49,10 +57,15 @@ impl Spot {
             let next = camera.screen_to_world(view, next);
             [next[0] - world[0], next[1] - world[1]]
         });
+        let copy = world[0];
         if camera.projection.repeats() {
             world[0] = world[0].rem_euclid(1.0);
         }
         Self {
+            camera: *camera,
+            view,
+            screen: [x, y],
+            copy,
             world,
             projection: camera.projection,
             steps,
@@ -79,6 +92,54 @@ impl Spot {
         let [x, y] = [0, 1].map(|k| world[k] - self.world[k]);
         let area = a * d - b * c;
         [(d * x - b * y) / area, (a * y - c * x) / area]
+    }
+
+    /// Distance à l'écran jusqu'à un lieu, en pixels, même s'il est loin en 3D. Infinie s'il est
+    /// derrière l'observateur.
+    fn distance(&self, mut world: [f64; 2]) -> f64 {
+        if self.projection.repeats() {
+            world[0] += (self.copy - world[0]).round();
+        }
+        let place = self.camera.world_to_screen(self.view, world);
+        place.map_or(f64::INFINITY, |[x, y]| {
+            (x - self.screen[0]).hypot(y - self.screen[1])
+        })
+    }
+}
+
+/// Tailles d'une couche dont les entités ont chacune la leur.
+pub struct Sized<'a> {
+    pub circles: &'a Circles,
+    /// Diamètre du plus grand cercle, contour compris, en pixels.
+    pub largest: f32,
+    /// Épaisseur des lignes de chaque entité.
+    pub widths: &'a [Share],
+    pub widest: f32,
+    /// Les polygones se voient sous les cercles.
+    pub polygons: bool,
+}
+
+impl Sized<'_> {
+    /// Rangs des entités dont le cercle est sous un point, le plus petit d'abord, puis celles dont
+    /// il est tout près.
+    fn pick(&self, spot: &Spot) -> Vec<usize> {
+        if self.circles.projection != spot.projection {
+            return Vec::new();
+        }
+        let batches: Vec<_> = self.circles.list.chunks(BATCH).collect();
+        let mut found = share(&batches, |circles| {
+            let near = circles.iter().filter_map(|circle| {
+                let world = spot.projection.fixed_to_world(circle.at);
+                let radius = f64::from(pixels(circle.share, self.largest)) / 2.0;
+                let gap = (spot.distance(world) - radius).max(0.0);
+                (gap <= MARGIN).then_some((gap, circle.owner as usize))
+            });
+            near.collect()
+        });
+        // Du dernier dessiné au premier.
+        found.reverse();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, owner)| owner).collect()
     }
 }
 
@@ -122,19 +183,39 @@ pub(crate) fn share<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> Vec<R> +
 
 impl PickIndex {
     /// Rangs des entités sous un point, la mieux placée d'abord. À égalité, c'est celle qui est
-    /// dessinée par-dessus les autres.
+    /// dessinée par-dessus les autres. `sized` : si elles ont chacune leur taille, au lieu de celle
+    /// du style.
     pub fn pick(
         &self,
         data: &VectorData,
         placer: &Placer,
         spot: &Spot,
         style: &LayerStyle,
+        sized: Option<&Sized>,
     ) -> Vec<usize> {
-        let search = |group: &&PickGroup| group.search(data, placer, spot, style);
+        let half = |shape, rank: Option<u32>| match (shape, sized) {
+            (Shape::Lines, Some(sized)) => {
+                let owner = rank.and_then(|rank| data.owner(shape, rank as usize));
+                let share = owner.map(|owner| sized.widths.get(owner).copied());
+                // Le trait le plus épais, si on ne sait pas encore lequel c'est.
+                let share = share.map_or(1.0, Option::unwrap_or_default);
+                (share != 0.0).then(|| f64::from(pixels(share, sized.widest)) / 2.0)
+            }
+            _ => Some(half_width(shape, style)),
+        };
+        let search = |group: &&PickGroup| {
+            group.search(data, placer, spot, |rank| half(group.shape, Some(rank)))
+        };
         let near = |group: &&PickGroup, reach: f64| group.area.overlaps(spot.around(reach));
-        let margin = |shape| half_width(shape, style) + MARGIN;
+        let margin = |shape| half(shape, None).unwrap_or_default() + MARGIN;
+        let seen = |group: &&PickGroup| match (group.shape, sized) {
+            (Shape::Polygons, Some(sized)) => sized.polygons,
+            // Des cercles les remplacent.
+            (Shape::Points, Some(_)) => false,
+            _ => true,
+        };
         let (polygons, others): (Vec<_>, Vec<_>) =
-            (self.groups.iter()).partition(|group| group.shape == Shape::Polygons);
+            (self.groups.iter().filter(seen)).partition(|group| group.shape == Shape::Polygons);
         let (under, beside): (Vec<_>, Vec<_>) = (polygons.into_iter())
             .filter(|group| near(group, margin(Shape::Polygons)))
             .partition(|group| near(group, 0.0));
@@ -161,9 +242,10 @@ impl PickIndex {
                 .then(b.rank.cmp(&a.rank))
         });
         let mut seen = HashSet::new();
+        let circles = sized.map_or_else(Vec::new, |sized| sized.pick(spot));
         let owners = found.iter();
-        owners
-            .filter_map(|f| data.owner(f.shape, f.rank as usize))
+        let owners = owners.filter_map(|f| data.owner(f.shape, f.rank as usize));
+        (circles.into_iter().chain(owners))
             .filter(|owner| seen.insert(*owner))
             .collect()
     }
@@ -221,17 +303,20 @@ impl PickGroup {
         }
     }
 
+    /// `half` : voir [`half_width`], pour chaque géométrie. `None` : elle ne se dessine pas.
     fn search(
         &self,
         data: &VectorData,
         placer: &Placer,
         spot: &Spot,
-        style: &LayerStyle,
+        half: impl Fn(u32) -> Option<f64>,
     ) -> Vec<Found> {
-        let half = half_width(self.shape, style);
         let mut found = Vec::new();
         let outlines = self.outlines(data, placer);
         for (&rank, paths) in self.members.iter().zip(outlines.each()) {
+            let Some(half) = half(rank) else {
+                continue;
+            };
             let (mut gap, mut inside) = (f64::INFINITY, false);
             for path in paths {
                 let corners = path.iter().flatten();
@@ -339,7 +424,7 @@ mod tests {
         let [x, y] = camera.world_to_screen(VIEW, place).unwrap();
         let spot = Spot::new(camera, VIEW, [x + dx, y + dy]);
         let style = LayerStyle::new([0; 3]);
-        index(data, &placer).pick(data, &placer, &spot, &style)
+        index(data, &placer).pick(data, &placer, &spot, &style, None)
     }
 
     fn square(west: f64, south: f64, side: f64) -> Vec<Position> {
@@ -435,6 +520,64 @@ mod tests {
     }
 
     #[test]
+    fn a_circle_is_found_by_its_own_size() {
+        let mut data = VectorData::default();
+        let place = [5.45, 43.95];
+        for _ in 0..3 {
+            data.polygons.push(vec![square(5.4, 43.9, 0.1)]);
+            data.close_feature();
+        }
+        data.lines.push(vec![[5.6, 43.95], [5.7, 43.95]]);
+        data.close_feature();
+        data.lines.push(vec![[5.6, 43.95], [5.7, 43.95]]);
+        data.close_feature();
+        let centers = vec![Some(place); 5];
+        // Un grand, un petit posé dessus, un autre caché ; un trait épais, un autre absent.
+        let circles = [1.0, 0.2, 0.0, 0.0, 0.0];
+        let widths = [0.0, 0.0, 0.0, 1.0, 0.0];
+        for camera in cameras() {
+            let placer = Placer::new(Crs::WGS_84, camera.projection);
+            let circles = Circles::new(&centers, &circles, None, &placer);
+            let found = |polygons: bool, (lon, lat): (f64, f64), dx: f64, dy: f64| {
+                let place = camera.projection.to_world(lon, lat);
+                let [x, y] = camera.world_to_screen(VIEW, place).unwrap();
+                let spot = Spot::new(&camera, VIEW, [x + dx, y + dy]);
+                let sized = Sized {
+                    circles: &circles,
+                    largest: 100.0,
+                    widths: &widths,
+                    widest: 20.0,
+                    polygons,
+                };
+                let style = LayerStyle::new([0; 3]);
+                index(&data, &placer).pick(&data, &placer, &spot, &style, Some(&sized))
+            };
+            let at = |dx| found(false, (place[0], place[1]), dx, 0.0);
+            assert_eq!(at(0.0), [1, 0], "le plus petit d'abord : {camera:?}");
+            assert_eq!(at(9.0), [1, 0]);
+            assert_eq!(at(12.0), [0, 1], "tout près du petit, mais dans le grand");
+            assert_eq!(at(-49.0), [0]);
+            assert_eq!(at(53.0), [0]);
+            assert_eq!(at(55.0), [0; 0]);
+            // Les polygones comptent s'ils se voient.
+            assert_eq!(found(true, (5.45, 43.95), 0.0, 0.0), [1, 0, 2]);
+            // À cette distance du trait, même si la carte est tournée.
+            let [start, end] = [5.649, 5.651].map(|lon| {
+                let place = camera.projection.to_world(lon, 43.95);
+                camera.world_to_screen(VIEW, place).unwrap()
+            });
+            let along = [end[0] - start[0], end[1] - start[1]];
+            let long = along[0].hypot(along[1]);
+            let beside = |away: f64| {
+                let [dx, dy] = [-along[1], along[0]].map(|by| by / long * away);
+                found(false, (5.65, 43.95), dx, dy)
+            };
+            assert_eq!([beside(13.0), beside(-13.0)], [[3], [3]]);
+            assert_eq!([beside(17.0), beside(-17.0)], [[0; 0]; 2]);
+        }
+    }
+
+    #[test]
     fn finds_entities_on_every_copy_of_the_world() {
         let mut data = VectorData::default();
         data.points.push([178.0, -17.0]);
@@ -453,7 +596,7 @@ mod tests {
         let spot = Spot::new(&camera, VIEW, position);
         let style = LayerStyle::new([0; 3]);
         assert_eq!(
-            index(&data, &placer).pick(&data, &placer, &spot, &style),
+            index(&data, &placer).pick(&data, &placer, &spot, &style, None),
             [0]
         );
     }

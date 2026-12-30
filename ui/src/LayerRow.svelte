@@ -96,7 +96,11 @@
     <EyeButton id={layer.id} visible={layer.visible} />
     {#if active}<OpacityField {layer} />{/if}
   {/if}
-  {#if legend}<Legend {layer} {legend} {selected} {onstyle} />{/if}
+  {#if legend}
+    <div class={['legend', { selected }]}>
+      <Legend {layer} {legend} {onstyle} />
+    </div>
+  {/if}
   {@render children()}
 </li>
 
@@ -126,8 +130,14 @@
     outline-offset: -2px;
   }
 
-  .selected > .content {
+  .selected > .content,
+  .legend.selected {
     background: var(--couleur-choix);
+  }
+
+  /* En retrait sous le nom de la couche, dont la colonne de couleur la borde à gauche. */
+  .legend {
+    padding: 0 0 8px 62px;
   }
 
   /* Tenue par la souris, elle passe au-dessus des autres. */

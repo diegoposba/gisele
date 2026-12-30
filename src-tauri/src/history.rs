@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::joins::Basis;
 use crate::layers::{LayerInfo, LayerList, LayerState};
+use crate::legend::Look;
 use crate::project::Project;
 
 /// Actions que l'on peut annuler, au plus.
@@ -21,8 +22,8 @@ pub enum Series {
     /// Curseur ou couleur d'une couche, tant que la main bouge.
     Opacity(u32),
     Style(u32),
-    /// Une ligne de la légende, d'après son rang.
-    Entry(u32, Option<u32>),
+    /// Une ligne d'une légende, d'après son type et son rang.
+    Entry(u32, Look, Option<u32>),
     /// Nombre de classes d'une choroplèthe.
     Classes(u32),
     /// Ses limites, ou celles d'un des deux nombres d'une bivariée, d'après son rang.
@@ -61,6 +62,8 @@ fn light(list: &LayerList) -> LayerList {
         sorting: None,
         grading: None,
         crossing: None,
+        sizing: None,
+        arranged: None,
         ..layer.clone()
     });
     LayerList {
@@ -153,6 +156,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         categories: then.categories,
         choropleth: then.choropleth,
         bivariate: then.bivariate,
+        size: then.size,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

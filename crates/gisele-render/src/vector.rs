@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gisele_core::camera::{FixedArea, GroundView};
+use gisele_core::circles::{Circles, HIDING, Share};
 use gisele_core::layer::Shape;
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 
@@ -33,8 +34,16 @@ const OUTLINE_FADE: [f64; 2] = [4.0, 10.0];
 const THICK_OUTLINE: f32 = 2.0;
 /// Écart entre deux hachures, en pixels. Il varie avec le zoom, de part et d'autre de celui-ci.
 const HATCH_STEP: f64 = 7.0;
+/// Octets d'un cercle : sa place, sa taille et son entité.
+const CIRCLE_SIZE: u64 = 16;
+/// Diamètre, en pixels, sous lequel un cercle ne change plus aucune couleur.
+const UNSEEN: f32 = 0.05;
 /// Valeur du pochoir là où l'entité choisie est découpée ; zéro ailleurs.
 const CUT: u32 = 1;
+
+/// Ajouté au rang de la teinte d'une entité qui a sa taille, il la marque : des hachures sur son
+/// cercle, de la couleur du contour, ou un filet au milieu de sa ligne. Le même que dans vector.wgsl.
+pub const MARKED: u32 = 1 << 31;
 
 /// Couleurs d'une entité.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +58,35 @@ pub struct Tint {
 /// Teinte de chaque entité d'une couche.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Classes {
-    /// Rang de la teinte de chaque entité.
+    /// Rang de la teinte de chaque entité, avec [`MARKED`] pour certaines.
     pub of: Arc<Vec<u32>>,
     pub tints: Arc<Vec<Tint>>,
+}
+
+/// Tailles des entités d'une couche, quand elles suivent une valeur. Des cercles remplacent ses
+/// points ; ses polygones n'ont plus que les couleurs du style.
+#[derive(Debug, Clone)]
+pub struct Sizes {
+    pub circles: Arc<Circles>,
+    /// Épaisseur des lignes de chaque entité.
+    pub widths: Arc<Vec<Share>>,
+    /// Diamètre du plus grand cercle, et épaisseur du trait le plus large, en pixels.
+    pub largest: f32,
+    pub widest: f32,
+    /// Opacité des cercles, en pour cent.
+    pub opacity: u8,
+    /// Des entités sont marquées : voir [`MARKED`].
+    pub marked: bool,
+}
+
+impl PartialEq for Sizes {
+    /// Les listes sont longues : les mêmes si elles sont au même endroit.
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.circles, &other.circles)
+            && Arc::ptr_eq(&self.widths, &other.widths)
+            && (self.largest, self.widest, self.opacity, self.marked)
+                == (other.largest, other.widest, other.opacity, other.marked)
+    }
 }
 
 /// Couche à dessiner.
@@ -61,6 +96,8 @@ pub struct DrawnLayer {
     pub style: LayerStyle,
     /// Remplacent les couleurs du style, si les entités ont chacune les leurs.
     pub classes: Option<Classes>,
+    /// Demandent aussi des `classes`.
+    pub sizes: Option<Sizes>,
     /// En pour cent, pour la couche entière. À 100, elle garde ses propres transparences.
     pub opacity: u8,
 }
@@ -74,6 +111,8 @@ pub struct Chosen {
     /// Couche qui ne contient qu'elle.
     pub id: u32,
     pub style: LayerStyle,
+    /// Opacité de ses points, en pour cent. Leur contour reste opaque.
+    pub opacity: u8,
 }
 
 /// Ce que chaque réglage de couleur sert à peindre, dans l'ordre du dessin.
@@ -83,6 +122,8 @@ enum Part {
     Outline,
     Line,
     Point,
+    /// Cercles de [`Sizes`].
+    Circle,
 }
 
 const PARTS: [Part; 4] = [Part::Fill, Part::Outline, Part::Line, Part::Point];
@@ -92,7 +133,7 @@ impl Part {
         match self {
             Self::Fill | Self::Outline => Shape::Polygons,
             Self::Line => Shape::Lines,
-            Self::Point => Shape::Points,
+            Self::Point | Self::Circle => Shape::Points,
         }
     }
 
@@ -101,18 +142,18 @@ impl Part {
         match self {
             Self::Fill => style.fill_opacity > 0,
             Self::Outline => style.outline_width > 0.0,
-            Self::Line | Self::Point => true,
+            Self::Line | Self::Point | Self::Circle => true,
         }
     }
 
     /// Couleur, contour, taille et épaisseur du contour, comme `Paint` dans vector.wgsl.
     /// `outline` : part du contour des polygones qui garde sa propre couleur.
-    fn paint(self, style: &LayerStyle, outline: f64) -> [f64; 12] {
+    fn paint(self, style: &LayerStyle, outline: f64) -> [f64; 11] {
         let (color, opacity, size) = match self {
             Self::Fill => (style.color, f64::from(style.fill_opacity) / 100.0, 0.0),
             Self::Outline => (style.outline, 1.0, style.outline_width),
             Self::Line => (style.color, 1.0, style.line_width),
-            Self::Point => (style.color, 1.0, style.point_size),
+            Self::Point | Self::Circle => (style.color, 1.0, style.point_size),
         };
         // Sans épaisseur, le contour teinterait quand même le bord lissé du point.
         let ring = if style.ring_width > 0.0 {
@@ -125,9 +166,88 @@ impl Part {
         let (size, ring_size) = (f64::from(size), f64::from(style.ring_width));
         let faded = 1.0 - outline;
         [
-            r, g, b, opacity, ring_r, ring_g, ring_b, 1.0, size, ring_size, faded, 0.0,
+            r, g, b, opacity, ring_r, ring_g, ring_b, 1.0, size, ring_size, faded,
         ]
     }
+}
+
+/// Réglages d'une couche dont les entités ont chacune leur taille : les lignes, puis les cercles.
+fn sized_paints(style: &LayerStyle, sizes: &Sizes) -> [Vec<u8>; 2] {
+    let mut lines = Part::Line.paint(style, 1.0);
+    lines[8] = f64::from(sizes.widest);
+    let mut circles = Part::Circle.paint(style, 1.0);
+    circles[3] = f64::from(sizes.opacity) / 100.0;
+    circles[8] = f64::from(sizes.largest);
+    [lines, circles].map(|paint| floats(&paint))
+}
+
+/// Cercles d'une couche, sur la carte graphique.
+struct GpuCircles {
+    source: Arc<Circles>,
+    /// Toutes les listes, l'une après l'autre.
+    buffer: wgpu::Buffer,
+}
+
+impl GpuCircles {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, source: &Arc<Circles>) -> Self {
+        let lists = || {
+            let thinned = source.thinned.iter().map(|thinned| &thinned.list);
+            [&source.list].into_iter().chain(thinned)
+        };
+        let size = lists().map(Vec::len).sum::<usize>() as u64 * CIRCLE_SIZE;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cercles"),
+            size: size.max(CIRCLE_SIZE),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // `None` : aucun cercle, ou la carte graphique ne répond plus.
+        let whole = wgpu::BufferSize::new(size);
+        if let Some(mut bytes) = whole.and_then(|size| queue.write_buffer_with(&buffer, 0, size)) {
+            let mut place = 0;
+            for circle in lists().flatten() {
+                let [x, y] = circle.at.map(u32::to_le_bytes);
+                let share = circle.share.to_le_bytes();
+                let parts = [x, y, share, circle.owner.to_le_bytes()];
+                let end = place + CIRCLE_SIZE as usize;
+                bytes
+                    .slice(place..end)
+                    .copy_from_slice(parts.as_flattened());
+                place = end;
+            }
+        }
+        Self {
+            source: source.clone(),
+            buffer,
+        }
+    }
+
+    /// Ceux qui peuvent changer un pixel : les plus grands, puis ceux dont la taille est fixe.
+    /// `wide` : place que prend le plus grand cercle sur la carte, en unités entières.
+    fn seen(&self, sizes: &Sizes, wide: f64) -> [Range<u32>; 2] {
+        let Circles { list, thinned, .. } = &*self.source;
+        let thinned = if hides(sizes.opacity) {
+            thinned
+        } else {
+            &[][..]
+        };
+        let (mut start, mut chosen) = (0, list);
+        let mut next = list.len();
+        for thinned in thinned.iter().take_while(|thinned| thinned.from <= wide) {
+            (start, chosen) = (next, &thinned.list);
+            next += thinned.list.len();
+        }
+        let fixed = chosen.partition_point(|circle| circle.share > 0.0);
+        let seen = chosen.partition_point(|circle| circle.share * sizes.largest >= UNSEEN);
+        [0..seen, fixed..chosen.len()]
+            .map(|range| (start + range.start) as u32..(start + range.end) as u32)
+    }
+}
+
+/// Vrai si assez de cercles de cette opacité cachent ce qui est dessous. Très pâles, ils le laissent
+/// deviner : il faut alors tout dessiner.
+fn hides(opacity: u8) -> bool {
+    (1.0 - f64::from(opacity) / 100.0).powi(i32::from(HIDING)) < 0.01
 }
 
 /// Maillages envoyés ensemble : leurs sommets, leurs traits, leurs triangles, l'entité de chaque
@@ -396,6 +516,7 @@ fn outline_share(side: f64, width: f32) -> f64 {
 /// Teintes des entités, sur la carte graphique.
 struct GpuClasses {
     source: Classes,
+    widths: Option<Arc<Vec<Share>>>,
     tints: wgpu::Buffer,
     group: wgpu::BindGroup,
 }
@@ -406,6 +527,7 @@ impl GpuClasses {
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         source: &Classes,
+        widths: Option<&Arc<Vec<Share>>>,
     ) -> Self {
         let list = |label, bytes: &[u8]| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -420,6 +542,9 @@ impl GpuClasses {
         let of: Vec<u8> = source.of.iter().flat_map(|c| c.to_le_bytes()).collect();
         let of = list("classes", &of);
         let tints = list("teintes", &tint_bytes(&source.tints));
+        let shares = widths.iter().flat_map(|widths| widths.iter());
+        let shares: Vec<u8> = shares.flat_map(|share| share.to_le_bytes()).collect();
+        let shares = list("épaisseurs", &shares);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("classes"),
             layout,
@@ -432,18 +557,33 @@ impl GpuClasses {
                     binding: 1,
                     resource: tints.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: shares.as_entire_binding(),
+                },
             ],
         });
         Self {
             source: source.clone(),
+            widths: widths.cloned(),
             tints,
             group,
         }
     }
 
     /// Changer une couleur ne renvoie qu'elles. Faux s'il faut tout refaire.
-    fn follow(&mut self, queue: &wgpu::Queue, source: &Classes) -> bool {
-        if self.source.tints.len() != source.tints.len() || self.source.of != source.of {
+    fn follow(
+        &mut self,
+        queue: &wgpu::Queue,
+        source: &Classes,
+        widths: Option<&Arc<Vec<Share>>>,
+    ) -> bool {
+        let same_widths = match (&self.widths, widths) {
+            (Some(known), Some(widths)) => Arc::ptr_eq(known, widths),
+            (known, widths) => known.is_none() && widths.is_none(),
+        };
+        let same = self.source.tints.len() == source.tints.len() && self.source.of == source.of;
+        if !same_widths || !same {
             return false;
         }
         if self.source.tints != source.tints {
@@ -495,6 +635,16 @@ struct GpuLayer {
     paints: wgpu::Buffer,
     paint_group: wgpu::BindGroup,
     classes: Option<GpuClasses>,
+    circles: Option<GpuCircles>,
+}
+
+/// Vrai si une couche dont les entités ont chacune leur taille montre ces géométries.
+fn is_seen(kind: Shape, style: &LayerStyle) -> bool {
+    match kind {
+        Shape::Polygons => Part::Fill.is_seen(style) || Part::Outline.is_seen(style),
+        Shape::Lines => true,
+        Shape::Points => false,
+    }
 }
 
 /// Maillage à dessiner sur cette image.
@@ -556,6 +706,9 @@ struct Pipelines {
 struct Ready {
     layer: DrawnLayer,
     shown: Vec<Shown>,
+    /// Copies du monde où ses cercles sont à l'écran, et place qu'y prend le plus grand, en unités
+    /// entières.
+    circles: Vec<(u32, f64)>,
     /// Voir [`Part::paint`].
     outline: f64,
 }
@@ -564,6 +717,11 @@ pub struct VectorLayers {
     plain: Pipelines,
     /// Quand chaque entité a sa couleur.
     own: Pipelines,
+    /// Quand chaque entité a sa taille : lignes, puis cercles.
+    sized_line: wgpu::RenderPipeline,
+    /// Filet des lignes marquées, posé sur elles.
+    sized_core: wgpu::RenderPipeline,
+    circle: wgpu::RenderPipeline,
     /// Découpe un polygone dans le pochoir, sans rien peindre.
     stencil: wgpu::RenderPipeline,
     view_layout: wgpu::BindGroupLayout,
@@ -590,17 +748,19 @@ impl VectorLayers {
         let view_layout = uniform_layout(device, VIEW_SIZE);
         let paint_layout = uniform_layout(device, PAINT_SIZE);
         let strokes_layout = lists_layout(device, "traits", 3);
-        let classes_layout = lists_layout(device, "classes", 2);
+        let classes_layout = lists_layout(device, "classes", 3);
         let groups = [
             Some(&view_layout),
             Some(&paint_layout),
             Some(&strokes_layout),
             Some(&classes_layout),
         ];
-        let [plain, own] = [3, 4].map(|count| {
+        // Les cercles ont leurs propres sommets, qui ne sont ceux d'aucun trait.
+        let circles = [groups[0], groups[1], None, groups[3]];
+        let [plain, own, alone] = [&groups[..3], &groups, &circles].map(|groups| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("vecteur"),
-                bind_group_layouts: &groups[..count],
+                bind_group_layouts: groups,
                 immediate_size: 0,
             })
         });
@@ -724,6 +884,21 @@ impl VectorLayers {
                     all,
                 ),
             },
+            sized_line: pipeline(&own, "vs_sized_line", "fs_line", list, &[], ignore, all),
+            sized_core: pipeline(&own, "vs_sized_core", "fs_line", list, &[], ignore, all),
+            circle: pipeline(
+                &alone,
+                "vs_circle",
+                "fs_circle",
+                strip,
+                &[Some(wgpu::VertexBufferLayout {
+                    array_stride: CIRCLE_SIZE,
+                    step_mode: shared,
+                    attributes: &wgpu::vertex_attr_array![0 => Uint32x2, 1 => Float32, 2 => Uint32],
+                })],
+                ignore,
+                all,
+            ),
             stencil: pipeline(
                 &plain,
                 "vs_fill",
@@ -763,13 +938,18 @@ impl VectorLayers {
 
     /// Les géométries peuvent être partagées, pas les couleurs : chaque couche a les siennes.
     fn insert(&mut self, device: &wgpu::Device, id: u32, geometry: u32) {
-        let (paints, paint_group) =
-            uniforms(device, &self.paint_layout, PAINT_SIZE, PARTS.len() as u64);
+        let (paints, paint_group) = uniforms(
+            device,
+            &self.paint_layout,
+            PAINT_SIZE,
+            PARTS.len() as u64 + 1,
+        );
         let layer = GpuLayer {
             geometry,
             paints,
             paint_group,
             classes: None,
+            circles: None,
         };
         self.layers.insert(id, layer);
         self.forget_unused();
@@ -817,14 +997,31 @@ impl VectorLayers {
             let known = layers.iter().filter_map(|layer| {
                 let geometry = &self.geometries[&self.layers.get(&layer.id)?.geometry];
                 let side = geometry.side * ground.fixed_size / 32f64.exp2();
+                let mut shown = geometry.shown(ground, &layer.style, tolerance);
+                if layer.sizes.is_some() {
+                    // Les cercles remplacent les points.
+                    shown.retain(|shown| is_seen(shown.kind, &layer.style));
+                }
+                let sizes = layer.sizes.as_ref();
+                let circles = sizes.and_then(|sizes| Some((sizes.circles.area?, sizes.largest)));
+                let circles = circles.into_iter().flat_map(|(area, largest)| {
+                    let largest = f64::from(largest) * ground.viewport.scale;
+                    let copies = (0..).zip(ground.copies.clone());
+                    copies.filter_map(move |(copy, turn)| {
+                        Some((copy, largest / ground.unit_size(area, turn)?))
+                    })
+                });
                 Some(Ready {
                     layer: layer.clone(),
-                    shown: geometry.shown(ground, &layer.style, tolerance),
+                    shown,
+                    circles: circles.collect(),
                     outline: outline_share(side, layer.style.outline_width),
                 })
             });
             // Une couche hors de l'écran ne coûte rien, même transparente.
-            self.order = known.filter(|ready| !ready.shown.is_empty()).collect();
+            self.order = (known
+                .filter(|ready| !ready.shown.is_empty() || !ready.circles.is_empty()))
+            .collect();
             let work = |ready: &Ready| -> f64 {
                 let shown = ready.shown.iter();
                 shown.map(|shown| shown.work(&ready.layer.style)).sum()
@@ -841,8 +1038,8 @@ impl VectorLayers {
         let drawn = self.order.iter();
         let drawn = drawn.map(|ready| (&ready.layer, ready.outline));
         let styles = drawn.map(|(layer, outline)| (layer.id, &layer.style, outline));
-        let chosen = chosen.iter().map(|chosen| (chosen.id, &chosen.style, 1.0));
-        for (id, style, outline) in styles.chain(chosen) {
+        let own = chosen.iter().map(|chosen| (chosen.id, &chosen.style, 1.0));
+        for (id, style, outline) in styles.chain(own) {
             let Some(layer) = self.layers.get(&id) else {
                 continue;
             };
@@ -851,17 +1048,38 @@ impl VectorLayers {
                 queue.write_buffer(&layer.paints, i as u64 * UNIFORM_STEP, &paint);
             }
         }
+        let own = chosen.and_then(|chosen| Some((chosen, self.layers.get(&chosen.id)?)));
+        if let Some((chosen, layer)) = own {
+            let mut paint = Part::Point.paint(&chosen.style, 1.0);
+            paint[3] = f64::from(chosen.opacity) / 100.0;
+            let place = Part::Point as u64 * UNIFORM_STEP;
+            queue.write_buffer(&layer.paints, place, &floats(&paint));
+        }
         for Ready { layer: drawn, .. } in &self.order {
             let Some(layer) = self.layers.get_mut(&drawn.id) else {
                 continue;
             };
+            let sizes = drawn.sizes.as_ref();
+            if let Some(sizes) = sizes {
+                let known = layer.circles.as_ref();
+                if !known.is_some_and(|known| Arc::ptr_eq(&known.source, &sizes.circles)) {
+                    layer.circles = Some(GpuCircles::new(device, queue, &sizes.circles));
+                }
+                let paints = sized_paints(&drawn.style, sizes);
+                for (part, paint) in [Part::Line, Part::Circle].iter().zip(paints) {
+                    queue.write_buffer(&layer.paints, *part as u64 * UNIFORM_STEP, &paint);
+                }
+            } else {
+                layer.circles = None;
+            }
             let Some(classes) = &drawn.classes else {
                 layer.classes = None;
                 continue;
             };
+            let widths = sizes.map(|sizes| &sizes.widths);
             let known = layer.classes.as_mut();
-            if !known.is_some_and(|known| known.follow(queue, classes)) {
-                let new = GpuClasses::new(device, queue, &self.classes_layout, classes);
+            if !known.is_some_and(|known| known.follow(queue, classes, widths)) {
+                let new = GpuClasses::new(device, queue, &self.classes_layout, classes, widths);
                 layer.classes = Some(new);
             }
         }
@@ -899,55 +1117,114 @@ impl VectorLayers {
     /// Dessine des couches, désignées par leur rang dans [`Self::opacities`], sans tenir compte
     /// de leur opacité.
     pub fn draw(&self, pass: &mut wgpu::RenderPass, ranks: Range<usize>) {
-        for Ready { layer, shown, .. } in &self.order[ranks] {
+        for ready in &self.order[ranks] {
+            let Ready { layer, shown, .. } = ready;
+            let sized = layer.sizes.is_some() && layer.classes.is_some();
             let pipelines = match layer.classes {
-                Some(_) => &self.own,
-                None => &self.plain,
+                // Ses polygones ne sont qu'un fond, de la même couleur partout.
+                Some(_) if !sized => &self.own,
+                _ => &self.plain,
+            };
+            let marked = layer.sizes.as_ref().is_some_and(|sizes| sizes.marked);
+            let lines = match (sized, marked) {
+                (true, true) => &[&self.sized_line, &self.sized_core][..],
+                (true, false) => &[&self.sized_line],
+                _ => &[&pipelines.line],
             };
             let chosen = self.chosen.as_ref();
-            let Some((chosen, own)) = chosen.filter(|(chosen, _)| chosen.layer == layer.id) else {
-                self.draw_parts(pass, layer.id, &layer.style, shown, pipelines);
-                continue;
-            };
-            // L'intérieur de la couche s'arrête au bord de l'entité choisie : le sien n'est pas
-            // posé par-dessus un autre, et le fond se voit autant qu'ailleurs.
-            let cut = |pass: &mut wgpu::RenderPass, reference| {
-                pass.set_stencil_reference(reference);
-                self.draw_part(pass, chosen.id, own, Part::Fill, &self.stencil);
-            };
-            cut(pass, CUT);
-            pass.set_stencil_reference(0);
-            self.draw_parts(pass, layer.id, &layer.style, shown, pipelines);
-            pass.set_stencil_reference(CUT);
-            // Un trait ou un point est opaque : il recouvre l'original.
-            self.draw_parts(pass, chosen.id, &chosen.style, own, &self.plain);
-            cut(pass, 0);
+            let chosen = chosen.filter(|(chosen, _)| chosen.layer == layer.id);
+            if let Some((chosen, own)) = chosen {
+                // L'intérieur de la couche s'arrête au bord de l'entité choisie : le sien n'est pas
+                // posé par-dessus un autre, et le fond se voit autant qu'ailleurs.
+                let cut = |pass: &mut wgpu::RenderPass, reference| {
+                    pass.set_stencil_reference(reference);
+                    self.draw_part(pass, chosen.id, own, Part::Fill, &self.stencil);
+                };
+                cut(pass, CUT);
+                pass.set_stencil_reference(0);
+                self.draw_parts(
+                    pass,
+                    layer.id,
+                    &layer.style,
+                    shown,
+                    (pipelines, lines),
+                    &PARTS,
+                );
+                pass.set_stencil_reference(CUT);
+                // Un trait recouvre l'original.
+                let plain = (&self.plain, &[&self.plain.line][..]);
+                self.draw_parts(pass, chosen.id, &chosen.style, own, plain, &PARTS[..3]);
+                cut(pass, 0);
+            } else {
+                self.draw_parts(
+                    pass,
+                    layer.id,
+                    &layer.style,
+                    shown,
+                    (pipelines, lines),
+                    &PARTS,
+                );
+            }
+            if let Some(sizes) = &layer.sizes {
+                self.draw_circles(pass, layer.id, sizes, &ready.circles);
+            }
+            // Un point ou un cercle aussi : au-dessus de tous les autres, même s'il était caché.
+            if let Some((chosen, own)) = chosen {
+                self.draw_part(pass, chosen.id, own, Part::Point, &self.plain.point);
+            }
         }
     }
 
+    fn draw_circles(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        id: u32,
+        sizes: &Sizes,
+        copies: &[(u32, f64)],
+    ) {
+        let layer = &self.layers[&id];
+        let (Some(circles), Some(classes)) = (&layer.circles, &layer.classes) else {
+            return;
+        };
+        pass.set_pipeline(&self.circle);
+        let paint = Part::Circle as u32 * UNIFORM_STEP as u32;
+        pass.set_bind_group(1, &layer.paint_group, &[paint]);
+        pass.set_bind_group(3, &classes.group, &[]);
+        pass.set_vertex_buffer(0, circles.buffer.slice(..));
+        for (copy, wide) in copies {
+            pass.set_bind_group(0, &self.view_group, &[copy * UNIFORM_STEP as u32]);
+            for range in circles.seen(sizes, *wide) {
+                pass.draw(0..4, range);
+            }
+        }
+    }
+
+    /// `lines` : dessins des lignes, l'un sur l'autre.
     fn draw_parts(
         &self,
         pass: &mut wgpu::RenderPass,
         id: u32,
         style: &LayerStyle,
         shown: &[Shown],
-        pipelines: &Pipelines,
+        (pipelines, lines): (&Pipelines, &[&wgpu::RenderPipeline]),
+        parts: &[Part],
     ) {
-        for part in PARTS.into_iter().filter(|part| part.is_seen(style)) {
-            let pipeline = match (part, &pipelines.outline) {
-                (Part::Fill, _) => &pipelines.fill,
-                (Part::Outline, Some([outline, body])) => {
-                    if style.outline_width > THICK_OUTLINE {
-                        self.draw_part(pass, id, shown, part, outline);
-                        body
-                    } else {
-                        outline
-                    }
+        for part in (parts.iter().copied()).filter(|part| part.is_seen(style)) {
+            let outlines;
+            let drawings = match (part, &pipelines.outline) {
+                (Part::Fill, _) => &[&pipelines.fill][..],
+                (Part::Outline, Some(both)) => {
+                    outlines = both.each_ref();
+                    let thick = style.outline_width > THICK_OUTLINE;
+                    if thick { &outlines } else { &outlines[..1] }
                 }
-                (Part::Outline | Part::Line, _) => &pipelines.line,
-                (Part::Point, _) => &pipelines.point,
+                (Part::Outline, _) => &[&pipelines.line],
+                (Part::Line, _) => lines,
+                (Part::Point | Part::Circle, _) => &[&pipelines.point],
             };
-            self.draw_part(pass, id, shown, part, pipeline);
+            for pipeline in drawings {
+                self.draw_part(pass, id, shown, part, pipeline);
+            }
         }
     }
 
@@ -1012,7 +1289,7 @@ impl GpuMesh {
                 let corners = self.strokes.start * 3..self.strokes.end * 3;
                 pass.draw(corners, first..first + 1);
             }
-            Part::Point => pass.draw(0..4, self.corners.clone()),
+            Part::Point | Part::Circle => pass.draw(0..4, self.corners.clone()),
         }
     }
 }
@@ -1095,6 +1372,12 @@ fn uniforms(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faint_circles_hide_nothing() {
+        assert!(hides(100) && hides(75) && hides(50));
+        assert!(!hides(40) && !hides(0));
+    }
 
     #[test]
     fn only_a_thick_stroke_hides_a_coarser_version() {

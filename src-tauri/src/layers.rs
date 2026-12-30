@@ -33,6 +33,7 @@ use crate::history::{History, Reach, Series};
 use crate::joins::{Basis, Join, Junction, Late};
 use crate::legend::{Entry, Look};
 use crate::map_view::{Basemap, MapView, Message};
+use crate::size::{self, Arranged, Ground, Scale, Size, Sizing};
 use crate::{project, session};
 
 /// Couleurs données aux couches à leur ouverture, dans l'ordre : les catégories de
@@ -135,6 +136,14 @@ pub struct LayerInfo {
     /// Case de ses entités. `None` : pas encore calculé.
     #[serde(serialize_with = "filters::write")]
     pub crossing: Option<Arc<Crossing>>,
+    #[serde(serialize_with = "size::brief")]
+    pub size: Option<Size>,
+    /// Taille de ses entités. `None` : pas encore calculé.
+    #[serde(serialize_with = "filters::write")]
+    pub sizing: Option<Arc<Sizing>>,
+    /// Cercles de ses entités, placés sur la carte.
+    #[serde(skip)]
+    pub arranged: Option<Arc<Arranged>>,
     /// Sa légende est dépliée.
     pub open: bool,
     /// Entités de la table. `None` : toutes.
@@ -258,11 +267,17 @@ impl LayerInfo {
         self.shown = kept;
     }
 
+    /// Oublie les couleurs et les tailles de ses entités.
+    fn unshade(&mut self) {
+        (self.sorting, self.grading, self.crossing) = (None, None, None);
+        (self.sizing, self.arranged) = (None, None);
+    }
+
     /// Oublie ce que son fichier a donné. La carte doit alors la retirer.
     pub fn empty(&mut self) {
         self.features = 0;
         (self.kept, self.shown) = (None, None);
-        (self.sorting, self.grading, self.crossing) = (None, None, None);
+        self.unshade();
         self.data = Arc::default();
         self.own = Arc::default();
         self.attributes = self.own.clone();
@@ -529,7 +544,8 @@ impl Layers {
         self.act(app, None, |list| {
             if let Some(rank) = list.rank(id) {
                 let layer = &mut list.layers[rank];
-                (layer.look, layer.categories) = (Look::Categories, Some(categories));
+                layer.turn_to(Look::Categories);
+                layer.categories = Some(categories);
                 layer.sorted_by(&sorting);
             }
         });
@@ -566,7 +582,8 @@ impl Layers {
         self.act(app, series, |list| {
             if let Some(rank) = list.rank(id) {
                 let layer = &mut list.layers[rank];
-                (layer.look, layer.choropleth) = (Look::Choropleth, Some(choropleth));
+                layer.turn_to(Look::Choropleth);
+                layer.choropleth = Some(choropleth);
                 layer.graded_by(&grading);
             }
         });
@@ -617,6 +634,38 @@ impl Layers {
         follow(app.clone());
     }
 
+    /// Donne à chaque entité une taille d'après un nombre.
+    pub fn size_by(&self, app: &AppHandle, id: u32, by: Measure) -> Result<(), &'static str> {
+        let layer = self.layer(id).ok_or("content")?;
+        let (size, sizing) = self.columns.sized(&layer, by)?;
+        let sizing = Arc::new(sizing);
+        // Les cercles arrivent avec le reste : la carte ne reste pas vide en les attendant.
+        let (veil, projection) = (layer.veil(), layer.index.projection);
+        let arranged = Arranged::new(&sizing, veil, &layer.shown, projection)?;
+        self.act(app, None, |list| {
+            if let Some(rank) = list.rank(id) {
+                let layer = &mut list.layers[rank];
+                (layer.look, layer.size) = (Look::Size, Some(size));
+                layer.sized_by(&sizing);
+                layer.arranged_by(&arranged);
+            }
+        });
+        follow(app.clone());
+        Ok(())
+    }
+
+    /// Donne aux tailles d'une couche les couleurs d'un autre type.
+    pub fn set_size_color(&self, app: &AppHandle, id: u32, look: Look) {
+        self.act(app, None, |list| list.set_size_color(id, look));
+        follow(app.clone());
+    }
+
+    /// Change la plus grande taille, le contour des cercles ou les polygones dessous.
+    pub fn set_scale(&self, app: &AppHandle, id: u32, scale: Scale, ground: Ground) {
+        let series = Some(Series::Style(id));
+        self.act(app, series, |list| list.set_scale(id, scale, ground));
+    }
+
     /// `axis` : rang du nombre dont les limites se déplacent.
     pub fn set_axis_limits(&self, app: &AppHandle, id: u32, axis: usize, limits: Vec<f64>) {
         let series = Some(Series::Limits(id, axis));
@@ -629,9 +678,9 @@ impl Layers {
     }
 
     /// Change la couleur, le contour ou le nom d'une ligne de la légende, ou la cache.
-    pub fn set_entry(&self, app: &AppHandle, id: u32, rank: Option<u32>, entry: Entry) {
-        let series = Some(Series::Entry(id, rank));
-        self.act(app, series, |list| list.set_entry(id, rank, entry));
+    pub fn set_entry(&self, app: &AppHandle, id: u32, look: Look, rank: Option<u32>, entry: Entry) {
+        let series = Some(Series::Entry(id, look, rank));
+        self.act(app, series, |list| list.set_entry(id, look, rank, entry));
         follow(app.clone());
     }
 
@@ -639,17 +688,26 @@ impl Layers {
         self.act(app, None, |list| list.move_category(id, from, to));
     }
 
-    pub fn set_legend_title(&self, app: &AppHandle, id: u32, title: Option<String>) {
-        self.act(app, None, |list| list.set_legend_title(id, title));
+    pub fn set_legend_title(&self, app: &AppHandle, id: u32, look: Look, title: Option<String>) {
+        self.act(app, None, |list| list.set_legend_title(id, look, title));
     }
 
-    pub fn set_outline(&self, app: &AppHandle, id: u32, same: bool, color: [u8; 3]) {
+    pub fn set_outline(&self, app: &AppHandle, id: u32, look: Look, same: bool, color: [u8; 3]) {
         let series = Some(Series::Style(id));
-        self.act(app, series, |list| list.set_outline(id, same, color));
+        self.act(app, series, |list| list.set_outline(id, look, same, color));
     }
 
-    pub fn set_palette(&self, app: &AppHandle, id: u32, palette: String, reversed: bool) {
-        self.act(app, None, |list| list.set_palette(id, palette, reversed));
+    pub fn set_palette(
+        &self,
+        app: &AppHandle,
+        id: u32,
+        look: Look,
+        palette: String,
+        reversed: bool,
+    ) {
+        self.act(app, None, |list| {
+            list.set_palette(id, look, palette, reversed)
+        });
         follow(app.clone());
     }
 
@@ -918,6 +976,8 @@ pub fn set_crs(app: AppHandle, id: u32, crs: Crs) {
         }
         job.step();
         job.show(vec![id], true);
+        // Une surface ou un centre dépend du système de la couche.
+        follow(job.app.clone());
     });
 }
 
@@ -965,12 +1025,25 @@ fn reproject(job: &Job, projection: Projection) -> Result<(), (String, &'static 
         let mesh = prepare(&model.data, filters::features(&shown), crs, projection);
         meshes.push((Vec::new(), mesh.map_err(|code| (model.name.clone(), code))?));
     }
+    // Les cercles aussi, pour que tout arrive ensemble.
+    let mut circles: Vec<Arc<Arranged>> = Vec::new();
+    for layer in job.layers.list().layers {
+        let Some(sizing) = layer.sizing.as_ref().filter(|_| layer.is_sized()) else {
+            continue;
+        };
+        let (veil, shown) = (layer.veil(), layer.drawable());
+        if !(circles.iter()).any(|known| known.answers(sizing, &veil, &shown, projection)) {
+            let arranged = Arranged::new(sizing, veil, &shown, projection);
+            circles.push(arranged.map_err(|code| (layer.name.clone(), code))?);
+        }
+    }
     job.change(|list| {
         // Des couches ont pu être copiées ou retirées pendant le calcul.
         for layer in &mut list.layers {
             if let Some(rank) = models.iter().position(|model| same(model, layer)) {
                 meshes[rank].0.push(layer.id);
                 layer.drawn_from(&meshes[rank].1, layer.drawable());
+                circles.iter().for_each(|known| layer.arranged_by(known));
             }
         }
         list.projection = projection;
@@ -998,6 +1071,10 @@ fn follow(app: AppHandle) {
                 }
                 Some(Late::Shading(layer)) => {
                     shade(job, layer);
+                    continue;
+                }
+                Some(Late::Circles(layer)) => {
+                    arrange(job, layer);
                     continue;
                 }
                 Some(Late::Sieve(layer)) => layer,
@@ -1044,7 +1121,7 @@ fn join(job: &Job, list: &LayerList, model: &LayerInfo) {
 
 /// Range les entités d'une couche dans ses catégories ou ses classes.
 fn shade(job: &Job, model: &LayerInfo) {
-    let shading = job.layers.columns.shading(model, model.facts());
+    let shading = job.layers.columns.missing(model);
     let shading = shading.unwrap_or_else(|code| {
         job.report(model.name.clone(), code);
         None
@@ -1065,6 +1142,27 @@ fn shade(job: &Job, model: &LayerInfo) {
     job.change(|list| {
         for layer in &mut list.layers {
             layer.shaded_by(&shading);
+        }
+    });
+}
+
+/// Range et place les cercles d'une couche.
+fn arrange(job: &Job, model: &LayerInfo) {
+    let Some(sizing) = &model.sizing else {
+        return;
+    };
+    let projection = model.index.projection;
+    let arranged = Arranged::new(sizing, model.veil(), &model.shown, projection);
+    if let Err(code) = arranged {
+        job.report(model.name.clone(), code);
+    }
+    job.change(|list| {
+        for layer in &mut list.layers {
+            match &arranged {
+                Ok(arranged) => layer.arranged_by(arranged),
+                Err(_) if layer.is_unarranged() => layer.look = Look::Simple,
+                Err(_) => {}
+            }
         }
     });
 }
@@ -1191,6 +1289,9 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             grading: None,
             bivariate: None,
             crossing: None,
+            size: None,
+            sizing: None,
+            arranged: None,
             open: true,
             kept: None,
             shown: None,
@@ -1387,9 +1488,25 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
             data: &content.data,
             crs: code,
         };
-        let shading = columns.shading(next, facts)?;
-        let missing = shading.as_ref().and_then(|shading| shading.lost());
+        let shadings = columns.shadings(next, facts)?;
+        let missing = shadings.iter().filter_map(|shading| shading.lost());
         lost.extend(missing.map(|field| (field.to_owned(), "category_column")));
+        let refresh = |layer: &mut LayerInfo| {
+            layer.state = LayerState::Ready;
+            layer.source.table.clone_from(&content.table);
+            layer.kind = kind;
+            layer.features = features;
+            layer.crs = code;
+            layer.declared = content.declared;
+            layer.edition += 1;
+            layer.data = content.data.clone();
+            layer.own = content.attributes.clone();
+            layer.attributes = attributes.clone();
+            layer.basis = basis.clone();
+            layer.kept = kept.clone();
+            layer.unshade();
+            shadings.iter().for_each(|shading| layer.shaded_by(shading));
+        };
         let hidden = next.hidden();
         let shown = columns.hide(facts, &kept, hidden.clone())?;
         let mesh = prepare(
@@ -1398,6 +1515,11 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
             crs,
             job.projection,
         )?;
+        let mut model = next.clone();
+        refresh(&mut model);
+        let sizing = model.sizing.as_ref();
+        let arranged = sizing.map(|s| Arranged::new(s, model.veil(), &shown, job.projection));
+        let arranged = arranged.transpose()?;
         job.change(|list| {
             let mut layers: Vec<_> = (list.layers.iter_mut())
                 .filter(|l| concerned(l) && content.crs(l) == code)
@@ -1409,23 +1531,11 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
             let mut drawn = Vec::new();
             for layer in layers {
                 drawn.push((layer.id, layer.style, layer.is_drawn()));
-                layer.state = LayerState::Ready;
-                layer.source.table.clone_from(&content.table);
-                layer.kind = kind;
-                layer.features = content.data.features;
-                layer.crs = code;
-                layer.declared = content.declared;
-                layer.edition += 1;
-                layer.data = content.data.clone();
-                layer.own = content.attributes.clone();
-                layer.attributes = attributes.clone();
-                layer.basis = basis.clone();
-                layer.kept = kept.clone();
-                (layer.sorting, layer.grading, layer.crossing) = (None, None, None);
-                if let Some(shading) = &shading {
-                    layer.shaded_by(shading);
-                }
+                refresh(layer);
                 layer.drawn_from(&mesh, shown.clone());
+                if let Some(arranged) = &arranged {
+                    layer.arranged_by(arranged);
+                }
             }
             let map = job.app.state::<MapView>();
             if let Some((&(id, style, known), copies)) = drawn.split_first() {
@@ -1532,6 +1642,9 @@ pub mod tests {
             grading: None,
             bivariate: None,
             crossing: None,
+            size: None,
+            sizing: None,
+            arranged: None,
             open: true,
             kept: None,
             shown: None,
@@ -1709,7 +1822,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use gisele_core::layer::GeometryKind;
 use gisele_core::style::{LayerStyle, shaded};
-use gisele_render::{Classes, Tint};
+use gisele_render::{Classes, Sizes, Tint};
 use serde::{Deserialize, Serialize};
 
 use crate::bivariate::Crossing;
@@ -14,6 +14,7 @@ use crate::categories::Sorting;
 use crate::choropleth::Grading;
 use crate::filters::{Columns, Facts, Hidden};
 use crate::layers::{LayerInfo, LayerList, LayerState};
+use crate::size::Sizing;
 
 /// Contour commun aux polygones, si on en demande un : il ne rappelle aucune des couleurs.
 pub const NEUTRAL: [u8; 3] = [0x4d, 0x49, 0x43];
@@ -28,6 +29,7 @@ pub enum Look {
     Categories,
     Choropleth,
     Bivariate,
+    Size,
 }
 
 impl Look {
@@ -83,7 +85,8 @@ pub struct Legend {
     /// Son titre. `None` : le nom du champ.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Voir `design/palettes.json`.
+    /// Voir `design/palettes.json`. Vide si les couleurs n'en viennent pas.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub palette: String,
     #[serde(default)]
     pub reversed: bool,
@@ -152,13 +155,43 @@ impl Legend {
     }
 }
 
+/// Couleurs que donnent des catégories ou des classes.
+#[derive(Debug, Clone)]
+pub struct Colors {
+    pub classes: Classes,
+    /// Pour chaque teinte, vrai si sa ligne est cachée.
+    pub hidden: Vec<bool>,
+}
+
+impl Colors {
+    /// `of` : rang de chaque entité parmi `entries`. `outline` : légende dont viennent les contours.
+    pub fn new<'a>(
+        of: &Arc<Vec<u32>>,
+        entries: impl IntoIterator<Item = &'a Entry>,
+        outline: &Legend,
+    ) -> Self {
+        let entries = entries.into_iter();
+        let entries = entries.map(|entry| (outline.tint(entry), entry.hidden));
+        let (tints, hidden) = entries.unzip();
+        Self {
+            classes: Classes {
+                of: of.clone(),
+                tints: Arc::new(tints),
+            },
+            hidden,
+        }
+    }
+}
+
 /// Ce que la carte doit savoir des couleurs d'une couche.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
     /// Celle de son style.
     Plain,
     Classes(Classes),
-    /// On les calcule : elle garde celles qu'elle a.
+    /// Chaque entité a aussi sa taille.
+    Sized(Classes, Sizes),
+    /// On les calcule : elle garde l'aspect qu'elle a.
     Awaited,
 }
 
@@ -167,6 +200,7 @@ pub enum Shading {
     Sorted(Arc<Sorting>),
     Graded(Arc<Grading>),
     Crossed(Arc<Crossing>),
+    Sized(Arc<Sizing>),
 }
 
 impl Shading {
@@ -176,18 +210,38 @@ impl Shading {
             Self::Sorted(sorting) => sorting.lost(),
             Self::Graded(grading) => grading.lost(),
             Self::Crossed(crossing) => crossing.lost(),
+            Self::Sized(sizing) => sizing.lost(),
         }
     }
 }
 
 impl Columns {
-    /// Range les entités d'une couche. `facts` : ses données, qui peuvent venir d'être relues.
-    /// `None` : elles ont toutes le même aspect.
-    pub fn shading(
-        &self,
-        layer: &LayerInfo,
-        facts: Facts,
-    ) -> Result<Option<Shading>, &'static str> {
+    /// Range les entités d'une couche, d'après leur couleur puis d'après leur taille. `facts` : ses
+    /// données, qui peuvent venir d'être relues. Rien, si elles ont toutes le même aspect.
+    pub fn shadings(&self, layer: &LayerInfo, facts: Facts) -> Result<Vec<Shading>, &'static str> {
+        let colors = self.coloring(layer, facts)?;
+        let sizes = layer
+            .shown_size()
+            .map(|size| self.sizing(layer, size, facts));
+        let sizes = sizes
+            .transpose()?
+            .map(|sizing| Shading::Sized(Arc::new(sizing)));
+        Ok(colors.into_iter().chain(sizes).collect())
+    }
+
+    /// Premier rangement que la couche attend.
+    pub fn missing(&self, layer: &LayerInfo) -> Result<Option<Shading>, &'static str> {
+        if !layer.is_colored() {
+            return self.coloring(layer, layer.facts());
+        }
+        let size = layer.shown_size().filter(|_| !layer.is_sized());
+        let sizing = size.map(|size| self.sizing(layer, size, layer.facts()));
+        Ok(sizing
+            .transpose()?
+            .map(|sizing| Shading::Sized(Arc::new(sizing))))
+    }
+
+    fn coloring(&self, layer: &LayerInfo, facts: Facts) -> Result<Option<Shading>, &'static str> {
         Ok(if let Some(categories) = layer.shown_categories() {
             Some(Shading::Sorted(Arc::new(self.sorting(categories, facts)?)))
         } else if let Some(choropleth) = layer.shown_choropleth() {
@@ -201,8 +255,32 @@ impl Columns {
 }
 
 impl LayerInfo {
+    /// Type d'où viennent ses couleurs : le sien, ou celui que suivent ses tailles.
+    pub fn hue(&self) -> Look {
+        match &self.size {
+            Some(size) if self.look == Look::Size => size.color,
+            _ => self.look,
+        }
+    }
+
+    /// Montre les couleurs de ce type : elles sont déjà celles de ses tailles, ou il devient le sien.
+    pub fn turn_to(&mut self, look: Look) {
+        if self.hue() != look {
+            self.look = look;
+        }
+    }
+
+    /// Légende dont viennent ses contours. `own` : celle de ses couleurs.
+    pub fn outlines<'a>(&'a self, own: &'a Legend) -> &'a Legend {
+        self.shown_size().map_or(own, |size| &size.legend)
+    }
+
     /// Ce que sa légende retire de la carte. La table garde ces entités.
     pub fn hidden(&self) -> Option<Hidden> {
+        // Des tailles ne perdent que leurs cercles et leurs traits : voir `size.rs`.
+        if self.look == Look::Size {
+            return None;
+        }
         let categories = self.shown_categories().and_then(|c| c.hidden());
         let classes = self.shown_choropleth().and_then(|c| c.hidden());
         let cells = self.shown_bivariate().and_then(|b| b.hidden());
@@ -217,32 +295,38 @@ impl LayerInfo {
             Shading::Sorted(sorting) => self.sorted_by(sorting),
             Shading::Graded(grading) => self.graded_by(grading),
             Shading::Crossed(crossing) => self.crossed_by(crossing),
+            Shading::Sized(sizing) => self.sized_by(sizing),
         }
     }
 
     /// Ses entités attendent d'être rangées.
     pub fn is_unshaded(&self) -> bool {
         let ready = self.state == LayerState::Ready && self.is_drawn();
-        ready
-            && (self.shown_categories().is_some() && !self.is_sorted()
-                || self.shown_choropleth().is_some() && !self.is_graded()
-                || self.shown_bivariate().is_some() && !self.is_crossed())
+        ready && (!self.is_colored() || self.shown_size().is_some() && !self.is_sized())
+    }
+
+    /// Ses couleurs sont celles de ses réglages, ou elle n'en demande pas.
+    pub fn is_colored(&self) -> bool {
+        (self.shown_categories().is_none() || self.is_sorted())
+            && (self.shown_choropleth().is_none() || self.is_graded())
+            && (self.shown_bivariate().is_none() || self.is_crossed())
+    }
+
+    /// Couleurs de ses entités. `None` : elles n'en ont pas à elles, ou leur champ n'existe plus.
+    pub fn colors(&self) -> Option<Colors> {
+        (self.sorted())
+            .or_else(|| self.graded())
+            .or_else(|| self.crossed())
     }
 
     pub fn paint(&self) -> Paint {
-        let (ready, classes) = if self.shown_categories().is_some() {
-            (self.is_sorted(), self.sorted())
-        } else if self.shown_choropleth().is_some() {
-            (self.is_graded(), self.graded())
-        } else if self.shown_bivariate().is_some() {
-            (self.is_crossed(), self.crossed())
-        } else {
-            return Paint::Plain;
-        };
-        match classes {
-            _ if !ready => Paint::Awaited,
-            Some(classes) => Paint::Classes(classes),
-            None => Paint::Plain,
+        if !self.is_colored() {
+            return Paint::Awaited;
+        }
+        match (self.shown_size(), self.colors()) {
+            (Some(size), colors) => self.sized(size, colors),
+            (None, Some(colors)) => Paint::Classes(colors.classes),
+            (None, None) => Paint::Plain,
         }
     }
 
@@ -263,34 +347,44 @@ impl LayerInfo {
     pub fn forget_fields(&mut self, stays: impl Fn(&str) -> bool) {
         if self.categories.as_ref().is_some_and(|c| !stays(&c.field)) {
             (self.categories, self.sorting) = (None, None);
-            if self.look == Look::Categories {
-                self.look = Look::Simple;
-            }
+            self.leave(Look::Categories);
         }
         let choropleth = self.choropleth.as_ref();
         if choropleth.is_some_and(|c| !c.measure.fields().all(&stays)) {
             (self.choropleth, self.grading) = (None, None);
-            if self.look == Look::Choropleth {
-                self.look = Look::Simple;
-            }
+            self.leave(Look::Choropleth);
         }
         let bivariate = self.bivariate.as_ref();
         let mut fields = bivariate.iter().flat_map(|b| &b.axes);
         if !fields.all(|axis| axis.measure.fields().all(&stays)) {
             (self.bivariate, self.crossing) = (None, None);
-            if self.look == Look::Bivariate {
-                self.look = Look::Simple;
-            }
+            self.leave(Look::Bivariate);
+        }
+        let size = self.size.as_ref();
+        if size.is_some_and(|s| !s.measure.fields().all(&stays)) {
+            (self.size, self.sizing, self.arranged) = (None, None, None);
+            self.leave(Look::Size);
         }
     }
 
-    /// Légende du type choisi.
-    fn legend(&mut self) -> Option<&mut Legend> {
-        match self.look {
+    /// Ce type n'a plus de réglages : elle et ses tailles reprennent une seule couleur.
+    fn leave(&mut self, look: Look) {
+        if self.look == look {
+            self.look = Look::Simple;
+        }
+        if let Some(size) = self.size.as_mut().filter(|size| size.color == look) {
+            size.colored_by(Look::Simple, self.style.ring);
+        }
+    }
+
+    /// Légende d'un type.
+    fn legend(&mut self, look: Look) -> Option<&mut Legend> {
+        match look {
             Look::Simple => None,
             Look::Categories => self.categories.as_mut().map(|c| &mut c.legend),
             Look::Choropleth => self.choropleth.as_mut().map(|c| &mut c.legend),
             Look::Bivariate => self.bivariate.as_mut().map(|b| &mut b.legend),
+            Look::Size => self.size.as_mut().map(|s| &mut s.legend),
         }
     }
 }
@@ -302,37 +396,39 @@ impl LayerList {
         }
     }
 
-    /// Change une ligne de la légende. `rank` : celui d'une valeur ou d'une classe. `None` :
+    /// Change une ligne d'une légende. `look` : son type, car une couche peut en montrer deux, celle
+    /// des tailles et celle des couleurs. `rank` : celui d'une valeur ou d'une classe. `None` :
     /// « Sans valeur ».
-    pub fn set_entry(&mut self, id: u32, rank: Option<u32>, entry: Entry) {
+    pub fn set_entry(&mut self, id: u32, look: Look, rank: Option<u32>, entry: Entry) {
         let Some(place) = self.rank(id) else {
             return;
         };
         let layer = &mut self.layers[place];
-        let known = match layer.look {
+        let known = match look {
             Look::Simple => None,
             Look::Categories => layer.categories.as_mut().and_then(|c| c.entry(rank)),
             Look::Choropleth => layer.choropleth.as_mut().and_then(|c| c.entry(rank)),
             Look::Bivariate => layer.bivariate.as_mut().and_then(|b| b.entry(rank)),
+            Look::Size => layer.size.as_mut().and_then(|s| s.entry(rank)),
         };
         if let Some(known) = known {
             *known = entry.settled();
         }
     }
 
-    pub fn set_legend_title(&mut self, id: u32, title: Option<String>) {
-        if let Some(legend) = self.legend(id) {
+    pub fn set_legend_title(&mut self, id: u32, look: Look, title: Option<String>) {
+        if let Some(legend) = self.legend(id, look) {
             legend.set_title(title);
         }
     }
 
-    pub fn set_palette(&mut self, id: u32, palette: String, reversed: bool) {
+    pub fn set_palette(&mut self, id: u32, look: Look, palette: String, reversed: bool) {
         let Some(rank) = self.rank(id) else {
             return;
         };
         let layer = &mut self.layers[rank];
-        match layer.look {
-            Look::Simple => {}
+        match look {
+            Look::Simple | Look::Size => {}
             Look::Categories => {
                 if let Some(categories) = &mut layer.categories {
                     categories.set_palette(palette, reversed);
@@ -353,15 +449,15 @@ impl LayerList {
     }
 
     /// `same` : `color` pour toutes les entités, au lieu du contour de chaque ligne.
-    pub fn set_outline(&mut self, id: u32, same: bool, color: [u8; 3]) {
-        if let Some(legend) = self.legend(id) {
+    pub fn set_outline(&mut self, id: u32, look: Look, same: bool, color: [u8; 3]) {
+        if let Some(legend) = self.legend(id, look) {
             (legend.same_outline, legend.outline) = (same, color);
         }
     }
 
-    fn legend(&mut self, id: u32) -> Option<&mut Legend> {
+    fn legend(&mut self, id: u32, look: Look) -> Option<&mut Legend> {
         let rank = self.rank(id)?;
-        self.layers[rank].legend()
+        self.layers[rank].legend(look)
     }
 }
 

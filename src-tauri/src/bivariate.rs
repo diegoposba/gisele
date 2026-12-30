@@ -8,13 +8,12 @@ use std::sync::{Arc, Weak};
 
 use gisele_core::classes::{Cut, Spread, class_of};
 use gisele_io::Attributes;
-use gisele_render::Classes;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::choropleth::{Measure, Method, Numbers, Plan, exact, is_rising, resize};
 use crate::filters::{Columns, Facts};
 use crate::layers::{LayerInfo, LayerList};
-use crate::legend::{Entry, Legend, Look, first_grid, grid};
+use crate::legend::{Colors, Entry, Legend, Look, first_grid, grid};
 
 /// Classes de chaque nombre, au plus : autant que de couleurs sur un côté des palettes.
 const MOST: usize = 3;
@@ -483,14 +482,12 @@ impl LayerInfo {
     }
 
     /// Couleurs de ses entités. `None` : un de ses champs n'existe plus.
-    pub fn crossed(&self) -> Option<Classes> {
+    pub fn crossed(&self) -> Option<Colors> {
         let (bivariate, crossing) = self.shown_bivariate().zip(self.crossing.as_ref())?;
         let legend = &bivariate.legend;
         let entries = bivariate.items.iter().chain([&legend.empty]);
-        crossing.lost().is_none().then(|| Classes {
-            of: crossing.of.clone(),
-            tints: Arc::new(entries.map(|entry| legend.tint(entry)).collect()),
-        })
+        let known = crossing.lost().is_none();
+        known.then(|| Colors::new(&crossing.of, entries, legend))
     }
 }
 
@@ -727,7 +724,7 @@ mod tests {
         rearrange(&columns, &mut list, 2, [reversed, Manner::default()]);
         assert_eq!(painted(&list)[0], Some(2));
         assert_eq!(painted(&list)[8], Some(6));
-        list.set_palette(LAYER, "or-et-marine".into(), false);
+        list.set_palette(LAYER, Look::Bivariate, "or-et-marine".into(), false);
         assert_eq!(painted(&list)[0], Some(2));
         rearrange(&columns, &mut list, 400, [Manner::default(); 2]);
         assert_eq!(known(&list).side, 3);
@@ -739,13 +736,13 @@ mod tests {
         cross(&columns, &mut list, "a", "b");
         let hatched = |list: &LayerList| {
             let classes = list.layers[0].crossed().unwrap();
-            let tints = classes.tints.iter().map(|tint| tint.hatched);
+            let tints = classes.classes.tints.iter().map(|tint| tint.hatched);
             tints.collect::<Vec<_>>()
         };
         let only_last: Vec<_> = (0..10).map(|rank| rank == 9).collect();
         assert_eq!(hatched(&list), only_last);
         // Un choix qui reste quand un des champs change.
-        list.set_entry(LAYER, None, Entry::new([9; 3]));
+        list.set_entry(LAYER, Look::Bivariate, None, Entry::new([9; 3]));
         assert_eq!(hatched(&list), [false; 10]);
         cross(&columns, &mut list, "a", "a");
         assert_eq!(
@@ -836,11 +833,11 @@ mod tests {
             hidden: true,
             ..Entry::new([9; 3])
         };
-        list.set_entry(LAYER, Some(0), hidden.clone());
+        list.set_entry(LAYER, Look::Bivariate, Some(0), hidden.clone());
         follow(&columns, &mut list);
         let shown = |list: &LayerList| features(&list.layers[0].shown).map(<[u32]>::to_vec);
         assert_eq!(shown(&list), Some(vec![1, 2, 4, 5, 6, 7, 8, 9]));
-        list.set_entry(LAYER, None, hidden);
+        list.set_entry(LAYER, Look::Bivariate, None, hidden);
         follow(&columns, &mut list);
         assert_eq!(shown(&list), Some(vec![1, 2, 4, 5, 6, 7, 8]));
         assert!(list.layers[0].kept.is_none(), "la table les garde");

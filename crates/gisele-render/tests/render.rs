@@ -7,14 +7,16 @@ use std::time::Duration;
 
 use gisele_core::block::LocalBlock;
 use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
+use gisele_core::center::centers;
+use gisele_core::circles::Circles;
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::layer::VectorData;
 use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
-    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene,
-    TileFilter, Tint, render_to_image,
+    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, MARKED, Renderer, Scene,
+    Sizes, TileFilter, Tint, render_to_image,
 };
 
 const NW: [u8; 3] = [200, 40, 40];
@@ -91,6 +93,7 @@ impl Gpu {
             id,
             style: LayerStyle::new(color),
             classes: None,
+            sizes: None,
             opacity: 100,
         });
     }
@@ -656,6 +659,7 @@ fn a_layer_shows_at_once_then_sharpens() {
         id: 0,
         style: LayerStyle::new(RED),
         classes: None,
+        sizes: None,
         opacity: 100,
     });
     let send = |gpu: &mut Gpu| {
@@ -895,6 +899,7 @@ fn a_copy_has_its_own_color_and_outlives_its_original() {
         id: 1,
         style: LayerStyle::new(BLUE),
         classes: None,
+        sizes: None,
         opacity: 100,
     };
     let camera = above(0.0, 0.0, 6.0);
@@ -944,6 +949,7 @@ fn the_chosen_feature_takes_the_place_of_the_original() {
             layer: layer.id,
             id: own.id,
             style: own.style,
+            opacity: 100,
         });
         gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
     };
@@ -964,6 +970,285 @@ fn the_chosen_feature_takes_the_place_of_the_original() {
                 assert!(shown.is(x, y, red.at(x, y)), "sa voisine, à {opacity} %");
             }
         }
+    }
+}
+
+/// Une taille par entité, avec une ou plusieurs couleurs.
+fn sized(data: &VectorData, shares: &[f32], colors: &[[u8; 3]], largest: f32) -> (Classes, Sizes) {
+    let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
+    let circles = Circles::new(&centers(data, Crs::WGS_84), shares, None, &placer);
+    let tints = colors.iter().map(|color| Tint {
+        fill: *color,
+        outline: [0; 3],
+        hatched: false,
+    });
+    let classes = Classes {
+        of: Arc::new(
+            (0..data.features)
+                .map(|rank| (rank % colors.len()) as u32)
+                .collect(),
+        ),
+        tints: Arc::new(tints.collect()),
+    };
+    let sizes = Sizes {
+        circles: Arc::new(circles),
+        widths: Arc::new(shares.to_vec()),
+        largest,
+        widest: largest,
+        opacity: 100,
+        marked: false,
+    };
+    (classes, sizes)
+}
+
+/// Quantité de couleur posée sur un fond noir, en pixels entiers.
+fn weight(image: &Image) -> f64 {
+    let pixels = image.rgba.as_chunks::<4>().0.iter();
+    pixels.map(|[r, ..]| srgb_to_linear([*r; 3])[0]).sum()
+}
+
+fn features(data: VectorData, each: impl Fn(&mut VectorData, usize), count: usize) -> VectorData {
+    (0..count).fold(data, |mut data, rank| {
+        each(&mut data, rank);
+        data.close_feature();
+        data
+    })
+}
+
+#[test]
+fn a_circle_covers_a_surface_that_follows_its_value() {
+    const BLACK: [u8; 3] = [0; 3];
+    const WHITE: [u8; 3] = [255; 3];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let data = features(
+        VectorData::default(),
+        |data, _| data.points.push([0.1, 0.1]),
+        1,
+    );
+    gpu.add_layer(&data, WHITE);
+    gpu.background = BLACK;
+    let camera = above(0.0, 0.0, 6.0);
+    // Le contour compte dans la taille : ici, de la même couleur que l'intérieur.
+    let mut surface = |value: f32, ring: f32| {
+        let (mut classes, sizes) = sized(&data, &[value.sqrt()], &[WHITE], 80.0);
+        Arc::make_mut(&mut classes.tints)[0].outline = WHITE;
+        gpu.layers[0].style.ring_width = ring;
+        gpu.layers[0].classes = Some(classes);
+        gpu.layers[0].sizes = Some(sizes);
+        weight(&gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]))
+    };
+    let whole = surface(1.0, 2.0);
+    assert!((whole / (PI * 40.0 * 40.0) - 1.0).abs() < 0.02, "{whole}");
+    for value in [0.25, 0.04, 0.01] {
+        let share = surface(value, 2.0) / whole / f64::from(value);
+        assert!((share - 1.0).abs() < 0.05, "{value} : {share}");
+    }
+    // Plus petit qu'un pixel : de moins en moins visible, au lieu de rester à un pixel.
+    let tiny = [1e-4, 2.5e-5, 6e-6].map(|value| surface(value, 0.0));
+    assert!(
+        tiny[0] < 1.2 && tiny[1] < tiny[0] / 2.5 && tiny[2] < tiny[1] / 2.5,
+        "{tiny:?}"
+    );
+}
+
+#[test]
+fn small_circles_are_drawn_over_large_ones() {
+    const BLUE: [u8; 3] = [30, 30, 220];
+    let Some(mut gpu) = Gpu::new() else { return };
+    // Un petit cercle, puis un grand, et un troisième qui ne vaut rien.
+    let data = features(
+        VectorData::default(),
+        |data, _| data.points.push([0.0, 0.0]),
+        3,
+    );
+    gpu.add_layer(&data, RED);
+    let (classes, sizes) = sized(&data, &[0.4, 1.0, 0.0], &[RED, BLUE, NW], 100.0);
+    gpu.layers[0].style.ring_width = 2.0;
+    gpu.layers[0].classes = Some(classes);
+    gpu.layers[0].sizes = Some(sizes);
+    let camera = above(0.0, 0.0, 6.0);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, RED) && image.is(255, 160, RED));
+    assert!(image.is(258, 160, [0; 3]), "le contour du petit");
+    assert!(image.is(270, 160, BLUE) && image.is(286, 160, BLUE));
+    assert!(
+        image.is(288, 160, [0; 3]),
+        "celui du grand, compris dans sa taille"
+    );
+    assert!(image.is(292, 160, BACKGROUND));
+
+    // Un cercle choisi passe devant tous les autres, sans les cacher tout à fait.
+    let one = features(
+        VectorData::default(),
+        |data, _| data.points.push([0.0, 0.0]),
+        1,
+    );
+    gpu.add_layer(&one, NW);
+    let own = gpu.layers.pop().unwrap();
+    let style = LayerStyle {
+        point_size: 100.0,
+        ring_width: 0.0,
+        ..own.style
+    };
+    let mut choose = |opacity| {
+        gpu.chosen = Some(Chosen {
+            layer: 0,
+            id: own.id,
+            style,
+            opacity,
+        });
+        gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
+    };
+    let opaque = choose(100);
+    assert!(opaque.is(240, 160, NW) && opaque.is(270, 160, NW));
+    let half = choose(50);
+    assert_ne!(half.at(240, 160), half.at(270, 160));
+    assert!(!half.is(240, 160, RED) && !half.is(240, 160, NW));
+}
+
+/// Des hachures de la couleur du contour sur un cercle, ou un filet au milieu d'une ligne.
+#[test]
+fn a_mark_is_drawn_on_a_circle_or_a_line() {
+    const PALE: [u8; 3] = [248, 238, 200];
+    const LIGHT_INK: [u8; 3] = [252, 249, 240];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let camera = above(0.0, 0.0, 6.0);
+    // Un petit cercle sans marque, puis un grand cercle marqué autour.
+    let points = features(
+        VectorData::default(),
+        |data, _| data.points.push([0.0, 0.0]),
+        2,
+    );
+    gpu.add_layer(&points, RED);
+    gpu.layers[0].style.ring_width = 1.0;
+    for (color, outline) in [(PALE, [90, 40, 20]), (RED, [252, 249, 240])] {
+        let (mut classes, mut sizes) = sized(&points, &[0.2, 1.0], &[NW, color], 100.0);
+        Arc::make_mut(&mut classes.of)[1] |= MARKED;
+        Arc::make_mut(&mut classes.tints)[1].outline = outline;
+        sizes.marked = true;
+        gpu.layers[0].classes = Some(classes);
+        gpu.layers[0].sizes = Some(sizes);
+        let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+        assert!((236..244).all(|x| image.is(x, 160, NW)), "sans marque");
+        let row = |wanted| (252..288).filter(|x| image.is(*x, 160, wanted)).count();
+        // Une hachure tous les huit pixels et demi en travers, large de deux.
+        assert!((18..30).contains(&row(color)), "{color:?} : {}", row(color));
+        assert!(
+            (1..9).contains(&row(outline)),
+            "{color:?} : {}",
+            row(outline)
+        );
+        // De biais, vers le nord-est.
+        let marked = (252..280).find(|x| image.is(*x, 160, outline)).unwrap();
+        assert!((1..6).all(|k| image.is(marked + k, 160 - k, outline)));
+        assert!(image.is(292, 160, BACKGROUND));
+    }
+
+    // Une ligne marquée, et une autre plus au nord.
+    let lines = features(
+        VectorData::default(),
+        |data, rank| {
+            let y = rank as f64;
+            data.lines.push(vec![[-2.0, y], [0.0, y], [2.0, y]]);
+        },
+        2,
+    );
+    gpu.layers.clear();
+    gpu.add_layer(&lines, RED);
+    let layer = gpu.layers.last_mut().unwrap();
+    let (mut classes, mut sizes) = sized(&lines, &[1.0, 1.0], &[RED, NW], 12.0);
+    Arc::make_mut(&mut classes.of)[0] |= MARKED;
+    sizes.marked = true;
+    layer.classes = Some(classes);
+    layer.sizes = Some(sizes);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    // Même au coude, rien ne coupe le filet.
+    for x in [200, 240, 247, 280] {
+        assert!(image.is(x, 160, LIGHT_INK), "le filet est clair");
+        assert!(image.is(x, 156, RED) && image.is(x, 163, RED), "la ligne");
+    }
+    assert!(image.is(240, 115, NW), "l'autre n'en a pas");
+}
+
+/// Passer sur ce qui est caché ne change pas l'image.
+#[test]
+fn hidden_circles_are_not_missed() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let place = |rank: usize, by: f64| (rank as f64 * by).fract() * 4.0 - 2.0;
+    let each = |data: &mut VectorData, rank: usize| {
+        let at = [place(rank, 0.754_877_666), place(rank, 0.569_840_29)];
+        data.points.push(at);
+    };
+    let data = features(VectorData::default(), each, 12_000);
+    let shares: Vec<f32> = (0..12_000)
+        .map(|rank| 0.4 + 0.6 * (rank % 101) as f32 / 101.0)
+        .collect();
+    gpu.add_layer(&data, RED);
+    let (classes, mut sizes) = sized(&data, &shares, &[RED], 60.0);
+    assert!(sizes.circles.thinned.len() > 5);
+    sizes.opacity = 60;
+    let whole = Circles {
+        thinned: Vec::new(),
+        ..(*sizes.circles).clone()
+    };
+    gpu.layers[0].classes = Some(classes);
+    for (zoom, pitch) in [
+        (3.0, 0.0),
+        (5.0, 0.0),
+        (6.0, 0.0),
+        (6.0, MAX_PITCH),
+        (7.0, 0.0),
+    ] {
+        let camera = Camera {
+            pitch,
+            ..above(0.0, 0.0, zoom)
+        };
+        let mut draw = |circles: &Arc<Circles>| {
+            gpu.layers[0].sizes = Some(Sizes {
+                circles: circles.clone(),
+                ..sizes.clone()
+            });
+            gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
+        };
+        let (thinned, exact) = (draw(&sizes.circles), draw(&Arc::new(whole.clone())));
+        let gaps = thinned
+            .rgba
+            .iter()
+            .zip(&exact.rgba)
+            .map(|(a, b)| a.abs_diff(*b));
+        let far = gaps.clone().filter(|gap| *gap > 24).count();
+        assert!(
+            far < thinned.rgba.len() / 1000,
+            "zoom {zoom} : {far} écarts"
+        );
+    }
+}
+
+#[test]
+fn a_line_is_as_wide_as_its_value() {
+    const BLACK: [u8; 3] = [0; 3];
+    const WHITE: [u8; 3] = [255; 3];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let each = |data: &mut VectorData, rank: usize| {
+        let north = 1.5 - rank as f64;
+        data.lines.push(vec![[-3.0, north], [3.0, north]]);
+    };
+    let data = features(VectorData::default(), each, 4);
+    gpu.add_layer(&data, WHITE);
+    gpu.background = BLACK;
+    let (classes, sizes) = sized(&data, &[1.0, 0.25, 0.02, 0.0], &[WHITE], 20.0);
+    gpu.layers[0].classes = Some(classes);
+    gpu.layers[0].sizes = Some(sizes);
+    let image = gpu.draw_from(&above(0.0, 0.0, 6.0), SIZE, LOGICAL, &[], &[]);
+    // Un degré mesure 45 pixels : épaisseur de chaque ligne, sur une colonne de l'image.
+    let wide = |rank: u32| -> f64 {
+        let middle = 160 - 68 + 45 * rank;
+        let rows = middle - 20..middle + 20;
+        rows.map(|y| srgb_to_linear(image.at(240, y))[0]).sum()
+    };
+    let widths = [0, 1, 2, 3].map(wide);
+    for (width, expected) in widths.into_iter().zip([20.0, 5.0, 0.4, 0.0]) {
+        assert!((width - expected).abs() < 0.2, "{widths:?}");
     }
 }
 

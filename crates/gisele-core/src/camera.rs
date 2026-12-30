@@ -29,7 +29,7 @@ const EYE_DISTANCE: f64 = 1.5;
 const MAX_FIT_ZOOM: f64 = 16.0;
 /// Ce qu'un trait ou un point peut couvrir autour de sa position, en pixels au sol, même au loin
 /// en 3D.
-const SYMBOL_MARGIN: f64 = 48.0;
+const SYMBOL_MARGIN: f64 = 80.0;
 /// En dessous, les blocs seraient plus petits que quelques pixels.
 const MIN_BLOCK_ZOOM: f64 = 12.0;
 
