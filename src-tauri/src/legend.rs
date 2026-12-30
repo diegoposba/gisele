@@ -14,6 +14,7 @@ use crate::bivariate::Crossing;
 use crate::categories::Sorting;
 use crate::choropleth::Grading;
 use crate::filters::{Columns, Facts, Hidden, Kept};
+use crate::h3::{Cells, Gathered, Hexagons, Locating};
 use crate::heat::{Heatmap, Melted, Weighing};
 use crate::layers::{LayerInfo, LayerList, LayerState};
 use crate::size::{Arranged, Sizing};
@@ -33,6 +34,8 @@ pub enum Look {
     Bivariate,
     Size,
     Heatmap,
+    /// Entités regroupées par hexagone.
+    H3,
 }
 
 impl Look {
@@ -195,6 +198,8 @@ pub enum Paint {
     /// Chaque entité a aussi sa taille.
     Sized(Classes, Sizes),
     Heat(Heat),
+    /// Des hexagones, à la place de ses entités ou dessous.
+    Hexagons(Cells),
     /// On les calcule : elle garde l'aspect qu'elle a.
     Awaited,
 }
@@ -206,6 +211,7 @@ pub enum Shading {
     Crossed(Arc<Crossing>),
     Sized(Arc<Sizing>),
     Weighed(Arc<Weighing>),
+    Located(Arc<Locating>),
 }
 
 impl Shading {
@@ -217,6 +223,7 @@ impl Shading {
             Self::Crossed(crossing) => crossing.lost(),
             Self::Sized(sizing) => sizing.lost(),
             Self::Weighed(weighing) => weighing.lost(),
+            Self::Located(locating) => locating.lost(),
         }
     }
 }
@@ -227,6 +234,7 @@ impl Shading {
 pub enum Arrangement {
     Circles(Arc<Arranged>),
     Density(Arc<Melted>),
+    Hexagons(Arc<Gathered>),
 }
 
 impl Arrangement {
@@ -238,6 +246,7 @@ impl Arrangement {
                 sizing.is_some_and(|sizing| arranged.answers(sizing, &layer.veil(), kept, map))
             }
             Self::Density(melted) => layer.is_weighed() && layer.melts_into(melted, kept, map),
+            Self::Hexagons(gathered) => layer.gathers_into(gathered, kept, map),
         }
     }
 }
@@ -262,7 +271,7 @@ impl Columns {
         if !layer.is_colored() {
             return self.coloring(layer, layer.facts());
         }
-        if layer.shown_heatmap().is_some() && !layer.is_weighed() {
+        if layer.is_uncounted() {
             return self.weights(layer, layer.facts());
         }
         let size = layer.shown_size().filter(|_| !layer.is_sized());
@@ -272,7 +281,12 @@ impl Columns {
             .map(|sizing| Shading::Sized(Arc::new(sizing))))
     }
 
+    /// Ce que compte chaque entité d'une densité, ou d'un hexagone.
     fn weights(&self, layer: &LayerInfo, facts: Facts) -> Result<Option<Shading>, &'static str> {
+        if let Some(hexagons) = layer.shown_hexagons() {
+            let locating = self.locating(layer, hexagons, facts)?;
+            return Ok(Some(Shading::Located(Arc::new(locating))));
+        }
         let weighing = layer.shown_heatmap().map(|map| self.weighing(map, facts));
         Ok(weighing
             .transpose()?
@@ -335,10 +349,11 @@ impl LayerInfo {
             Shading::Crossed(crossing) => self.crossed_by(crossing),
             Shading::Sized(sizing) => self.sized_by(sizing),
             Shading::Weighed(weighing) => self.weighed_by(weighing),
+            Shading::Located(locating) => self.located_by(locating),
         }
     }
 
-    /// Prépare ses cercles ou sa densité, pour ces entités et cette projection. `None` : elle n'en
+    /// Prépare ses cercles, sa densité ou ses hexagones, pour ces entités et cette projection. `None` : elle n'en
     /// montre pas, ou son champ manque.
     pub fn arrange(
         &self,
@@ -349,29 +364,36 @@ impl LayerInfo {
             let arranged = Arranged::new(sizing, self.veil(), kept, map)?;
             return Ok(Some(Arrangement::Circles(arranged)));
         }
+        let gathered = self.gather(kept, map).transpose()?;
         let melted = self.melt(kept, map).transpose()?;
-        Ok(melted.map(Arrangement::Density))
+        Ok((gathered.map(Arrangement::Hexagons)).or(melted.map(Arrangement::Density)))
     }
 
-    /// Prend ces cercles ou cette densité, s'ils sont encore d'actualité.
+    /// Prend ces cercles, cette densité ou ces hexagones, s'ils sont encore d'actualité.
     pub fn arranged_by(&mut self, arrangement: &Arrangement) {
         match arrangement {
             Arrangement::Circles(arranged) => self.circled_by(arranged),
             Arrangement::Density(melted) => self.melted_by(melted),
+            Arrangement::Hexagons(gathered) => self.gathered_by(gathered),
         }
     }
 
-    /// Ses cercles ou sa densité sont à refaire.
+    /// Ses cercles, sa densité ou ses hexagones sont à refaire.
     pub fn is_unarranged(&self) -> bool {
-        self.is_uncircled() || self.is_unmelted()
+        self.is_uncircled() || self.is_unmelted() || self.is_ungathered()
     }
 
     /// Ses entités attendent d'être rangées.
     pub fn is_unshaded(&self) -> bool {
         let ready = self.state == LayerState::Ready && self.is_drawn();
         let unsized_yet = self.shown_size().is_some() && !self.is_sized();
-        let unweighed = self.shown_heatmap().is_some() && !self.is_weighed();
-        ready && (!self.is_colored() || unsized_yet || unweighed)
+        ready && (!self.is_colored() || unsized_yet || self.is_uncounted())
+    }
+
+    /// On ne sait pas encore ce que compte chacune de ses entités.
+    fn is_uncounted(&self) -> bool {
+        self.shown_heatmap().is_some() && !self.is_weighed()
+            || self.shown_hexagons().is_some() && !self.is_located()
     }
 
     /// Ses couleurs sont celles de ses réglages, ou elle n'en demande pas.
@@ -395,6 +417,9 @@ impl LayerInfo {
         if let Some(map) = self.shown_heatmap() {
             return self.heated(map);
         }
+        if self.shown_hexagons().is_some() {
+            return self.hexed();
+        }
         match (self.shown_size(), self.colors()) {
             (Some(size), colors) => self.sized(size, colors),
             (None, Some(colors)) => Paint::Classes(colors.classes),
@@ -408,7 +433,10 @@ impl LayerInfo {
             categories.show_all();
         }
         if let Some(choropleth) = &mut self.choropleth {
-            choropleth.show_all();
+            choropleth.shades.show_all();
+        }
+        if let Some(hexagons) = &mut self.hexagons {
+            hexagons.shades.show_all();
         }
         if let Some(bivariate) = &mut self.bivariate {
             bivariate.show_all();
@@ -442,6 +470,11 @@ impl LayerInfo {
             (self.heatmap, self.weighing, self.melted) = (None, None, None);
             self.leave(Look::Heatmap);
         }
+        let field = self.hexagons.as_ref().and_then(Hexagons::field);
+        if field.is_some_and(|field| !stays(field)) {
+            (self.hexagons, self.locating, self.gathered) = (None, None, None);
+            self.leave(Look::H3);
+        }
     }
 
     /// Ce type n'a plus de réglages : elle et ses tailles reprennent une seule couleur.
@@ -459,10 +492,11 @@ impl LayerInfo {
         match look {
             Look::Simple => None,
             Look::Categories => self.categories.as_mut().map(|c| &mut c.legend),
-            Look::Choropleth => self.choropleth.as_mut().map(|c| &mut c.legend),
+            Look::Choropleth => self.choropleth.as_mut().map(|c| &mut c.shades.legend),
             Look::Bivariate => self.bivariate.as_mut().map(|b| &mut b.legend),
             Look::Size => self.size.as_mut().map(|s| &mut s.legend),
             Look::Heatmap => self.heatmap.as_mut().map(|h| &mut h.legend),
+            Look::H3 => self.hexagons.as_mut().map(|h| &mut h.shades.legend),
         }
     }
 }
@@ -472,9 +506,12 @@ impl LayerList {
         if let Some(rank) = self.rank(id) {
             let layer = &mut self.layers[rank];
             layer.look = look;
-            // Elle n'a pas de champ à attendre.
+            // Ces deux-là n'ont pas de champ à attendre.
             if look == Look::Heatmap && layer.heatmap.is_none() {
                 layer.heatmap = Some(Heatmap::new(layer));
+            }
+            if look == Look::H3 && layer.hexagons.is_none() {
+                layer.hexagons = Some(Hexagons::new(layer));
             }
         }
     }
@@ -490,9 +527,10 @@ impl LayerList {
         let known = match look {
             Look::Simple | Look::Heatmap => None,
             Look::Categories => layer.categories.as_mut().and_then(|c| c.entry(rank)),
-            Look::Choropleth => layer.choropleth.as_mut().and_then(|c| c.entry(rank)),
+            Look::Choropleth => layer.choropleth.as_mut().and_then(|c| c.shades.entry(rank)),
             Look::Bivariate => layer.bivariate.as_mut().and_then(|b| b.entry(rank)),
             Look::Size => layer.size.as_mut().and_then(|s| s.entry(rank)),
+            Look::H3 => layer.hexagons.as_mut().and_then(|h| h.shades.entry(rank)),
         };
         if let Some(known) = known {
             *known = entry.settled();
@@ -519,7 +557,12 @@ impl LayerList {
             }
             Look::Choropleth => {
                 if let Some(choropleth) = &mut layer.choropleth {
-                    choropleth.set_palette(palette, reversed);
+                    choropleth.shades.set_palette(palette, reversed);
+                }
+            }
+            Look::H3 => {
+                if let Some(hexagons) = &mut layer.hexagons {
+                    hexagons.shades.set_palette(palette, reversed);
                 }
             }
             Look::Heatmap => {

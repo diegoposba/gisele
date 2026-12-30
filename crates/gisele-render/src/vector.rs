@@ -311,7 +311,7 @@ struct Waiting {
     order: (bool, u32),
     /// Voir [`GpuMesh::base`].
     base: u32,
-    mesh: Mesh,
+    mesh: Arc<Mesh>,
 }
 
 /// Écart que l'on peut accepter, en pixels. Au-delà de 3, il se verrait, sauf sous un trait épais.
@@ -415,7 +415,7 @@ impl Geometry {
                 base = start;
             }
             waiting.base = base;
-            waiting.mesh.shift((start - base) as u16);
+            Arc::make_mut(&mut waiting.mesh).shift((start - base) as u16);
         }
         let lists: [fn(&Mesh) -> &[u8]; 5] = [
             |m| &m.corners,

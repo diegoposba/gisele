@@ -7,6 +7,7 @@ mod choropleth;
 mod csv;
 mod filters;
 mod groups;
+mod h3;
 mod heat;
 mod history;
 mod joins;
@@ -30,16 +31,18 @@ use csv::Preview;
 use filters::Refusal;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
+use gisele_core::hexagons::Statistic;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule};
+use h3::{Cell, Grid};
 use heat::{Spreading, Weight};
 use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use legend::{Entry, Look};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
 use measure::{Memory, Recorder, Summary};
-use selection::{Hit, Picked};
+use selection::Picked;
 use serde::Serialize;
 use session::{ProjectInfo, SavePrompt, Session};
 use size::{Ground, Scale};
@@ -214,16 +217,22 @@ fn grade_by(id: u32, measure: Measure, app: AppHandle) -> Result<(), &'static st
     app.state::<Layers>().measure(&app, id, measure)
 }
 
-/// Change la méthode d'une choroplèthe, ou ses réglages.
+/// Change la méthode des classes d'une choroplèthe ou d'hexagones, d'après `look`, ou ses réglages.
 #[tauri::command(async)]
-fn set_classes(id: u32, plan: Plan, app: AppHandle) -> Result<(), &'static str> {
-    app.state::<Layers>().plan(&app, id, plan)
+fn set_classes(id: u32, look: Look, plan: Plan, app: AppHandle) -> Result<(), &'static str> {
+    app.state::<Layers>().plan(&app, id, look, plan)
 }
 
-/// `limits` : entre les classes, ou les bouts d'un dégradé.
+/// `limits` : entre les classes, ou les bouts d'un dégradé. `look` : comme pour [`set_classes`].
 #[tauri::command]
-fn set_limits(id: u32, limits: Vec<f64>, app: AppHandle, layers: tauri::State<'_, Layers>) {
-    layers.set_limits(&app, id, limits);
+fn set_limits(
+    id: u32,
+    look: Look,
+    limits: Vec<f64>,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_limits(&app, id, look, limits);
 }
 
 /// Colore une couche d'après deux nombres, ou donne un code d'erreur.
@@ -282,6 +291,24 @@ fn set_heat_weight(
 #[tauri::command]
 fn set_spreading(id: u32, spreading: Spreading, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_spreading(&app, id, spreading);
+}
+
+/// Taille et aspect des hexagones d'une couche, et si ses entités se voient.
+#[tauri::command]
+fn set_hexagons(id: u32, grid: Grid, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_grid(&app, id, grid);
+}
+
+/// `value` : ce que donne chaque hexagone. `None` : son nombre d'entités.
+#[tauri::command]
+fn count_hexagons(
+    id: u32,
+    value: Option<Weight>,
+    statistic: Statistic,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.count_hexagons(&app, id, value, statistic);
 }
 
 /// `axis` : 0 pour le premier nombre, 1 pour le second.
@@ -452,7 +479,19 @@ fn select_feature(
     layers: tauri::State<'_, Layers>,
     view: tauri::State<'_, MapView>,
 ) -> Result<Vec<Field>, &'static str> {
-    layers.select(&view, Hit { layer, feature }, place)
+    layers.select(&view, layer, feature, place)
+}
+
+/// Montre un hexagone sur la carte et donne ce qu'il contient, ou un code d'erreur.
+#[tauri::command(async)]
+fn select_hexagon(
+    layer: u32,
+    feature: usize,
+    place: [f64; 2],
+    layers: tauri::State<'_, Layers>,
+    view: tauri::State<'_, MapView>,
+) -> Result<Cell, &'static str> {
+    layers.select_hexagon(&view, layer, feature, place)
 }
 
 /// Montre une entité choisie dans la table. Voir [`Layers::select_row`].
@@ -465,7 +504,7 @@ fn select_row(
     layers: tauri::State<'_, Layers>,
     view: tauri::State<'_, MapView>,
 ) -> Result<(), &'static str> {
-    layers.select_row(&view, Hit { layer, feature }, area, zoom)
+    layers.select_row(&view, layer, feature, area, zoom)
 }
 
 /// Relève les rangées de la table d'une couche, ou renvoie un code d'erreur. `zones` : pour se
@@ -838,11 +877,11 @@ fn main() {
                 .get_webview_window("main")
                 .expect("fenêtre principale absente");
             let cache = app.path().app_cache_dir()?.join("tuiles").join("osm");
+            app.manage(Layers::default());
             let view = map_view::start(app.handle().clone(), window, cache);
             let recents = app.path().app_data_dir()?.join("projets-recents.json");
             app.manage(Session::new(recents));
             app.manage(view);
-            app.manage(Layers::default());
             app.manage(Seen::default());
             Ok(())
         })
@@ -911,6 +950,8 @@ fn main() {
             set_size_color,
             set_heat_weight,
             set_spreading,
+            set_hexagons,
+            count_hexagons,
             set_grid,
             set_axis_limits,
             set_axis_title,
@@ -927,6 +968,7 @@ fn main() {
             open_group,
             pick_features,
             select_feature,
+            select_hexagon,
             select_row,
             survey_features,
             set_filter,

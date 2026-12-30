@@ -8,6 +8,7 @@
   import type { Rgb } from './color';
   import ColorField from './ColorField.svelte';
   import HeatmapPanel from './HeatmapPanel.svelte';
+  import HexagonPanel from './HexagonPanel.svelte';
   import { formatPercent, formatSize, type Layer } from './layers';
   import { legendOf, looksFor, setLegendOutline, setLook } from './legend';
   import MenuField from './MenuField.svelte';
@@ -22,7 +23,12 @@
     type LayerStyle,
   } from './style';
 
-  let { layer }: { layer: Layer } = $props();
+  type Props = {
+    layer: Layer;
+    /** Échelle de la carte, en mètres par pixel. */
+    scale: number;
+  };
+  let { layer, scale }: Props = $props();
 
   const edition = $derived(layer.edition);
   // Attendre la réponse de Rust ferait reculer les curseurs : elle ne compte que si l'aspect change
@@ -42,10 +48,11 @@
   let open = $state<ColorKey | null>(null);
   const looks = $derived(looksFor(layer.kind));
   // Sans champ choisi, il n'y a pas encore de contours à accorder. Une taille a ses propres sections.
-  // Une densité remplace ses entités, sauf si elle les montre.
+  // Une densité ou des hexagones remplacent leurs entités, sauf s'ils les montrent.
   const sections = $derived.by(() => {
     if (!legend) return sectionsFor(layer.kind);
     if ('spreading' in legend) return legend.spreading.shown ? sectionsFor(layer.kind) : [];
+    if ('grid' in legend) return legend.grid.shown ? sectionsFor(layer.kind) : [];
     return layer.look === 'size' ? [] : sharedSections(layer.kind);
   });
 
@@ -76,9 +83,8 @@
       {
         items: looks.map(({ text, look }) => ({
           text,
-          soon: !look,
-          checked: look && look === layer.look,
-          run: look && (() => setLook(layer.id, look)),
+          checked: look === layer.look,
+          run: () => setLook(layer.id, look),
         })),
       },
     ]}
@@ -90,6 +96,7 @@
   {#if layer.look === 'bivariate'}<BivariatePanel {layer} />{/if}
   {#if layer.look === 'size'}<SizePanel {layer} />{/if}
   {#if layer.look === 'heatmap' && layer.heatmap}<HeatmapPanel {layer} />{/if}
+  {#if layer.look === 'h3' && layer.h3}<HexagonPanel {layer} {scale} />{/if}
 </div>
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>

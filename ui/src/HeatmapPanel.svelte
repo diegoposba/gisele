@@ -12,13 +12,14 @@
     PIXELS,
     setHeatWeight,
     setSpreading,
+    weightChoices,
     weightName,
+    wordsFor,
     type HeatPalette,
     type Spreading,
-    type Weight,
   } from './heatmap';
   import type { Layer } from './layers';
-  import { readFields, setPalette } from './legend';
+  import { setPalette } from './legend';
   import MenuField from './MenuField.svelte';
   import type { Group } from './menus';
   import PaletteBands from './PaletteBands.svelte';
@@ -39,12 +40,7 @@
     return untrack(() => heatmap.spreading);
   });
   const [min, max] = $derived(spreading.metric ? METERS : PIXELS);
-  /** Ce que contient la couche. */
-  const words = $derived.by(() => {
-    if (layer.kind === 'points') return { all: m.heatmap_points(), show: m.heatmap_dots() };
-    if (layer.kind === 'polygons') return { all: m.heatmap_polygons(), show: m.size_ground() };
-    return { all: m.heatmap_features(), show: m.heatmap_show() };
-  });
+  const words = $derived(wordsFor(layer.kind));
   let error = $state<string | null>(null);
 
   function set(change: Partial<Spreading>) {
@@ -52,21 +48,8 @@
     setSpreading(layer.id, spreading);
   }
 
-  async function weights(): Promise<Group[]> {
-    const fields = (await readFields(layer.id)).filter(({ numeric }) => numeric);
-    const { weight } = heatmap;
-    const known = typeof weight === 'object' ? weight?.field : null;
-    const item = (text: string, next: Weight | null, checked: boolean) => ({
-      text,
-      checked,
-      run: () => setHeatWeight(layer.id, next),
-    });
-    const area = item(m.heatmap_area(), 'area', weight === 'area');
-    return [
-      { items: [item(words.all, null, !weight), ...(layer.kind === 'points' ? [] : [area])] },
-      { items: fields.map(({ name }) => item(name, { field: name }, name === known)) },
-    ].filter(({ items }) => items.length > 0);
-  }
+  const weights = () =>
+    weightChoices(layer, heatmap.weight, (weight) => setHeatWeight(layer.id, weight));
 
   function palettes(): Group[] {
     const group = (all: HeatPalette[]) => ({

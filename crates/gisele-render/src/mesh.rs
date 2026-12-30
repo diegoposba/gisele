@@ -37,7 +37,7 @@ const MANY: usize = 50_000;
 const NOBODY: u32 = u32::MAX;
 
 /// Géométries prêtes pour la carte graphique.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayerMesh {
     pub(crate) groups: Vec<Group>,
     /// Emprise dans le monde de la carte. `None` : toute la couche est hors de la carte.
@@ -47,7 +47,7 @@ pub struct LayerMesh {
 }
 
 /// Entités voisines, d'un même type.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Group {
     pub kind: Shape,
     pub area: FixedArea,
@@ -57,16 +57,16 @@ pub(crate) struct Group {
     pub levels: Vec<Level>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Level {
     /// Côté d'une case de la grille : 2 puissance `grid` unités entières. 0 : version exacte.
     pub grid: u32,
-    /// Plusieurs seulement pour une très grande entité.
-    pub meshes: Vec<Mesh>,
+    /// Plusieurs seulement pour une très grande entité. Partagés : copier une couche ne copie rien.
+    pub meshes: Vec<Arc<Mesh>>,
 }
 
 /// Sommets et ce qui les relie, dans le format de la carte graphique.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Mesh {
     pub area: FixedArea,
     /// Deux entiers de 32 bits par sommet.
@@ -132,7 +132,7 @@ impl LayerMesh {
             for (rank, seen, group) in receiver {
                 bounds = unite(bounds, seen, WorldBounds::union);
                 let meshes = group.iter().flat_map(|g| &g.levels).flat_map(|l| &l.meshes);
-                size += meshes.map(Mesh::size).sum::<usize>();
+                size += meshes.map(|mesh| mesh.size()).sum::<usize>();
                 if size > MAX_SIZE {
                     return None;
                 }
@@ -599,7 +599,7 @@ struct Builder<'a> {
     source: &'a [Corner],
     /// Pour chaque sommet : le dernier maillage qui le contient, et son numéro dedans.
     ranks: Vec<(u32, u16)>,
-    meshes: Vec<Mesh>,
+    meshes: Vec<Arc<Mesh>>,
     corners: Vec<u8>,
     owners: Vec<u32>,
     triangles: Vec<u8>,
@@ -640,7 +640,7 @@ impl<'a> Builder<'a> {
     fn close(&mut self) {
         self.drawn.clear();
         if let Some(area) = self.area.take() {
-            self.meshes.push(Mesh {
+            self.meshes.push(Arc::new(Mesh {
                 area,
                 corners: std::mem::take(&mut self.corners),
                 owners: (self.owners.drain(..)).flat_map(u32::to_le_bytes).collect(),
@@ -656,11 +656,11 @@ impl<'a> Builder<'a> {
                     })
                     .flat_map(u32::to_le_bytes)
                     .collect(),
-            });
+            }));
         }
     }
 
-    fn finish(mut self) -> Vec<Mesh> {
+    fn finish(mut self) -> Vec<Arc<Mesh>> {
         self.close();
         self.meshes
     }
@@ -936,7 +936,7 @@ mod tests {
         // Les sommets restent communs aux voisines : quatre par parcelle s'ils ne l'étaient pas.
         assert!(count < side * side * 11 / 10, "{count} sommets");
         for group in &mesh.groups {
-            let known = |mesh: &Mesh| {
+            let known = |mesh: &Arc<Mesh>| {
                 let sides = sides(mesh).into_iter().flatten();
                 let mut all = owners(mesh).into_iter().chain(sides);
                 all.all(|owner| (owner as usize) < side * side)
@@ -979,14 +979,14 @@ mod tests {
         assert!(mesh.groups.len() > 1);
         for group in &mesh.groups {
             assert!(group.levels.len() > 3, "{} versions", group.levels.len());
-            let exact = group.levels[0].meshes.iter().flat_map(corners);
+            let exact = group.levels[0].meshes.iter().flat_map(|mesh| corners(mesh));
             let exact: HashSet<[u32; 2]> = exact.collect();
             let whole = surface(&group.levels[0]);
             for pair in group.levels.windows(2) {
                 assert!(pair[0].grid < pair[1].grid);
                 assert!(strokes(&pair[1]) < strokes(&pair[0]));
                 assert!(strokes(&pair[1]) > 0, "le groupe ne disparaît jamais");
-                let mut simple = pair[1].meshes.iter().flat_map(corners);
+                let mut simple = pair[1].meshes.iter().flat_map(|mesh| corners(mesh));
                 assert!(simple.all(|corner| exact.contains(&corner)));
             }
             // Des parcelles deux fois plus grandes couvrent encore la même surface, à peu près.

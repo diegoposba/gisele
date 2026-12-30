@@ -70,9 +70,7 @@
   const asking = $derived(!!layer && (table.asking[layer.id] ?? layer.query !== null));
   /** Une seule couche, déjà montrée : il n'y a rien à choisir. */
   const pickable = $derived(choices.some(({ items }) => items.some((item) => !item.checked)));
-  const chosen = $derived(
-    feature.hit?.layer === rows?.layer ? (feature.hit?.feature ?? null) : null,
-  );
+  const chosen = $derived(feature.rowIn(rows?.layer));
   const total = $derived.by(() => {
     if (layer?.state !== 'ready') return '';
     if (!onlySeen || rows?.layer !== layer.id) return describeCount(layer);
@@ -134,13 +132,13 @@
   });
 
   $effect(() => {
-    const [current, hit] = [rows, feature.hit];
-    if (!current || !hit || hit.layer !== current.layer) {
+    const [current, row] = [rows, feature.rowIn(rows?.layer)];
+    if (!current || row === null) {
       found = null;
       return;
     }
     let stale = false;
-    void current.find(hit.feature).then((position) => {
+    void current.find(row).then((position) => {
       if (!stale) found = { position };
     });
     return () => (stale = true);

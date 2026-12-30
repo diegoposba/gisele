@@ -153,8 +153,9 @@ pub struct Weighing {
     centers: Vec<Option<Position>>,
 }
 
+/// Ce que vaut chaque entité.
 #[derive(Debug)]
-enum Values {
+pub enum Values {
     /// Un pour toutes.
     One,
     Areas(Vec<f64>),
@@ -162,7 +163,7 @@ enum Values {
 }
 
 impl Values {
-    fn list(&self) -> Option<&[f64]> {
+    pub fn list(&self) -> Option<&[f64]> {
         match self {
             Self::One => None,
             Self::Areas(areas) => Some(areas),
@@ -353,12 +354,18 @@ impl LayerList {
 }
 
 impl Columns {
-    /// Ce que compte chaque entité d'une couche. `facts` : voir [`Self::shadings`].
-    pub fn weighing(&self, map: &Heatmap, facts: Facts) -> Result<Weighing, &'static str> {
-        let (data, crs) = (facts.data, Crs::from_code(facts.crs).ok_or("content")?);
-        let values = match &map.weight {
+    /// Ce que vaut chaque entité d'une couche, ou le champ qui manque.
+    pub fn values(
+        &self,
+        weight: Option<&Weight>,
+        facts: Facts,
+    ) -> Result<Result<Values, String>, &'static str> {
+        Ok(match weight {
             None => Ok(Values::One),
-            Some(Weight::Area) => Ok(Values::Areas(guard(|| Ok(areas(data, crs)))?)),
+            Some(Weight::Area) => {
+                let crs = Crs::from_code(facts.crs).ok_or("content")?;
+                Ok(Values::Areas(guard(|| Ok(areas(facts.data, crs)))?))
+            }
             Some(Weight::Field(field)) => {
                 let measure = Measure {
                     field: field.clone(),
@@ -366,13 +373,18 @@ impl Columns {
                 };
                 self.numbers(facts, &measure)?.map(Values::Numbers)
             }
-        };
+        })
+    }
+
+    /// Ce que compte chaque entité d'une couche. `facts` : voir [`Self::shadings`].
+    pub fn weighing(&self, map: &Heatmap, facts: Facts) -> Result<Weighing, &'static str> {
+        let (data, crs) = (facts.data, Crs::from_code(facts.crs).ok_or("content")?);
         Ok(Weighing {
             attributes: Arc::downgrade(facts.attributes),
             data: Arc::downgrade(data),
             crs: facts.crs,
             weight: map.weight.clone(),
-            values,
+            values: self.values(map.weight.as_ref(), facts)?,
             centers: if data.polygons.is_empty() {
                 Vec::new()
             } else {

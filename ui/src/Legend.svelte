@@ -1,6 +1,6 @@
 <script lang="ts">
   // Légende d'une couche : ses catégories, ses classes, son dégradé, sa grille, ses tailles ou sa
-  // densité. Quand la couleur des tailles dit autre chose, une seconde légende la suit.
+  // densité, ou celle de ses hexagones. Quand la couleur des tailles dit autre chose, une seconde légende la suit.
   import { axisName, hasCells, setAxisTitle } from './bivariate';
   import { CategoryLines } from './categoryLines.svelte';
   import { classLines, endTexts, ends, measureName } from './choropleth';
@@ -9,11 +9,13 @@
   import EntrySwatch from './EntrySwatch.svelte';
   import GradientBand from './GradientBand.svelte';
   import { heatColors } from './heatmap';
+  import { formatWidth } from './hexagons';
   import Icon from './Icon.svelte';
   import { openGroup, type Layer } from './layers';
   import {
     drawnAs,
     emptyLine,
+    gradingOf,
     legendOf,
     setEntry,
     setLegendTitle,
@@ -42,7 +44,11 @@
   const FEW = 5;
 
   const read = new CategoryLines(() => layer);
-  const choropleth = $derived('limits' in legend ? legend : null);
+  /** Des couleurs d'après un nombre : une choroplèthe, ou des hexagones. */
+  const shades = $derived('limits' in legend ? legend : null);
+  const grading = $derived(gradingOf(layer, look));
+  /** Taille des hexagones que la carte montre. */
+  const width = $derived('grid' in legend ? (layer.gathered?.size ?? legend.grid.size) : null);
   const bivariate = $derived('axes' in legend ? legend : null);
   const size = $derived('scale' in legend ? legend : null);
   const heatmap = $derived('spreading' in legend ? legend : null);
@@ -54,7 +60,7 @@
   const lines = $derived.by(() => {
     if (bivariate || heatmap) return [];
     if (size) return layer.sizing ? signLines(size, layer.sizing) : [];
-    if (choropleth) return layer.grading ? classLines(choropleth, layer.grading) : [];
+    if (shades) return grading ? classLines(shades, grading) : [];
     return read.whole ? read.lines : read.lines.slice(0, few);
   });
   const empty = $derived(emptyLine(layer, look));
@@ -109,15 +115,15 @@
     <NameInput
       label={m.legend_title()}
       name={legend.title}
-      usual={usualTitle(legend)}
+      usual={usualTitle(legend, layer)}
       onname={(title) => setLegendTitle(layer.id, look, title)}
     />
   </div>
   {#if layer.open}
-    {#if choropleth?.method === 'continuous' && layer.grading?.range}
+    {#if shades?.method === 'continuous' && grading?.range}
       <button class="gradient" title={m.layer_style()} onclick={onstyle}>
-        <GradientBand colors={ends(choropleth)}>
-          {#each endTexts(choropleth, layer.grading) as text, i (i)}<span>{text}</span>{/each}
+        <GradientBand colors={ends(shades)}>
+          {#each endTexts(shades, grading) as text, i (i)}<span>{text}</span>{/each}
         </GradientBand>
       </button>
     {/if}
@@ -159,6 +165,7 @@
       {@render row(line)}
     {/each}
     {#if empty}{@render row(empty)}{/if}
+    {#if width !== null}<p>{m.h3_width({ width: formatWidth(width) })}</p>{/if}
     {#if count && (left > 0 || read.whole)}
       <div class="fold">
         {#if left > 0}
@@ -270,6 +277,11 @@
   .eye:hover {
     background: var(--couleur-retrait);
     color: var(--couleur-texte);
+  }
+
+  p {
+    padding: 3px 14px 2px 0;
+    color: var(--couleur-texte-2);
   }
 
   .fold {

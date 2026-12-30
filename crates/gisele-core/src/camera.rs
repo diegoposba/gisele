@@ -258,6 +258,13 @@ impl Camera {
         TILE_SIZE * self.zoom.exp2()
     }
 
+    /// Mètres au sol par pixel logique, en un lieu fixe : seul le zoom la change, pas les
+    /// déplacements. Ce lieu est le même dans toutes les projections, qui se comparent donc.
+    pub fn scale(&self) -> f64 {
+        let place = self.projection.to_world(3.0, 46.5);
+        self.projection.ground_size(place) / self.world_size()
+    }
+
     /// Mètres au sol par pixel logique, au centre de la vue. Valable à plat seulement.
     pub fn meters_per_pixel(&self) -> f64 {
         self.projection.ground_size(self.center) / self.world_size()
@@ -1224,5 +1231,31 @@ mod tests {
         // Une grande emprise compte pour son point le plus proche.
         let whole = place(0.0, 0.5 - 600.0 * step).union(place(0.0, 0.5 + 200.0 * step));
         assert_eq!(seen.unit_size(whole, 0), Some(size(200.0)));
+    }
+
+    #[test]
+    fn the_scale_follows_the_zoom_alone() {
+        let camera = Camera {
+            center: Projection::WebMercator.to_world(2.4, 47.0),
+            zoom: 9.0,
+            ..Camera::default()
+        };
+        let moved = Camera {
+            center: Projection::WebMercator.to_world(-30.0, -60.0),
+            ..camera
+        };
+        assert_eq!(moved.scale(), camera.scale());
+        let closer = Camera {
+            zoom: 10.0,
+            ..camera
+        };
+        assert!((camera.scale() / closer.scale() - 2.0).abs() < 1e-9);
+        // Une autre projection, au même endroit et de même grandeur à l'écran.
+        let near = camera.scale() / camera.meters_per_pixel() - 1.0;
+        assert!(near.abs() < 0.02, "{near}");
+        let mut lambert = camera;
+        lambert.switch(VIEW, Projection::Lambert93);
+        let near = camera.scale() / lambert.scale() - 1.0;
+        assert!(near.abs() < 0.02, "{near}");
     }
 }

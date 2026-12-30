@@ -2,6 +2,7 @@
 // carte ; ici, de quoi remplir sa fiche et la garder accrochée au lieu du clic.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { Cell } from './hexagons';
 import { flush, freeArea } from './map';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
@@ -11,7 +12,7 @@ export type Value = null | boolean | number | string | { size: number };
 export type Field = { name: string; value: Value };
 
 /** Mêmes champs que `Hit`, dans src-tauri/src/selection.rs. */
-type Hit = { layer: number; feature: number };
+type Hit = { layer: number; feature: number; hexagon?: boolean };
 
 /** Mêmes champs que `Picked`, au même endroit. */
 type Picked = { place: [number, number]; hits: Hit[] };
@@ -22,6 +23,8 @@ type Chosen = Omit<Picked, 'place'> & {
   /** Rang de l'entité montrée, parmi celles du clic. */
   rank: number;
   fields: Field[];
+  /** Ce que contient l'hexagone, si c'en est un. */
+  cell: Cell | null;
   /** Pourquoi ses attributs manquent. */
   error: string | null;
 };
@@ -36,9 +39,14 @@ export const feature = {
   get chosen() {
     return chosen;
   },
-  /** L'entité elle-même, et sa couche. */
+  /** L'entité elle-même, ou un hexagone, et sa couche. */
   get hit() {
     return chosen && chosen.hits[chosen.rank];
+  },
+  /** Rang de l'entité dans la table de cette couche. */
+  rowIn(layer: number | undefined): number | null {
+    const hit = this.hit;
+    return hit && hit.layer === layer && !hit.hexagon ? hit.feature : null;
   },
   get position() {
     return position;
@@ -65,14 +73,18 @@ export function step(by: number) {
 async function show({ place, hits }: Picked, rank: number) {
   const mine = ++turn;
   let fields: Field[] = [];
+  let cell: Cell | null = null;
   let error: string | null = null;
   try {
-    fields = await invoke<Field[]>('select_feature', { ...hits[rank], place });
+    const { layer, feature, hexagon } = hits[rank];
+    const wanted = { layer, feature, place };
+    if (hexagon) cell = await invoke<Cell>('select_hexagon', wanted);
+    else fields = await invoke<Field[]>('select_feature', wanted);
   } catch (code) {
     error = String(code);
   }
   // La fiche s'ouvre déjà remplie : elle ne change pas de taille sous les yeux.
-  if (mine === turn) chosen = { place, hits, rank, fields, error };
+  if (mine === turn) chosen = { place, hits, rank, fields, cell, error };
 }
 
 /** Des couches ont reçu ou perdu des colonnes : la fiche ouverte se remplit à nouveau. */
@@ -90,7 +102,7 @@ let showing = false;
     `zoom` : la cadrer dans tous les cas. */
 export async function chooseRow(hit: Hit, zoom: boolean) {
   turn += 1;
-  chosen = { place: null, hits: [hit], rank: 0, fields: [], error: null };
+  chosen = { place: null, hits: [hit], rank: 0, fields: [], cell: null, error: null };
   waiting = { hit, zoom };
   // Une demande à la fois, sinon une flèche gardée enfoncée les ferait arriver dans le désordre.
   if (showing) return;

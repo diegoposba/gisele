@@ -12,7 +12,6 @@ use gisele_core::classes::{Cut, Spread, class_of};
 use gisele_core::crs::Crs;
 use gisele_core::layer::VectorData;
 use gisele_io::Attributes;
-use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::filters::{Columns, Facts};
@@ -24,7 +23,7 @@ const CLASSES: std::ops::RangeInclusive<usize> = 2..=20;
 /// Teintes d'un dégradé : assez pour que l'œil n'en voie pas les marches.
 const LEVELS: usize = 256;
 /// Barres de l'histogramme.
-const BINS: usize = 48;
+pub const BINS: usize = 48;
 /// Calculs gardés en mémoire, au plus.
 const NUMBERS: usize = 4;
 
@@ -121,6 +120,14 @@ pub struct Choropleth {
     #[serde(flatten)]
     pub measure: Measure,
     #[serde(flatten)]
+    pub shades: Shades,
+}
+
+/// Couleurs d'un nombre : la méthode, les limites qu'elle donne, et l'aspect de chaque classe. Celles
+/// d'une choroplèthe, ou d'hexagones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shades {
+    #[serde(flatten)]
     pub plan: Plan,
     /// Les bouts du dégradé ont été choisis. Sinon, ce sont les valeurs extrêmes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -128,14 +135,25 @@ pub struct Choropleth {
     /// Entre les classes, par ordre croissant. Pour un dégradé : ses deux bouts, et son milieu si la
     /// palette a deux teintes.
     #[serde(with = "exact")]
-    limits: Vec<f64>,
+    pub limits: Vec<f64>,
     /// Classe qui commence à la moyenne : le milieu d'une palette à deux teintes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     middle: Option<usize>,
     /// Aspect de chaque classe. Vide pour un dégradé.
-    items: Vec<Entry>,
+    pub items: Vec<Entry>,
+    /// Aspects choisis quand il y avait un autre nombre de classes. Une autre taille d'hexagones, ou
+    /// un filtre, en donne parfois moins : ils reviennent avec elles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    aside: Vec<Aside>,
     #[serde(flatten)]
     pub legend: Legend,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Aside {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    middle: Option<usize>,
+    items: Vec<Entry>,
 }
 
 /// Des nombres écrits en texte se relisent tels quels, au dernier chiffre près : une valeur posée
@@ -171,36 +189,34 @@ pub fn brief<S: Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
     struct Brief<'a> {
         #[serde(flatten)]
         measure: &'a Measure,
-        title: Option<&'a str>,
         #[serde(flatten)]
-        plan: Plan,
-        by_hand: bool,
-        limits: &'a [f64],
-        items: &'a [Entry],
-        palette: &'a str,
-        reversed: bool,
-        empty: &'a Entry,
-        same_outline: bool,
-        outline: [u8; 3],
+        shades: ShadesBrief<'a>,
     }
     let brief = choropleth.as_ref().map(|choropleth| Brief {
         measure: &choropleth.measure,
-        title: choropleth.legend.title.as_deref(),
-        plan: choropleth.plan,
-        by_hand: choropleth.by_hand,
-        limits: &choropleth.limits,
-        items: &choropleth.items,
-        palette: &choropleth.legend.palette,
-        reversed: choropleth.legend.reversed,
-        empty: &choropleth.legend.empty,
-        same_outline: choropleth.legend.same_outline,
-        outline: choropleth.legend.outline,
+        shades: choropleth.shades.brief(),
     });
     brief.serialize(serializer)
+}
+
+/// La même chose pour les couleurs d'un nombre.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShadesBrief<'a> {
+    title: Option<&'a str>,
+    #[serde(flatten)]
+    plan: Plan,
+    by_hand: bool,
+    limits: &'a [f64],
+    items: &'a [Entry],
+    palette: &'a str,
+    reversed: bool,
+    empty: &'a Entry,
+    same_outline: bool,
+    outline: [u8; 3],
 }
 
 pub fn is_rising(limits: &[f64]) -> bool {
@@ -208,68 +224,194 @@ pub fn is_rising(limits: &[f64]) -> bool {
 }
 
 impl Choropleth {
-    fn new(measure: Measure, legend: Legend) -> Self {
+    /// Écarte ce qui n'a pas de sens, dans un projet retouché.
+    pub fn settled(self) -> Self {
         Self {
-            measure,
-            plan: Plan::default(),
+            measure: self.measure,
+            shades: self.shades.settled(),
+        }
+    }
+
+    /// Ce que cachent ses classes cachées. `None` : rien.
+    pub fn hidden(&self) -> Option<HiddenClasses> {
+        let hidden = self.shades.hidden()?;
+        Some(HiddenClasses {
+            measure: self.measure.clone(),
+            hidden,
+        })
+    }
+}
+
+impl Shades {
+    pub fn new(plan: Plan, legend: Legend) -> Self {
+        Self {
+            plan,
             by_hand: false,
             limits: Vec::new(),
             middle: None,
             items: Vec::new(),
+            aside: Vec::new(),
             legend,
         }
+    }
+
+    pub fn brief(&self) -> ShadesBrief<'_> {
+        ShadesBrief {
+            title: self.legend.title.as_deref(),
+            plan: self.plan,
+            by_hand: self.by_hand,
+            limits: &self.limits,
+            items: &self.items,
+            palette: &self.legend.palette,
+            reversed: self.legend.reversed,
+            empty: &self.legend.empty,
+            same_outline: self.legend.same_outline,
+            outline: self.legend.outline,
+        }
+    }
+
+    /// Celles d'un autre nombre. La méthode, la palette et le contour restent.
+    pub fn renewed(&self) -> Self {
+        let method = match self.plan.method {
+            // Des limites écrites pour un nombre n'ont pas de sens pour un autre.
+            Method::Manual => Method::Quantiles,
+            method => method,
+        };
+        Self::new(
+            Plan {
+                method,
+                ..self.plan
+            },
+            self.legend.renewed(),
+        )
     }
 
     fn ramp(&self) -> &'static Ramp {
         ramp(&self.legend.palette)
     }
 
-    /// Redonne à chaque classe sa couleur dans la palette.
-    pub fn paint(&mut self) {
+    /// Couleur de chaque classe dans la palette. `middle` : voir [`Shades::middle`].
+    fn colors(&self, count: usize, middle: Option<usize>) -> impl Iterator<Item = [u8; 3]> + use<> {
         let (ramp, reversed) = (self.ramp(), self.legend.reversed);
-        let count = self.items.len();
         // Une palette à deux teintes garde son milieu à la moyenne, même s'il y a plus de classes
         // d'un côté.
-        let (skipped, steps) = match self.middle.filter(|_| ramp.diverging) {
+        let (skipped, steps) = match middle.filter(|_| ramp.diverging) {
             Some(below) => {
                 let most = below.max(count.saturating_sub(below));
                 (most - below, 2 * most - 1)
             }
             None => (0, count.saturating_sub(1)),
         };
-        for (rank, entry) in self.items.iter_mut().enumerate() {
+        (0..count).map(move |rank| {
             let place = match steps {
                 0 => 0.5,
                 steps => (skipped + rank) as f64 / steps as f64,
             };
-            entry.color = ramp.at(place, reversed);
+            ramp.at(place, reversed)
+        })
+    }
+
+    /// Redonne à chaque classe sa couleur dans la palette.
+    pub fn paint(&mut self) {
+        let colors = self.colors(self.items.len(), self.middle);
+        for (entry, color) in self.items.iter_mut().zip(colors) {
+            entry.color = color;
+        }
+        for rank in 0..self.aside.len() {
+            let aside = &self.aside[rank];
+            let colors = self.colors(aside.items.len(), aside.middle);
+            for (entry, color) in self.aside[rank].items.iter_mut().zip(colors) {
+                entry.color = color;
+            }
         }
     }
 
-    /// Prend ces limites. L'aspect des classes ne reste que s'il y en a toujours autant.
-    fn follow(&mut self, limits: Vec<f64>, spread: &Spread) {
+    /// L'aspect actuel des classes, si ce n'est pas celui que donne la palette.
+    fn own_looks(&self) -> Option<Aside> {
+        let colors = self.colors(self.items.len(), self.middle);
+        let plain = self.items.iter().cloned().eq(colors.map(Entry::new));
+        (!plain).then(|| Aside {
+            middle: self.middle,
+            items: self.items.clone(),
+        })
+    }
+
+    /// Prend ces limites. L'aspect des classes ne reste que s'il y en a toujours autant : sinon, il
+    /// est mis de côté.
+    pub fn follow(&mut self, limits: Vec<f64>, spread: &Spread) {
+        let before = self.own_looks();
         self.limits = limits;
         if self.plan.method == Method::Deviation {
             let below = self.limits.partition_point(|limit| *limit < spread.mean());
-            self.middle = Some(below + 1).filter(|_| below < self.limits.len());
+            let middle = Some(below + 1).filter(|_| below < self.limits.len());
+            let moved = self.middle.is_some() && self.middle != middle;
+            self.middle = middle;
+            // Deux teintes se séparent à la moyenne : elles la suivent.
+            if moved && self.ramp().diverging {
+                self.items.clear();
+            }
         }
-        self.dress();
+        if self.items.len() != self.count() {
+            self.aside.extend(before);
+            self.dress();
+            if let Some(known) = self.take_aside(self.items.len(), self.middle) {
+                self.items = known;
+            }
+        }
+    }
+
+    /// Reprend l'aspect choisi pour autant de classes, si c'est le cas.
+    fn take_aside(&mut self, count: usize, middle: Option<usize>) -> Option<Vec<Entry>> {
+        let split = self.ramp().diverging;
+        let same = |aside: &Aside| aside.items.len() == count && (!split || aside.middle == middle);
+        let rank = self.aside.iter().rposition(same)?;
+        let known = self.aside.remove(rank);
+        // Un seul par nombre de classes : le dernier.
+        self.aside.retain(|aside| !same(aside));
+        Some(known.items)
+    }
+
+    /// Nombre de classes que donnent ses limites.
+    fn count(&self) -> usize {
+        match self.plan.method {
+            Method::Continuous => 0,
+            _ => self.limits.len() + 1,
+        }
     }
 
     /// Accorde l'aspect des classes à leur nombre.
     fn dress(&mut self) {
-        let count = match self.plan.method {
-            Method::Continuous => 0,
-            _ => self.limits.len() + 1,
-        };
+        let count = self.count();
         if self.items.len() != count {
-            self.items = vec![Entry::new([0; 3]); count];
-            self.paint();
+            let colors = self.colors(count, self.middle);
+            self.items = colors.map(Entry::new).collect();
         }
     }
 
+    /// Ce qui en a été choisi : ni leurs limites, si elles se calculent, ni le nombre de classes
+    /// qu'elles donnent.
+    pub fn chosen(mut self) -> Self {
+        if self.plan.method != Method::Manual {
+            // Celui d'avant ne vaut plus rien.
+            self.take_aside(self.items.len(), self.middle);
+            self.aside.extend(self.own_looks());
+            let split = self.ramp().diverging;
+            for aside in self.aside.iter_mut().filter(|_| !split) {
+                aside.middle = None;
+            }
+            let order = |aside: &Aside| (aside.items.len(), aside.middle);
+            self.aside.sort_by_key(order);
+            self.items.clear();
+            self.middle = None;
+            if !self.by_hand {
+                self.limits.clear();
+            }
+        }
+        self
+    }
+
     /// Limites qui conviennent à ces nombres.
-    fn limits_for(&self, spread: &Spread) -> Vec<f64> {
+    pub fn limits_for(&self, spread: &Spread) -> Vec<f64> {
         if let Some(limits) = self.plan.cut(spread) {
             return limits;
         }
@@ -308,7 +450,7 @@ impl Choropleth {
     }
 
     /// Demande une autre méthode, ou d'autres réglages. Les noms écrits ne diraient plus vrai.
-    fn replan(&mut self, plan: Plan, spread: &Spread) {
+    pub fn replan(&mut self, plan: Plan, spread: &Spread) {
         let before = self.plan;
         self.plan = plan.settled();
         self.by_hand = false;
@@ -321,11 +463,12 @@ impl Choropleth {
         }
         self.middle = None;
         self.items.clear();
+        self.aside.clear();
         self.follow(self.limits_for(spread), spread);
     }
 
     /// Prend des limites écrites ou déplacées à la main.
-    fn set_limits(&mut self, limits: Vec<f64>) {
+    pub fn set_limits(&mut self, limits: Vec<f64>) {
         let ends = self.plan.is_continuous();
         if !is_rising(&limits) || ends && limits.len() != self.limits.len() {
             return;
@@ -336,6 +479,7 @@ impl Choropleth {
         } else {
             self.plan.method = Method::Manual;
             self.plan.classes = self.limits.len() + 1;
+            self.aside.clear();
             self.dress();
         }
     }
@@ -351,6 +495,10 @@ impl Choropleth {
         self.fit_ends();
         let looks = std::mem::take(&mut self.items);
         self.items = looks.into_iter().map(Entry::settled).collect();
+        for aside in &mut self.aside {
+            let looks = std::mem::take(&mut aside.items);
+            aside.items = looks.into_iter().map(Entry::settled).collect();
+        }
         self.dress();
         self
     }
@@ -364,17 +512,17 @@ impl Choropleth {
     }
 
     pub fn show_all(&mut self) {
-        let entries = self.items.iter_mut();
+        let aside = self.aside.iter_mut().flat_map(|aside| &mut aside.items);
+        let entries = self.items.iter_mut().chain(aside);
         let entries = entries.chain([&mut self.legend.empty]);
         entries.for_each(|entry| entry.hidden = false);
     }
 
-    /// Ce que cachent ses classes cachées. `None` : rien.
-    pub fn hidden(&self) -> Option<HiddenClasses> {
+    /// Ses classes cachées. `None` : aucune.
+    pub fn hidden(&self) -> Option<HiddenShades> {
         let hidden: Vec<_> = self.items.iter().map(|entry| entry.hidden).collect();
         let empty = self.legend.empty.hidden;
-        (empty || hidden.contains(&true)).then(|| HiddenClasses {
-            measure: self.measure.clone(),
+        (empty || hidden.contains(&true)).then(|| HiddenShades {
             limits: match self.plan.method {
                 Method::Continuous => Vec::new(),
                 _ => self.limits.clone(),
@@ -382,6 +530,19 @@ impl Choropleth {
             hidden,
             empty,
         })
+    }
+
+    /// Rang de la teinte de chaque nombre. Après les classes, un dernier pour ceux qui manquent.
+    pub fn ranks(&self, values: &[f64]) -> Vec<u32> {
+        let empty = match self.plan.is_continuous() {
+            true => LEVELS,
+            false => self.items.len(),
+        } as u32;
+        let rank = |value: &f64| match value.is_nan() {
+            true => empty,
+            false => self.rank(*value),
+        };
+        values.iter().map(rank).collect()
     }
 
     /// Rang de la teinte d'un nombre.
@@ -394,7 +555,7 @@ impl Choropleth {
     }
 
     /// Un aspect par rang, puis celui des entités sans valeur.
-    fn aspects(&self) -> Vec<Entry> {
+    pub fn aspects(&self) -> Vec<Entry> {
         let mut entries: Vec<_> = if self.plan.is_continuous() {
             let places = (0..LEVELS).map(|rank| rank as f64 / (LEVELS - 1) as f64);
             let (ramp, reversed) = (self.ramp(), self.legend.reversed);
@@ -406,6 +567,29 @@ impl Choropleth {
         };
         entries.push(self.legend.empty.clone());
         entries
+    }
+
+    /// Elles demandent la même chose que celles-ci, à leurs limites près si elles se calculent.
+    pub fn asks_like(&self, other: &Self) -> bool {
+        let fixed = self.plan.method == Method::Manual || self.by_hand;
+        self.plan == other.plan
+            && self.by_hand == other.by_hand
+            && self.ramp().diverging == other.ramp().diverging
+            && (!fixed || self.limits == other.limits)
+    }
+
+    /// Elles cachent les mêmes classes.
+    pub fn hides_like(&self, other: &Self) -> bool {
+        let flags = |shades: &Self| {
+            let entries = shades.items.iter().chain([&shades.legend.empty]);
+            entries.map(|entry| entry.hidden).collect::<Vec<_>>()
+        };
+        flags(self) == flags(other)
+    }
+
+    /// Une valeur a la même teinte dans les deux, à leurs couleurs près.
+    pub fn suits(&self, other: &Self) -> bool {
+        self.limits == other.limits && self.asks_like(other)
     }
 }
 
@@ -463,13 +647,25 @@ pub fn resize(limits: &mut Vec<f64>, classes: usize, spread: &Spread) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HiddenClasses {
     pub measure: Measure,
+    hidden: HiddenShades,
+}
+
+impl HiddenClasses {
+    /// Entités qui restent.
+    pub fn left(&self, numbers: &[f64]) -> Vec<u32> {
+        self.hidden.left(numbers)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HiddenShades {
     limits: Vec<f64>,
     hidden: Vec<bool>,
     empty: bool,
 }
 
-impl HiddenClasses {
-    /// Entités qui restent.
+impl HiddenShades {
+    /// Rang de chaque nombre qui reste.
     pub fn left(&self, numbers: &[f64]) -> Vec<u32> {
         let hidden = |value: f64| {
             let class = self.hidden.get(class_of(value, &self.limits));
@@ -531,14 +727,25 @@ impl Serialize for Grading {
         let numbers = self.numbers.as_ref().ok();
         let spread = numbers.map(|numbers| &numbers.spread);
         let all = numbers.map_or(0, |numbers| numbers.values.len());
-        let mut grading = serializer.serialize_struct("Grading", 5)?;
-        grading.serialize_field("found", &numbers.is_some())?;
-        grading.serialize_field("empty", &spread.is_some_and(|spread| spread.count() < all))?;
-        grading.serialize_field("range", &spread.and_then(Spread::range))?;
-        grading.serialize_field("mean", &spread.map(Spread::mean))?;
-        grading.serialize_field("histogram", &numbers.map(|numbers| &numbers.histogram))?;
-        grading.end()
+        GradingBrief {
+            found: numbers.is_some(),
+            empty: spread.is_some_and(|spread| spread.count() < all),
+            range: spread.and_then(Spread::range),
+            mean: spread.map(Spread::mean),
+            histogram: numbers.map(|numbers| &numbers.histogram[..]),
+        }
+        .serialize(serializer)
     }
+}
+
+/// Même chose pour tout nombre à classer.
+#[derive(Serialize)]
+pub struct GradingBrief<'a> {
+    pub found: bool,
+    pub empty: bool,
+    pub range: Option<[f64; 2]>,
+    pub mean: Option<f64>,
+    pub histogram: Option<&'a [usize]>,
 }
 
 impl Grading {
@@ -549,16 +756,9 @@ impl Grading {
     ) -> Self {
         let mut of = Vec::new();
         if let Ok(numbers) = &numbers {
-            choropleth.follow(choropleth.limits_for(&numbers.spread), &numbers.spread);
-            let empty = match choropleth.plan.method {
-                Method::Continuous => LEVELS,
-                _ => choropleth.items.len(),
-            } as u32;
-            let rank = |value: &f64| match value.is_nan() {
-                true => empty,
-                false => choropleth.rank(*value),
-            };
-            of = numbers.values.iter().map(rank).collect();
+            let shades = &mut choropleth.shades;
+            shades.follow(shades.limits_for(&numbers.spread), &numbers.spread);
+            of = shades.ranks(&numbers.values);
         }
         Self {
             attributes: Arc::downgrade(facts.attributes),
@@ -577,21 +777,14 @@ impl Grading {
     /// C'est bien ce que demandent ces réglages, à leurs limites près si elles se calculent.
     fn answers(&self, choropleth: &Choropleth) -> bool {
         let own = &self.choropleth;
-        let fixed = own.plan.method == Method::Manual || own.by_hand;
-        own.measure == choropleth.measure
-            && own.plan == choropleth.plan
-            && own.by_hand == choropleth.by_hand
-            && own.ramp().diverging == choropleth.ramp().diverging
-            && (!fixed || own.limits == choropleth.limits)
+        own.measure == choropleth.measure && own.shades.asks_like(&choropleth.shades)
     }
 
     /// La carte peut le montrer tel quel.
     fn suits(&self, choropleth: &Choropleth) -> bool {
         let own = &self.choropleth;
-        match self.lost() {
-            Some(_) => own.measure == choropleth.measure,
-            None => own.limits == choropleth.limits && self.answers(choropleth),
-        }
+        let same = own.measure == choropleth.measure;
+        same && (self.lost().is_some() || own.shades.suits(&choropleth.shades))
     }
 
     fn is_of(&self, facts: Facts) -> bool {
@@ -624,7 +817,8 @@ impl LayerInfo {
             return;
         }
         if let Ok(numbers) = &grading.numbers {
-            choropleth.follow(grading.choropleth.limits.clone(), &numbers.spread);
+            let limits = grading.choropleth.shades.limits.clone();
+            choropleth.shades.follow(limits, &numbers.spread);
         }
         self.grading = Some(grading.clone());
     }
@@ -632,9 +826,10 @@ impl LayerInfo {
     /// Couleurs de ses entités. `None` : son champ n'existe plus.
     pub fn graded(&self) -> Option<Colors> {
         let (choropleth, grading) = self.shown_choropleth().zip(self.grading.as_ref())?;
-        let outlines = self.outlines(&choropleth.legend);
+        let shades = &choropleth.shades;
+        let outlines = self.outlines(&shades.legend);
         let known = grading.lost().is_none();
-        known.then(|| Colors::new(&grading.of, &choropleth.aspects(), outlines))
+        known.then(|| Colors::new(&grading.of, &shades.aspects(), outlines))
     }
 }
 
@@ -643,7 +838,7 @@ impl LayerList {
     pub fn set_limits(&mut self, id: u32, limits: Vec<f64>) {
         let rank = self.rank(id);
         if let Some(choropleth) = rank.and_then(|rank| self.layers[rank].choropleth.as_mut()) {
-            choropleth.set_limits(limits);
+            choropleth.shades.set_limits(limits);
         }
     }
 }
@@ -720,23 +915,14 @@ impl Columns {
         layer: &LayerInfo,
         measure: Measure,
     ) -> Result<(Choropleth, Grading), &'static str> {
-        let choropleth = match &layer.choropleth {
-            Some(before) => Choropleth {
-                plan: Plan {
-                    // Des limites écrites pour un nombre n'ont pas de sens pour un autre.
-                    method: match before.plan.method {
-                        Method::Manual => Method::Quantiles,
-                        method => method,
-                    },
-                    ..before.plan
-                },
-                ..Choropleth::new(measure, before.legend.renewed())
-            },
+        let shades = match &layer.choropleth {
+            Some(before) => before.shades.renewed(),
             None => {
                 let legend = Legend::new(first_ramp(), layer.kind, &layer.style);
-                Choropleth::new(measure, legend)
+                Shades::new(Plan::default(), legend)
             }
         };
+        let choropleth = Choropleth { measure, shades };
         self.graded(choropleth, layer)
     }
 
@@ -749,7 +935,7 @@ impl Columns {
         let mut choropleth = layer.choropleth.clone().ok_or("content")?;
         let numbers = self.numbers(layer.facts(), &choropleth.measure)?;
         let numbers = numbers.map_err(|_| "content")?;
-        choropleth.replan(plan, &numbers.spread);
+        choropleth.shades.replan(plan, &numbers.spread);
         self.graded(choropleth, layer)
     }
 
@@ -813,8 +999,8 @@ mod tests {
         take(list, graded);
     }
 
-    fn known(list: &LayerList) -> &Choropleth {
-        list.layers[0].choropleth.as_ref().unwrap()
+    fn known(list: &LayerList) -> &Shades {
+        &list.layers[0].choropleth.as_ref().unwrap().shades
     }
 
     fn painted(list: &LayerList) -> Vec<[u8; 3]> {
@@ -893,8 +1079,8 @@ mod tests {
             [-5.0, -1.0, 0.0, 5.0, 20.0].map(place),
             [0.0, 0.25, 0.5, 0.75, 1.0]
         );
-        let mut choropleth = Choropleth::new(
-            measure("x"),
+        let mut choropleth = Shades::new(
+            Plan::default(),
             Legend::new("ocre", None, &gisele_core::style::LayerStyle::new([0; 3])),
         );
         choropleth.set_palette("grenat-et-lagon".into(), false);
@@ -1116,13 +1302,14 @@ mod tests {
             r#"{"field":"x","method":"manual","classes":900,"limits":[3,"1.5"],"items":[],"palette":"?","empty":{"color":[1,2,3]}}"#,
         )
         .unwrap();
-        assert_eq!((choropleth.plan.classes, choropleth.limits.len()), (20, 0));
-        assert_eq!(choropleth.items.len(), 1);
+        let shades = choropleth.shades;
+        assert_eq!((shades.plan.classes, shades.limits.len()), (20, 0));
+        assert_eq!(shades.items.len(), 1);
         let ends = read(
             r#"{"field":"x","divisor":{"field":"y"},"method":"continuous","classes":5,"by_hand":true,"limits":[1],"items":[],"palette":"ocre","empty":{"color":[1,2,3]}}"#,
         )
         .unwrap();
-        assert!(!ends.by_hand);
+        assert!(!ends.shades.by_hand);
         assert_eq!(ends.measure.fields().collect::<Vec<_>>(), ["x", "y"]);
     }
 

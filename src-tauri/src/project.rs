@@ -18,6 +18,7 @@ use crate::categories::Categories;
 use crate::choropleth::Choropleth;
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
+use crate::h3::Hexagons;
 use crate::heat::Heatmap;
 use crate::joins::{Basis, Junction};
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
@@ -94,6 +95,8 @@ struct SavedLayer {
     size: Option<Size>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     heatmap: Option<Heatmap>,
+    #[serde(default, rename = "h3", skip_serializing_if = "Option::is_none")]
+    hexagons: Option<Hexagons>,
     /// Sa légende est repliée.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     folded: bool,
@@ -197,6 +200,7 @@ impl Project {
             bivariate: layer.bivariate.clone(),
             size: layer.size.clone(),
             heatmap: layer.heatmap.clone(),
+            hexagons: layer.hexagons.clone(),
             folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
@@ -231,6 +235,7 @@ impl Project {
         }
         for layer in &mut content.layers {
             layer.folded = false;
+            layer.hexagons = layer.hexagons.take().map(Hexagons::chosen);
         }
         content
     }
@@ -309,6 +314,9 @@ impl Project {
                 heatmap: layer.heatmap.map(Heatmap::settled),
                 weighing: None,
                 melted: None,
+                hexagons: layer.hexagons.map(Hexagons::settled),
+                locating: None,
+                gathered: None,
                 open: !layer.folded,
                 kept: None,
                 shown: None,
