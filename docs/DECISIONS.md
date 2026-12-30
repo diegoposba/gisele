@@ -402,7 +402,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Cacher une catégorie d'une très grosse couche prend le temps d'un filtre.
   - Sans contour, de fins traits clairs se voient entre polygones voisins, de loin ; c'était déjà le cas avec une seule couleur. Pas repris en M3.4 : le contour assorti, présent au départ, les cache.
 
-## D034. Choroplèthes : classes, dégradé et surfaces (à valider par Diego, 2026-12-30)
+## D034. Choroplèthes : classes, dégradé et surfaces (validé par Diego, 2026-12-30)
 - **Contexte** : colorer une couche d'après un nombre, sur le socle de D033. Diego a choisi la méthode du départ (continue), la légende (une ligne par classe), le gris uni pour « Sans valeur », et des limites qu'un filtre ne change jamais.
 - **Décision, pour les classes** (`crates/gisele-core/src/classes.rs`) :
   - Une valeur égale à une limite va dans la classe du dessous, comme dans QGIS.
