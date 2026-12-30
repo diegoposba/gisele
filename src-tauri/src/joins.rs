@@ -64,6 +64,10 @@ pub enum Late<'a> {
     Sieve(&'a LayerInfo),
     /// Ses cercles ou sa densité ne suivent plus ses attributs, ses filtres ou la projection.
     Arrangement(&'a LayerInfo),
+    /// Le texte de ses étiquettes n'est pas lu.
+    Lettering(&'a LayerInfo),
+    /// Ses étiquettes ne sont pas placées sur la carte.
+    Anchoring(&'a LayerInfo),
 }
 
 impl LayerList {
@@ -118,6 +122,16 @@ impl LayerList {
                     let mut layers = joined.iter();
                     let layer = layers.find(|layer| layer.is_unarranged());
                     layer.map(|layer| Late::Arrangement(layer))
+                })
+                .or_else(|| {
+                    let mut layers = joined.iter();
+                    let layer = layers.find(|layer| layer.is_unlettered());
+                    layer.map(|layer| Late::Lettering(layer))
+                })
+                .or_else(|| {
+                    let mut layers = joined.iter();
+                    let layer = layers.find(|layer| layer.is_unanchored());
+                    layer.map(|layer| Late::Anchoring(layer))
                 })
         })
     }
@@ -403,6 +417,18 @@ pub mod tests {
                     let arranged = arranged.unwrap().unwrap();
                     let rank = list.rank(layer.id).unwrap();
                     list.layers[rank].arranged_by(&arranged);
+                    None
+                }
+                Some(Late::Lettering(layer)) => {
+                    let lettering = columns.lettering(layer).unwrap().unwrap();
+                    let rank = list.rank(layer.id).unwrap();
+                    list.layers[rank].lettered_by(&Arc::new(lettering));
+                    None
+                }
+                Some(Late::Anchoring(layer)) => {
+                    let anchored = layer.anchor().unwrap().unwrap();
+                    let rank = list.rank(layer.id).unwrap();
+                    list.layers[rank].anchored_by(&anchored);
                     None
                 }
                 Some(Late::Sieve(layer)) => {

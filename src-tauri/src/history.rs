@@ -22,6 +22,7 @@ pub enum Series {
     /// Curseur ou couleur d'une couche, tant que la main bouge.
     Opacity(u32),
     Style(u32),
+    Labels(u32),
     /// Une ligne d'une légende, d'après son type et son rang.
     Entry(u32, Look, Option<u32>),
     /// Nombre de classes d'une choroplèthe.
@@ -66,6 +67,8 @@ fn light(list: &LayerList) -> LayerList {
         arranged: None,
         weighing: None,
         melted: None,
+        lettering: None,
+        anchored: None,
         ..layer.clone()
     });
     LayerList {
@@ -161,6 +164,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         size: then.size,
         heatmap: then.heatmap,
         hexagons: then.hexagons,
+        labels: then.labels,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

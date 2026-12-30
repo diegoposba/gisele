@@ -449,6 +449,13 @@ impl PartialEq for Veil {
 }
 
 impl Veil {
+    /// Le cercle de cette entité est caché.
+    pub fn covers(&self, feature: usize) -> bool {
+        let rank = self.of.get(feature).copied().unwrap_or_default();
+        let hidden = self.hidden.get(rank as usize);
+        hidden.copied().unwrap_or_default()
+    }
+
     fn cover(&self, shares: &[Share]) -> Vec<Share> {
         let hidden = |rank: &u32| self.hidden.get(*rank as usize).copied().unwrap_or_default();
         let shares = shares.iter().zip(&*self.of);
@@ -609,6 +616,15 @@ impl LayerInfo {
             marked: colors.is_some() && sizing.goes_below(),
         };
         Paint::Sized(classes, sizes)
+    }
+
+    /// Taille de ses cercles, et diamètre du plus grand, si elle en montre.
+    pub fn circle_shares(&self, paint: &Paint) -> Option<(Arc<Vec<Share>>, f32)> {
+        let Paint::Sized(_, sizes) = paint else {
+            return None;
+        };
+        let arranged = self.arranged.as_ref()?;
+        Some((arranged.shares.clone(), sizes.largest))
     }
 
     /// Aspect de ce qui n'a pas sa propre taille ou sa propre couleur.

@@ -1,6 +1,7 @@
 //! Couches ouvertes par l'utilisateur : lecture hors du fil de rendu, et liste pour l'interface.
 //! Un tableau CSV est une couche sans géométrie : il se lit, se range et se filtre comme une autre.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use gisele_io::{
     Attributes, Contents, CsvSettings, Dataset, EXTENSIONS, Points, ReadError, Rule, Table,
     read_again, read_file, read_table, without_companions,
 };
-use gisele_render::LayerMesh;
+use gisele_render::{LayerMesh, has_family};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -35,6 +36,7 @@ use crate::h3::{self, Gathered, Grid, Hexagons, Locating};
 use crate::heat::{self, Heatmap, Melted, Spreading, Weighing, Weight};
 use crate::history::{History, Reach, Series};
 use crate::joins::{Basis, Join, Junction, Late};
+use crate::labels::{Anchored, Labels, Lettering, Words};
 use crate::legend::{Arrangement, Entry, Look};
 use crate::map_view::{Basemap, MapView, Message};
 use crate::size::{self, Arranged, Ground, Scale, Size, Sizing};
@@ -165,6 +167,12 @@ pub struct LayerInfo {
     /// Ce que contient chaque hexagone. `None` : on les compte.
     #[serde(serialize_with = "filters::write")]
     pub gathered: Option<Arc<Gathered>>,
+    pub labels: Option<Labels>,
+    /// Texte de ses étiquettes. `None` : on le cherche.
+    #[serde(serialize_with = "filters::write")]
+    pub lettering: Option<Arc<Lettering>>,
+    #[serde(skip)]
+    pub anchored: Option<Arc<Anchored>>,
     /// Sa légende est dépliée.
     pub open: bool,
     /// Entités de la table. `None` : toutes.
@@ -297,6 +305,7 @@ impl LayerInfo {
         (self.sizing, self.arranged) = (None, None);
         (self.weighing, self.melted) = (None, None);
         (self.locating, self.gathered) = (None, None);
+        (self.lettering, self.anchored) = (None, None);
     }
 
     /// Oublie ce que son fichier a donné. La carte doit alors la retirer.
@@ -350,6 +359,8 @@ pub struct Layers {
     /// À prendre après la liste, jamais avant.
     history: Mutex<History>,
     pub columns: Columns,
+    /// Polices dont l'absence a été dite, avec le projet où elles manquaient.
+    missing_fonts: Mutex<HashSet<(u32, String)>>,
     /// Prochain identifiant. Celui d'une couche retirée ne sert plus jamais.
     next_id: AtomicU32,
     /// Un seul travail à la fois : l'ordre des couches et la mémoire restent maîtrisés.
@@ -713,6 +724,33 @@ impl Layers {
         self.act(app, series, |list| list.set_spreading(id, spreading));
         // Des mètres au lieu de pixels : les taches ne se comptent plus de la même façon.
         follow(app.clone());
+    }
+
+    /// Montre ou cache les étiquettes d'une couche, ou change leur texte ou leur aspect.
+    pub fn set_labels(&self, app: &AppHandle, id: u32, labels: Labels) {
+        let series = Some(Series::Labels(id));
+        self.act(app, series, |list| list.set_labels(id, labels));
+        follow(app.clone());
+    }
+
+    /// Écrit les étiquettes dans la langue de l'interface.
+    pub fn set_words(&self, app: &AppHandle, words: Words) {
+        let mut known = self.columns.words.lock().unwrap();
+        if **known == words {
+            return;
+        }
+        *known = Arc::new(words);
+        drop(known);
+        self.change(app, LayerList::forget_lettering);
+        follow(app.clone());
+    }
+
+    /// Prévient, une fois par projet, qu'une police n'est pas sur cet ordinateur.
+    fn check_font(&self, job: &Job, font: &str) {
+        let missing = (job.session, font.to_owned());
+        if !has_family(font) && self.missing_fonts.lock().unwrap().insert(missing) {
+            job.report(font.to_owned(), "font");
+        }
     }
 
     /// Change la taille ou l'aspect des hexagones d'une couche, ou montre ses entités.
@@ -1169,6 +1207,14 @@ fn follow(app: AppHandle) {
                     arrange(job, layer);
                     continue;
                 }
+                Some(Late::Lettering(layer)) => {
+                    letter(job, layer);
+                    continue;
+                }
+                Some(Late::Anchoring(layer)) => {
+                    anchor(job, layer);
+                    continue;
+                }
                 Some(Late::Sieve(layer)) => layer,
             };
             if let Err(code) = sift(job, layer) {
@@ -1254,6 +1300,51 @@ fn arrange(job: &Job, model: &LayerInfo) {
             }
         }
     });
+}
+
+/// Lit le texte des étiquettes d'une couche.
+fn letter(job: &Job, model: &LayerInfo) {
+    let lettering = match job.layers.columns.lettering(model) {
+        Ok(Some(lettering)) => Arc::new(lettering),
+        Ok(None) => return,
+        Err(code) => {
+            job.report(model.name.clone(), code);
+            job.change(LayerList::hide_labels);
+            return;
+        }
+    };
+    let lost = lettering.lost().map(|own| (own.to_owned(), "label_column"));
+    warn(job, &model.name, lost.into_iter().collect());
+    if let Some(labels) = model.shown_labels() {
+        job.layers.check_font(job, &labels.style.font);
+    }
+    job.change(|list| {
+        for layer in &mut list.layers {
+            layer.lettered_by(&lettering);
+        }
+    });
+}
+
+/// Place les étiquettes d'une couche sur la carte.
+fn anchor(job: &Job, model: &LayerInfo) {
+    match model.anchor() {
+        Ok(Some(anchored)) => {
+            job.change(|list| {
+                for layer in &mut list.layers {
+                    layer.anchored_by(&anchored);
+                }
+            });
+        }
+        Ok(None) => {}
+        Err(code) => {
+            job.report(model.name.clone(), code);
+            job.change(|list| {
+                for layer in list.layers.iter_mut().filter(|l| l.is_unanchored()) {
+                    layer.labels = None;
+                }
+            });
+        }
+    }
 }
 
 fn warn(job: &Job, layer: &str, lost: Vec<Lost>) {
@@ -1387,6 +1478,9 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             hexagons: None,
             locating: None,
             gathered: None,
+            labels: None,
+            lettering: None,
+            anchored: None,
             open: true,
             kept: None,
             shown: None,
@@ -1744,6 +1838,9 @@ pub mod tests {
             hexagons: None,
             locating: None,
             gathered: None,
+            labels: None,
+            lettering: None,
+            anchored: None,
             open: true,
             kept: None,
             shown: None,
@@ -1921,7 +2018,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"h3":null,"locating":null,"gathered":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"h3":null,"locating":null,"gathered":null,"labels":null,"lettering":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

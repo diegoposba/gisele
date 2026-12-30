@@ -48,6 +48,7 @@ impl LayerList {
             Placed {
                 id: layer.id,
                 style: layer.plain_style(&paint),
+                labels: layer.caption(&paint),
                 paint,
                 visible: layer.visible && !layer.group.is_some_and(hidden),
                 opacity: layer.opacity,

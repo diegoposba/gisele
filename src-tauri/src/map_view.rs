@@ -25,11 +25,13 @@ use gisele_core::style::LayerStyle;
 use gisele_core::tile::{TileId, TileShapes};
 use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
 use gisele_render::{
-    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, TileFilter,
+    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerLabels, LayerMesh, Namer, Naming,
+    Renderer, Request, Scene, TileFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
+use crate::labels::Caption;
 use crate::legend::Paint;
 
 /// Identifie Gisèle auprès des serveurs, comme l'exige OpenStreetMap.
@@ -49,6 +51,8 @@ const DEMO_BEARING: f64 = -0.4;
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 /// Temps passé à envoyer des couches à la carte graphique, sur chaque image.
 const UPLOAD_BUDGET: Duration = Duration::from_millis(6);
+/// Temps entre deux choix d'étiquettes, au moins : entre-temps, elles suivent la carte.
+const NAMING_INTERVAL: Duration = Duration::from_millis(100);
 /// Couche qui ne contient que l'entité choisie. Aucune vraie couche n'atteint cet identifiant.
 const HIGHLIGHT: u32 = u32::MAX;
 /// Intervalle minimal entre deux envois de mesures à l'interface.
@@ -128,6 +132,8 @@ pub enum Message {
         copy: u32,
     },
     RemoveLayer(u32),
+    /// Étiquettes choisies pour une vue de la carte.
+    Names(Naming),
     /// Ordre, visibilité et aspect de toutes les couches, de bas en haut.
     ArrangeLayers(Vec<Placed>),
     /// Cadre la carte sur des couches, dans une zone de l'écran : gauche, haut, droite, bas.
@@ -166,6 +172,7 @@ pub struct Placed {
     pub id: u32,
     pub style: LayerStyle,
     pub paint: Paint,
+    pub labels: Caption,
     pub visible: bool,
     /// En pour cent.
     pub opacity: u8,
@@ -181,6 +188,7 @@ impl Placed {
 enum Upload {
     Tile(TileEvent),
     Layer(u32, LayerMesh),
+    Names(Naming),
     DuplicateLayer { id: u32, copy: u32 },
     RemoveLayer(u32),
 }
@@ -287,6 +295,9 @@ pub fn start(app: AppHandle, window: WebviewWindow, cache_folder: PathBuf) -> Ma
     let recorder = Arc::new(Mutex::new(None));
     let (shared, tile_sender) = (stats.clone(), sender.clone());
     let frames = recorder.clone();
+    let (views, requests) = mpsc::channel();
+    let names = sender.clone();
+    thread::spawn(move || choose_names(&requests, &names));
     let (scales, zooms) = mpsc::channel();
     // À part : la carte n'attend jamais la liste des couches.
     let follower = app.clone();
@@ -295,7 +306,8 @@ pub fn start(app: AppHandle, window: WebviewWindow, cache_folder: PathBuf) -> Ma
         .name("rendu".into())
         .spawn(move || {
             let result = start_loader(cache_folder, tile_sender).and_then(|loader| {
-                run(&app, window, &receiver, &loader, &shared, &frames, &scales)
+                let away = Away { scales, views };
+                run(&app, window, &receiver, &loader, &shared, &frames, &away)
             });
             if let Err(code) = result {
                 eprintln!("Rendu arrêté : {code}");
@@ -307,6 +319,29 @@ pub fn start(app: AppHandle, window: WebviewWindow, cache_folder: PathBuf) -> Ma
         sender,
         stats,
         recorder,
+    }
+}
+
+/// Ce que le fil de rendu demande à d'autres, sans les attendre.
+struct Away {
+    /// Échelles de la carte, au fil de ses mouvements.
+    scales: Sender<f64>,
+    /// Vues dont il faut choisir les étiquettes.
+    views: Sender<Request>,
+}
+
+/// Choisit les étiquettes des vues demandées. Pendant un mouvement, seule la dernière compte.
+fn choose_names(requests: &Receiver<Request>, names: &Sender<Message>) {
+    // Chercher les polices du système prend un moment : seulement si on en a besoin.
+    let mut namer: Option<Namer> = None;
+    while let Ok(request) = requests.recv() {
+        let request = requests.try_iter().last().unwrap_or(request);
+        let started = Instant::now();
+        let naming = namer.get_or_insert_default().name(request);
+        if names.send(Message::Names(naming)).is_err() {
+            return;
+        }
+        thread::sleep(NAMING_INTERVAL.saturating_sub(started.elapsed()));
     }
 }
 
@@ -332,6 +367,7 @@ struct MapLayer {
     /// Hexagones qui la remplacent, ou qui sont dessinés dessous. Pour la carte graphique, c'est une
     /// couche de plus : voir [`beneath`].
     cells: Option<Cells>,
+    labels: Option<LayerLabels>,
     /// `None` : la couche est entièrement hors de la carte.
     bounds: Option<WorldBounds>,
     visible: bool,
@@ -435,6 +471,19 @@ impl MapState {
             drawn.push(layer.drawn.clone());
         }
         drawn
+    }
+
+    /// Étiquettes à choisir pour la vue actuelle.
+    fn wanted_names(&self) -> Request {
+        let shown = self.layers.iter().filter(|layer| layer.is_seen());
+        // Des lieux placés pour une autre projection attendent les bons.
+        let placed = |labels: &&LayerLabels| labels.anchors.projection == self.camera.projection;
+        let labels = shown.filter_map(|layer| layer.labels.as_ref());
+        Request {
+            camera: self.camera,
+            view: self.view,
+            layers: labels.filter(placed).cloned().collect(),
+        }
     }
 
     /// Entité choisie, à dessiner à la place de l'originale.
@@ -737,6 +786,7 @@ impl MapState {
                         opacity: 100,
                     },
                     cells: None,
+                    labels: None,
                     bounds: mesh.bounds,
                     visible: true,
                 });
@@ -785,6 +835,7 @@ impl MapState {
                 }
                 upload(Upload::RemoveLayer(id));
             }
+            Message::Names(naming) => upload(Upload::Names(naming)),
             Message::ArrangeLayers(placed) => {
                 let before = self.drawn_layers();
                 let (circles, cells) = (self.chosen_circles(), self.chosen_cells());
@@ -798,6 +849,11 @@ impl MapState {
                     let place = placed[rank].clone();
                     layer.visible = place.visible;
                     layer.drawn.opacity = place.opacity;
+                    match place.labels {
+                        Caption::None => layer.labels = None,
+                        Caption::Shown(labels) => layer.labels = Some(labels),
+                        Caption::Awaited => {}
+                    }
                     let (mut classes, mut sizes, mut heat, mut cells) = (None, None, None, None);
                     match place.paint {
                         Paint::Plain => {}
@@ -877,7 +933,7 @@ fn run(
     loader: &TileLoader,
     stats: &Mutex<RenderStats>,
     recorder: &Mutex<Option<Recorder>>,
-    scales: &Sender<f64>,
+    away: &Away,
 ) -> Result<(), &'static str> {
     let size = window.inner_size().map_err(|_| "window_size")?;
     let scale = window.scale_factor().unwrap_or(1.0);
@@ -925,6 +981,7 @@ fn run(
     let mut last_stats: Option<Instant> = None;
     let mut last_cursor: Option<[f64; 2]> = None;
     let mut last_scale = 0.0;
+    let mut last_names = map.wanted_names();
     let mut last_orientation = map.orientation();
     let mut last_anchor: Option<Anchor> = None;
     let mut last_view = (map.camera, map.view);
@@ -954,6 +1011,7 @@ fn run(
                 }
                 Upload::Tile(_) => {}
                 Upload::Layer(id, mesh) => renderer.add_layer(&device, id, mesh),
+                Upload::Names(naming) => renderer.show_names(&device, &queue, naming, true),
                 Upload::DuplicateLayer { id, copy } => renderer.duplicate_layer(&device, id, copy),
                 Upload::RemoveLayer(id) => renderer.remove_layer(id),
             });
@@ -967,7 +1025,13 @@ fn run(
         let scale = map.camera.scale();
         if scale != last_scale {
             last_scale = scale;
-            let _ = scales.send(scale);
+            let _ = away.scales.send(scale);
+        }
+        let wanted = map.wanted_names();
+        // Sans étiquettes, il n'y a rien à demander, sauf d'effacer les dernières.
+        if wanted != last_names && !(wanted.layers.is_empty() && last_names.layers.is_empty()) {
+            last_names = wanted.clone();
+            let _ = away.views.send(wanted);
         }
         let cursor = map.cursor_position();
         if cursor != last_cursor {
@@ -1019,7 +1083,9 @@ fn run(
         };
         let started = Instant::now();
         // Une grosse couche part en plusieurs images : la carte reste fluide pendant ce temps.
-        map.dirty = renderer.upload_layers(&device, &queue, UPLOAD_BUDGET);
+        let sending = renderer.upload_layers(&device, &queue, UPLOAD_BUDGET);
+        // Des étiquettes peuvent être en train de paraître ou de disparaître.
+        map.dirty = sending || renderer.is_fading();
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(view_format),
             ..Default::default()
@@ -1109,8 +1175,9 @@ fn next_frame(
 mod tests {
     use super::*;
     use gisele_core::crs::{Crs, Placer};
+    use gisele_core::labels::Anchors;
     use gisele_core::layer::VectorData;
-    use gisele_render::Classes;
+    use gisele_render::{Classes, Shapes, Symbols, Wording};
 
     fn mesh(data: &VectorData, projection: Projection) -> LayerMesh {
         LayerMesh::new(data, None, &Placer::new(Crs::WGS_84, projection)).unwrap()
@@ -1171,6 +1238,7 @@ mod tests {
                 id,
                 style: LayerStyle::new([id as u8 % 2; 3]),
                 paint: Paint::Plain,
+                labels: Caption::None,
                 visible,
                 opacity,
             });
@@ -1209,6 +1277,7 @@ mod tests {
                 layer.drawn.style
             },
             paint: Paint::Plain,
+            labels: Caption::None,
             visible: true,
             opacity: 100,
         });
@@ -1256,6 +1325,91 @@ mod tests {
     }
 
     #[test]
+    fn names_are_chosen_for_what_the_map_shows() {
+        let mut map = MapState::new(1.0);
+        map.resize(1280, 800, 1.0);
+        let mut data = VectorData {
+            points: vec![[2.0, 47.0]],
+            ..VectorData::default()
+        };
+        data.close_feature();
+        let style = LayerStyle::new([0; 3]);
+        let add = |map: &mut MapState, id| {
+            let new = mesh(&data, Projection::WebMercator);
+            map.apply(
+                Message::AddLayer {
+                    id,
+                    style,
+                    mesh: new,
+                },
+                |_| {},
+            );
+        };
+        add(&mut map, 4);
+        add(&mut map, 7);
+        let labels = |projection| {
+            let placer = Placer::new(Crs::WGS_84, projection);
+            let seats = gisele_core::center::seats(&data, Crs::WGS_84);
+            let settings = r#"{"font":"?","weight":400,"size":12,"color":[0,0,0],"halo":[0,0,0],"haloWidth":1}"#;
+            Caption::Shown(LayerLabels {
+                layer: 7,
+                style: serde_json::from_str(settings).unwrap(),
+                anchors: Arc::new(Anchors::new(&seats, None, |_| true, &placer)),
+                wording: Wording(Arc::new(|_| "Bourges".into())),
+                symbols: Symbols {
+                    radius: 3.0,
+                    shares: None,
+                },
+                shapes: Shapes {
+                    data: Arc::new(data.clone()),
+                    crs: Crs::WGS_84,
+                },
+            })
+        };
+        let arrange = |map: &mut MapState, visible: bool, labels: Caption| {
+            let captions = [(4, Caption::None), (7, labels)];
+            let placed = captions.map(|(id, labels)| Placed {
+                id,
+                style,
+                paint: Paint::Plain,
+                labels,
+                visible,
+                opacity: 100,
+            });
+            map.apply(Message::ArrangeLayers(placed.into()), |_| {});
+            map.wanted_names().layers.len()
+        };
+        let mercator = labels(Projection::WebMercator);
+        assert_eq!(arrange(&mut map, true, mercator.clone()), 1);
+        // En attendant les nouvelles, les anciennes restent. Couche cachée : plus aucune.
+        assert_eq!(arrange(&mut map, true, Caption::Awaited), 1);
+        assert_eq!(arrange(&mut map, false, Caption::Awaited), 0);
+        assert_eq!(arrange(&mut map, true, Caption::None), 0);
+        // Des lieux placés dans une autre projection n'iraient pas sur cette carte.
+        assert_eq!(arrange(&mut map, true, labels(Projection::Lambert93)), 0);
+
+        // Le fil à part répond à la dernière vue demandée.
+        arrange(&mut map, true, mercator);
+        let ((views, requests), (sender, names)) = (mpsc::channel(), mpsc::channel());
+        let mut elsewhere = map.wanted_names();
+        elsewhere.layers.clear();
+        for request in [elsewhere, map.wanted_names()] {
+            views.send(request).unwrap();
+        }
+        drop(views);
+        choose_names(&requests, &sender);
+        drop(sender);
+        let found: Vec<usize> = names
+            .iter()
+            .map(|message| match message {
+                Message::Names(naming) => naming.names.len(),
+                _ => panic!("des étiquettes"),
+            })
+            .collect();
+        assert_eq!(found, [1]);
+    }
+
+    #[test]
     fn hexagons_are_drawn_as_a_layer_beneath_their_own() {
         let mut map = MapState::new(1.0);
         map.resize(1280, 800, 1.0);
@@ -1289,6 +1443,7 @@ mod tests {
                 id,
                 style,
                 paint,
+                labels: Caption::None,
                 visible: true,
                 opacity: 100,
             });
@@ -1298,7 +1453,7 @@ mod tests {
                     Upload::Layer(id, _) => ("new", id),
                     Upload::DuplicateLayer { copy, .. } => ("copy", copy),
                     Upload::RemoveLayer(id) => ("gone", id),
-                    Upload::Tile(_) => panic!("aucune tuile"),
+                    Upload::Tile(_) | Upload::Names(_) => panic!("rien d'autre"),
                 });
             });
             let drawn = map.drawn_layers();
@@ -1509,6 +1664,7 @@ mod tests {
             id: 4,
             style,
             paint: Paint::Plain,
+            labels: Caption::None,
             visible,
             opacity: 100,
         };
@@ -1655,6 +1811,7 @@ mod tests {
             id: 4,
             style,
             paint: Paint::Plain,
+            labels: Caption::None,
             visible: false,
             opacity: 100,
         };
