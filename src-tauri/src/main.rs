@@ -1,6 +1,7 @@
 // Pas de console derrière la fenêtre dans la version livrée sous Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bivariate;
 mod categories;
 mod choropleth;
 mod csv;
@@ -20,6 +21,7 @@ mod table;
 
 use std::path::PathBuf;
 
+use bivariate::Manner;
 use categories::Page;
 use choropleth::{Measure, Plan};
 use csv::Preview;
@@ -218,6 +220,47 @@ fn set_classes(id: u32, plan: Plan, app: AppHandle) -> Result<(), &'static str> 
 #[tauri::command]
 fn set_limits(id: u32, limits: Vec<f64>, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_limits(&app, id, limits);
+}
+
+/// Colore une couche d'après deux nombres, ou donne un code d'erreur.
+#[tauri::command(async)]
+fn cross_by(id: u32, measures: [Measure; 2], app: AppHandle) -> Result<(), &'static str> {
+    app.state::<Layers>().cross(&app, id, measures)
+}
+
+/// `side` : classes de chaque nombre. `manners` : façon de classer l'un, puis l'autre.
+#[tauri::command(async)]
+fn set_grid(
+    id: u32,
+    side: usize,
+    manners: [Manner; 2],
+    app: AppHandle,
+) -> Result<(), &'static str> {
+    app.state::<Layers>().rearrange(&app, id, side, manners)
+}
+
+/// `axis` : 0 pour le premier nombre, 1 pour le second.
+#[tauri::command]
+fn set_axis_limits(
+    id: u32,
+    axis: usize,
+    limits: Vec<f64>,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_axis_limits(&app, id, axis, limits);
+}
+
+/// Nomme un côté de la légende. `None` : le nom de son champ.
+#[tauri::command]
+fn set_axis_title(
+    id: u32,
+    axis: usize,
+    title: Option<String>,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_axis_title(&app, id, axis, title);
 }
 
 /// Change une ligne de la légende. `rank` : celui de sa valeur ou de sa classe. `None` : les entités
@@ -813,6 +856,10 @@ fn main() {
             grade_by,
             set_classes,
             set_limits,
+            cross_by,
+            set_grid,
+            set_axis_limits,
+            set_axis_title,
             set_entry,
             move_category,
             set_legend_title,

@@ -209,6 +209,52 @@ export const directions = [
           ['#b77716', '#0f628d', '#760800', '#596d41', '#cdad45', '#388d97', '#925267', '#0b3741'],
         ],
       ],
+      // Neuf couleurs pour croiser deux nombres, du faible au fort : le premier nombre d'une couleur à
+      // la suivante, le second de trois en trois. Les quatre coins servent aux grilles de deux sur
+      // deux. Trouvées en cherchant des dégradés réguliers dont toutes les couleurs restent
+      // distinctes, toutes visions confondues (verifier.mjs).
+      bivariees: [
+        [
+          'Ocre et ardoise',
+          [
+            ['#fcf3dd', '#f6bf89', '#ea8a18'],
+            ['#a0bec9', '#9a8a7a', '#8c5628'],
+            ['#3f89b1', '#445665', '#392620'],
+          ],
+        ],
+        [
+          'Or et marine',
+          [
+            ['#fcf3dd', '#f8dd97', '#f5c339'],
+            ['#96b4c3', '#8c9b84', '#83813e'],
+            ['#2876a5', '#1b5c69', '#124230'],
+          ],
+        ],
+        [
+          'Corail et bleu',
+          [
+            ['#fcf3dd', '#fab69d', '#ef755e'],
+            ['#a2c0d5', '#9f858d', '#91494a'],
+            ['#428cc7', '#4a5578', '#3d2131'],
+          ],
+        ],
+        [
+          'Brique et lagon',
+          [
+            ['#fcf3dd', '#e8a188', '#c94b33'],
+            ['#9fcbc9', '#958178', '#7b3632'],
+            ['#30a4ab', '#425f66', '#341f29'],
+          ],
+        ],
+        [
+          'Grenat et sapin',
+          [
+            ['#fcf3dd', '#eda19d', '#d44959'],
+            ['#9cc5c1', '#978074', '#7f3a3c'],
+            ['#2f9c92', '#3c5e5a', '#34261b'],
+          ],
+        ],
+      ],
       // Entités sans valeur.
       sansValeur: '#d6d2c8',
     },

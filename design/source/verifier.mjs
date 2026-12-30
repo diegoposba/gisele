@@ -21,7 +21,7 @@ export const PAIRES = [
   ['texte', 'selection-fond', 4.5],
   ['texte-2', 'selection-fond', 4.5],
 ];
-const ECART = { qualitative: 10, rampe: 7, sansValeur: 7, suite: 0.035 };
+const ECART = { qualitative: 10, rampe: 7, sansValeur: 7, suite: 0.035, grille: 9 };
 
 let echecs = 0;
 const note = (ok, texte) => {
@@ -50,6 +50,7 @@ for (const d of directions) {
     autresDivergentes = [],
     qualitative,
     autresQualitatives = [],
+    bivariees = [],
     sansValeur,
   } = d.carto;
   for (const [n, c] of sequentielles) {
@@ -59,6 +60,16 @@ for (const d of directions) {
   for (const [n, a, b] of [divergente, ...autresDivergentes]) {
     const e = ecartMin([...rampe(a, 4), ...rampe(b, 4).slice(1)]);
     note(e >= ECART.rampe, `divergente ${n}, 7 classes : écart ${e.toFixed(1)}`);
+  }
+  for (const [n, lignes] of bivariees) {
+    const c = lignes.flat();
+    const e = ecartMin(c);
+    note(e >= ECART.grille, `bivariée ${n}, 9 couleurs : écart ${e.toFixed(1)}`);
+    const g = Math.min(...c.map((x) => ecartMin([x, sansValeur])));
+    note(
+      g >= ECART.sansValeur,
+      `bivariée ${n}, avec le gris « Sans valeur » : écart ${g.toFixed(1)}`,
+    );
   }
   for (const [n, c] of [['Terroir', qualitative], ...autresQualitatives]) {
     const q = ecartMin(c);

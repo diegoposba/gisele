@@ -17,6 +17,8 @@ pub enum Cut {
     Jenks(usize),
     /// Depuis la moyenne, un pas après l'autre. `step` : en écarts-types.
     Deviation { step: f64 },
+    /// De part et d'autre de la moyenne, à `by` écarts-types. À zéro, elle est la seule limite.
+    Around { by: f64 },
 }
 
 /// Nombres d'une couche, rangés, chacun écrit une seule fois.
@@ -101,6 +103,10 @@ impl Spread {
                 let most = (SPREAD / step) as i32;
                 let steps = (-most..=most).map(|rank| f64::from(rank) * step);
                 steps.map(|by| self.mean + by * self.deviation).collect()
+            }
+            Cut::Around { by } => {
+                let away = by * self.deviation;
+                vec![self.mean - away, self.mean + away]
             }
         };
         limits.retain(|limit| (min..max).contains(limit));
@@ -352,6 +358,7 @@ mod tests {
             Cut::Equal(5),
             Cut::Jenks(5),
             Cut::Deviation { step: 0.5 },
+            Cut::Around { by: 0.5 },
         ] {
             assert!(
                 spread(&[4.0; 6]).cut(cut).is_empty(),
@@ -359,6 +366,16 @@ mod tests {
             );
             assert!(spread(&[]).cut(cut).is_empty(), "aucune valeur : {cut:?}");
         }
+    }
+
+    #[test]
+    fn a_class_can_surround_the_mean() {
+        // Moyenne 5, écart-type 2.
+        let spread = spread(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]);
+        assert_eq!(spread.cut(Cut::Around { by: 1.0 }), [3.0, 7.0]);
+        assert_eq!(spread.cut(Cut::Around { by: 0.5 }), [4.0, 6.0]);
+        assert_eq!(spread.cut(Cut::Around { by: 0.0 }), [5.0]);
+        assert_eq!(spread.cut(Cut::Around { by: 1.6 }), [8.2], "rien dessous");
     }
 
     #[test]
