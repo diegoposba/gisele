@@ -8,13 +8,12 @@
     ends,
     gradeBy,
     inTurn,
-    measureName,
     methods,
     ramps,
+    scale,
     setClasses,
     setLimits,
     writer,
-    type Divisor,
     type Measure,
     type Method,
     type Plan,
@@ -23,8 +22,9 @@
   import { describeFailure } from './feature.svelte';
   import GradientBand from './GradientBand.svelte';
   import Histogram from './Histogram.svelte';
-  import { emptyLine, readFields, setPalette } from './legend';
+  import { emptyLine, setPalette } from './legend';
   import type { Layer } from './layers';
+  import MeasureField from './MeasureField.svelte';
   import MenuField from './MenuField.svelte';
   import type { Group } from './menus';
   import NameInput from './NameInput.svelte';
@@ -101,47 +101,6 @@
     void plan({ method, classes, half, ...change });
   }
 
-  async function numbers(): Promise<string[]> {
-    const all = await readFields(layer.id);
-    return all.filter(({ numeric }) => numeric).map(({ name }) => name);
-  }
-
-  async function fields(): Promise<Group[]> {
-    const names = await numbers();
-    if (!names.length) return [{ items: [{ text: m.choropleth_no_number() }] }];
-    const divisor = choropleth?.divisor;
-    return [
-      {
-        items: names.map((field) => ({
-          text: field,
-          checked: field === choropleth?.field,
-          run: () => void choose({ field, divisor }),
-        })),
-      },
-    ];
-  }
-
-  async function divisors(): Promise<Group[]> {
-    const { field, divisor: current } = choropleth!;
-    const item = (text: string, divisor: Divisor | undefined, checked: boolean) => ({
-      text,
-      checked,
-      run: () => void choose({ field, divisor }),
-    });
-    const known = typeof current === 'object' ? current.field : null;
-    const names = (await numbers()).filter((name) => name !== field);
-    const flat = layer.kind === 'polygons' || layer.kind === 'mixed';
-    return [
-      {
-        items: [
-          item(m.divisor_none(), undefined, !current),
-          ...(flat ? [item(m.divisor_area(), 'area', current === 'area')] : []),
-        ],
-      },
-      { items: names.map((name) => item(name, { field: name }, name === known)) },
-    ].filter(({ items }) => items.length > 0);
-  }
-
   /** Une palette telle que la carte s'en sert : ses classes, ou tout son dégradé. */
   function sample(id: string) {
     const colors = ends({ palette: id, reversed: choropleth!.reversed });
@@ -185,28 +144,13 @@
 </script>
 
 <section aria-label={m.look_choropleth()}>
-  <MenuField
+  <MeasureField
+    {layer}
     label={m.category_field()}
-    read={fields}
-    onerror={(code) => (error = describeFailure(code))}
-  >
-    <span class={{ detail: !choropleth }} title={choropleth?.field}>
-      {choropleth?.field ?? m.join_choose()}
-    </span>
-  </MenuField>
-  {#if choropleth}
-    <MenuField
-      label={m.choropleth_divisor()}
-      read={divisors}
-      onerror={(code) => (error = describeFailure(code))}
-    >
-      <span class={{ detail: !choropleth.divisor }} title={measureName(choropleth)}>
-        {#if !choropleth.divisor}{m.divisor_none()}
-        {:else if choropleth.divisor === 'area'}{m.divisor_area()}
-        {:else}{choropleth.divisor.field}{/if}
-      </span>
-    </MenuField>
-  {/if}
+    measure={choropleth}
+    onmeasure={choose}
+    onerror={(text) => (error = text)}
+  />
   {#if error || grading?.found === false}
     <p class="error">{error ?? m.category_lost()}</p>
   {/if}
@@ -249,7 +193,13 @@
   {const { range, histogram } = $derived(grading)}
   <section class="spread" aria-label={m.choropleth_classes()}>
     {#if range && histogram && range[0] < range[1]}
-      <Histogram {choropleth} grading={{ ...grading, range, histogram }} {limits} onlimits={move} />
+      <Histogram
+        background={scale(choropleth, limits, range)}
+        {gradient}
+        grading={{ range, histogram }}
+        {limits}
+        onlimits={move}
+      />
     {/if}
     <div class="lines">
       {#if gradient && range}

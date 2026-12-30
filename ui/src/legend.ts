@@ -1,6 +1,7 @@
 // Légende d'une couche, quelle que soit sa représentation : types proposés, aspect d'une ligne, et ce
 // qui se règle pour toutes.
 import { invoke } from '@tauri-apps/api/core';
+import { axisName, type Bivariate } from './bivariate';
 import type { Categories } from './categories';
 import { ends, measureName, type Choropleth } from './choropleth';
 import { shaded, type Rgb } from './color';
@@ -8,7 +9,10 @@ import type { Layer } from './layers';
 import { m } from './paraglide/messages.js';
 
 /** Types de représentation. Mêmes noms que `Look`, dans src-tauri/src/legend.rs. */
-export type Look = 'simple' | 'categories' | 'choropleth';
+export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate';
+
+/** Réglages d'un type de représentation, sauf `simple`. */
+export type AnyLegend = Categories | Choropleth | Bivariate;
 
 /** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. */
 export type Entry = {
@@ -46,33 +50,41 @@ export function looksFor(kind: Layer['kind']): { text: string; look?: Look }[] {
     { text: m.look_simple(), look: 'simple' },
     { text: m.look_categories(), look: 'categories' },
     { text: m.look_choropleth(), look: 'choropleth' },
+    ...(kind === 'polygons' || kind === 'mixed'
+      ? [{ text: m.look_bivariate(), look: 'bivariate' as const }]
+      : []),
     ...(kind === 'mixed' ? [] : [{ text: m.look_size() }]),
     ...(kind === 'points' ? [{ text: m.look_heatmap() }, { text: m.look_h3() }] : []),
   ];
 }
 
 /** Réglages du type choisi. `null` : la couche n'a qu'un aspect, ou son champ reste à choisir. */
-export function legendOf({ look, categories, choropleth }: Layer): Categories | Choropleth | null {
-  if (look === 'categories') return categories;
-  return look === 'choropleth' ? choropleth : null;
+export function legendOf({ look, ...layer }: Layer): AnyLegend | null {
+  return look === 'simple' ? null : layer[look];
+}
+
+/** Ce que Rust a trouvé en rangeant les entités. `null` : il les range encore. */
+function foundIn({ look, sorting, grading, crossing }: Layer) {
+  if (look === 'categories') return sorting;
+  if (look === 'choropleth') return grading;
+  return look === 'bivariate' ? crossing : null;
 }
 
 /** Légende que la couche montre. `null` aussi si son champ n'existe plus. */
-export function shownLegend(layer: Layer): Categories | Choropleth | null {
-  const { found } = (layer.look === 'choropleth' ? layer.grading : layer.sorting) ?? {};
-  return found === false ? null : legendOf(layer);
+export function shownLegend(layer: Layer): AnyLegend | null {
+  return foundIn(layer)?.found === false ? null : legendOf(layer);
 }
 
 /** Son titre, tant que l'utilisateur n'en écrit pas un autre. */
-export function usualTitle(legend: Categories | Choropleth): string {
+export function usualTitle(legend: AnyLegend): string {
+  if ('axes' in legend) return legend.axes.map(axisName).join(' × ');
   return 'limits' in legend ? measureName(legend) : legend.field;
 }
 
 /** La ligne « Sans valeur ». Aucune si toutes les entités en ont une. */
 export function emptyLine(layer: Layer): Line | null {
   const legend = legendOf(layer);
-  const { empty } = (layer.look === 'choropleth' ? layer.grading : layer.sorting) ?? {};
-  if (!legend || !empty) return null;
+  if (!legend || !foundIn(layer)?.empty) return null;
   return { rank: null, entry: legend.empty, usual: m.category_empty() };
 }
 
@@ -90,7 +102,7 @@ export function paintOf(layer: Layer): string {
   if (legend && 'limits' in legend && legend.method === 'continuous') {
     return `${shape}${ends(legend).map(css).join(', ')})`;
   }
-  const entries = !legend ? [] : 'limits' in legend ? legend.items : legend.first;
+  const entries = !legend ? [] : 'items' in legend ? legend.items : legend.first;
   const shown = entries.filter(({ hidden }) => !hidden);
   if (!shown.length) return css(layer.style.color);
   const bands = shown.map(({ color }, i) => {

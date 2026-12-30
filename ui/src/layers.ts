@@ -1,6 +1,7 @@
 // Couches ouvertes. Rust les lit et les garde : ici, seulement de quoi les présenter.
 import { invoke } from '@tauri-apps/api/core';
 import type { Categories, Sorting } from './categories';
+import type { Bivariate, Crossing } from './bivariate';
 import type { Choropleth, Grading } from './choropleth';
 import type { Filter } from './filters';
 import type { Join } from './joins';
@@ -48,6 +49,9 @@ export type Layer = {
   choropleth: Choropleth | null;
   /** Répartition de ses valeurs. `null` : elle se calcule. */
   grading: Grading | null;
+  bivariate: Bivariate | null;
+  /** Répartition de ses deux nombres. `null` : elle se calcule. */
+  crossing: Crossing | null;
   /** Sa légende est dépliée. */
   open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */
