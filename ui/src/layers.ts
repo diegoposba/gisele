@@ -7,6 +7,7 @@ import type { Filter } from './filters';
 import type { Heatmap, Weighing } from './heatmap';
 import type { Gathered, Hexagons, Locating } from './hexagons';
 import type { Join } from './joins';
+import type { Labels } from './labels';
 import type { Look } from './legend';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
@@ -67,6 +68,10 @@ export type Layer = {
   locating: Locating | null;
   /** Répartition des nombres de ses hexagones. `null` : elle se calcule. */
   gathered: Gathered | null;
+  /** Gardées même quand elles sont cachées. */
+  labels: Labels | null;
+  /** Texte de ses étiquettes. `null` : il se lit. `found` est faux si le champ n'existe plus. */
+  lettering: { found: boolean } | null;
   /** Sa légende est dépliée. */
   open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */
@@ -294,6 +299,8 @@ export function describeError({ file, code }: FileError): string {
     filter_column: m.error_filter_column,
     category_column: m.error_category_column,
     query_lost: m.error_query_lost,
+    label_column: m.error_label_column,
+    font: m.error_font,
     join_column: m.error_join_column,
     coordinates: m.error_coordinates,
     too_large: m.error_layer_too_large,

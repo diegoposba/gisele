@@ -165,7 +165,7 @@
             <span class="bands"><PaletteBands colors={item.bands} /></span>
           {/if}
           {#if item.grid}<PaletteGrid {...item.grid} size={38} />{/if}
-          <span class="text">{item.text}</span>
+          <span class="text" style={item.css}>{item.text}</span>
           {#if item.keys}<span class="detail">{item.keys}</span>{/if}
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}
           {#if item.choices}<span class="next"><Icon name="chevron-bas" size={14} /></span>{/if}
