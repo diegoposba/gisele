@@ -29,7 +29,7 @@ use crate::categories::{self, Categories, Sorting};
 use crate::choropleth::{self, Choropleth, Grading, Measure, Plan};
 use crate::filters::{self, Columns, Facts, Kept, Lost, Refusal, Sieve, behind};
 use crate::groups::LayerGroup;
-use crate::heat::{self, Heatmap, Melted, Spreading, Weighing};
+use crate::heat::{self, Heatmap, Melted, Spreading, Weighing, Weight};
 use crate::history::{History, Reach, Series};
 use crate::joins::{Basis, Join, Junction, Late};
 use crate::legend::{Arrangement, Entry, Look};
@@ -664,13 +664,13 @@ impl Layers {
         Ok(())
     }
 
-    /// `field` : ce que compte chaque point d'une densité. `None` : un.
-    pub fn set_heat_field(&self, app: &AppHandle, id: u32, field: Option<String>) {
-        self.act(app, None, |list| list.set_heat_field(id, field));
+    /// `weight` : ce que compte chaque entité d'une densité. `None` : un.
+    pub fn set_heat_weight(&self, app: &AppHandle, id: u32, weight: Option<Weight>) {
+        self.act(app, None, |list| list.set_heat_weight(id, weight));
         follow(app.clone());
     }
 
-    /// Change le rayon ou l'intensité d'une densité, ou montre ses points.
+    /// Change le rayon ou l'intensité d'une densité, ou montre ses entités.
     pub fn set_spreading(&self, app: &AppHandle, id: u32, spreading: Spreading) {
         let series = Some(Series::Style(id));
         self.act(app, series, |list| list.set_spreading(id, spreading));

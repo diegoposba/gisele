@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Réglages d'une heatmap, dans la symbologie : ce que compte chaque point, l'étendue des taches,
-  // la palette. Les points eux-mêmes se règlent dessous, une fois affichés.
+  // Réglages d'une heatmap, dans la symbologie : ce que compte chaque entité, l'étendue des taches,
+  // la palette. Les entités elles-mêmes se règlent dessous, une fois affichées.
   import { untrack } from 'svelte';
   import { describeFailure } from './feature.svelte';
   import {
@@ -10,10 +10,12 @@
     METERS,
     otherUnit,
     PIXELS,
-    setHeatField,
+    setHeatWeight,
     setSpreading,
+    weightName,
     type HeatPalette,
     type Spreading,
+    type Weight,
   } from './heatmap';
   import type { Layer } from './layers';
   import { readFields, setPalette } from './legend';
@@ -37,6 +39,12 @@
     return untrack(() => heatmap.spreading);
   });
   const [min, max] = $derived(spreading.metric ? METERS : PIXELS);
+  /** Ce que contient la couche. */
+  const words = $derived.by(() => {
+    if (layer.kind === 'points') return { all: m.heatmap_points(), show: m.heatmap_dots() };
+    if (layer.kind === 'polygons') return { all: m.heatmap_polygons(), show: m.size_ground() };
+    return { all: m.heatmap_features(), show: m.heatmap_show() };
+  });
   let error = $state<string | null>(null);
 
   function set(change: Partial<Spreading>) {
@@ -46,14 +54,17 @@
 
   async function weights(): Promise<Group[]> {
     const fields = (await readFields(layer.id)).filter(({ numeric }) => numeric);
-    const item = (text: string, field: string | null) => ({
+    const { weight } = heatmap;
+    const known = typeof weight === 'object' ? weight?.field : null;
+    const item = (text: string, next: Weight | null, checked: boolean) => ({
       text,
-      checked: field === heatmap.field,
-      run: () => setHeatField(layer.id, field),
+      checked,
+      run: () => setHeatWeight(layer.id, next),
     });
+    const area = item(m.heatmap_area(), 'area', weight === 'area');
     return [
-      { items: [item(m.heatmap_points(), null)] },
-      { items: fields.map(({ name }) => item(name, name)) },
+      { items: [item(words.all, null, !weight), ...(layer.kind === 'points' ? [] : [area])] },
+      { items: fields.map(({ name }) => item(name, { field: name }, name === known)) },
     ].filter(({ items }) => items.length > 0);
   }
 
@@ -78,7 +89,7 @@
     read={weights}
     onerror={(code) => (error = describeFailure(code))}
   >
-    <span title={heatmap.field}>{heatmap.field ?? m.heatmap_points()}</span>
+    <span title={weightName(heatmap.weight)}>{weightName(heatmap.weight) ?? words.all}</span>
   </MenuField>
   {#if error || layer.weighing?.found === false}
     <p class="error">{error ?? m.category_lost()}</p>
@@ -128,14 +139,14 @@
     {m.palette_reverse()}
   </label>
 </section>
-<section class="dots" aria-label={m.layer_points()}>
+<section class="show" aria-label={words.show}>
   <label>
     <input
       type="checkbox"
-      checked={spreading.dots}
-      onchange={({ currentTarget }) => set({ dots: currentTarget.checked })}
+      checked={spreading.shown}
+      onchange={({ currentTarget }) => set({ shown: currentTarget.checked })}
     />
-    {m.heatmap_dots()}
+    {words.show}
   </label>
 </section>
 
@@ -148,7 +159,7 @@
     font: 400 var(--texte-legende) var(--police-texte);
   }
 
-  .dots {
+  .show {
     padding: 12px 0 0;
     border-top: 1px solid var(--couleur-filet);
   }

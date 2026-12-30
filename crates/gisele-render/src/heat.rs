@@ -43,8 +43,8 @@ pub struct Heat {
     pub intensity: f32,
     /// Dégradé, à intervalles réguliers.
     pub ramp: Arc<Vec<[u8; 3]>>,
-    /// Les points restent visibles, par-dessus.
-    pub dots: bool,
+    /// Les entités restent visibles, par-dessus.
+    pub shown: bool,
 }
 
 impl PartialEq for Heat {
@@ -52,8 +52,8 @@ impl PartialEq for Heat {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.density, &other.density)
             && self.ramp == other.ramp
-            && (self.radius, self.intensity, self.dots)
-                == (other.radius, other.intensity, other.dots)
+            && (self.radius, self.intensity, self.shown)
+                == (other.radius, other.intensity, other.shown)
     }
 }
 

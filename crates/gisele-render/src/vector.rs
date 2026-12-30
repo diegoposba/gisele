@@ -1012,8 +1012,8 @@ impl VectorLayers {
                     // Les cercles remplacent les points.
                     shown.retain(|shown| is_seen(shown.kind, &layer.style));
                 }
-                if layer.heat.as_ref().is_some_and(|heat| !heat.dots) {
-                    shown.retain(|shown| shown.kind != Shape::Points);
+                if layer.heat.as_ref().is_some_and(|heat| !heat.shown) {
+                    shown.clear();
                 }
                 let sizes = layer.sizes.as_ref();
                 let circles = sizes.and_then(|sizes| Some((sizes.circles.area?, sizes.largest)));

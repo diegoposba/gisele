@@ -437,7 +437,7 @@ impl LayerInfo {
             (self.size, self.sizing, self.arranged) = (None, None, None);
             self.leave(Look::Size);
         }
-        let field = self.heatmap.as_ref().and_then(|map| map.field.as_deref());
+        let field = self.heatmap.as_ref().and_then(Heatmap::field);
         if field.is_some_and(|field| !stays(field)) {
             (self.heatmap, self.weighing, self.melted) = (None, None, None);
             self.leave(Look::Heatmap);

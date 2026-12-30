@@ -1381,7 +1381,7 @@ fn heat(points: &[[f64; 2]], radius: f32) -> Heat {
         radius,
         intensity: 1.0,
         ramp: Arc::new(vec![[0, 0, 255], [255, 0, 0]]),
-        dots: false,
+        shown: false,
     }
 }
 
@@ -1432,7 +1432,7 @@ fn heat_shows_where_points_gather() {
 
     // Une plus forte intensité, et les points par-dessus.
     if let Some(heat) = &mut gpu.layers[0].heat {
-        (heat.intensity, heat.dots) = (4.0, true);
+        (heat.intensity, heat.shown) = (4.0, true);
     }
     let image = draw(&mut gpu);
     assert!(image.is(331, 160, RED), "{:?}", image.at(331, 160));
@@ -1454,6 +1454,33 @@ fn a_faded_heat_lets_the_map_through() {
     let [full, half, none] = [100, 50, 0].map(&mut at);
     assert_eq!(none, BACKGROUND);
     assert!(full[1] < half[1] && half[1] < none[1], "{full:?} {half:?}");
+}
+
+/// Une densité remplace aussi des polygones, sauf si l'on demande à les voir.
+#[test]
+fn heat_replaces_polygons_unless_they_are_shown() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    let mut data = VectorData {
+        polygons: vec![vec![ring(-2.0, -2.0, 2.0, 2.0)]],
+        ..VectorData::default()
+    };
+    data.close_feature();
+    gpu.add_layer(&data, RED);
+    gpu.layers[0].style.fill_opacity = 100;
+    gpu.layers[0].heat = Some(heat(&[[0.0, 0.0]], 40.0));
+    let camera = above(0.0, 0.0, 6.0);
+    // Un degré mesure 45,5 pixels : le bord du carré est à 91 du centre, bien après la tache.
+    let (center, side) = ([240, 160], [310, 160]);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    let spot = image.at(center[0], center[1]);
+    // Le fond se devine sous la tache.
+    assert!(spot[0] > 240 && spot[1] < 100, "{spot:?}");
+    assert!(image.is(side[0], side[1], BACKGROUND));
+    if let Some(heat) = &mut gpu.layers[0].heat {
+        heat.shown = true;
+    }
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!([center, side].iter().all(|[x, y]| image.is(*x, *y, RED)));
 }
 
 /// En 3D, une tache s'écrase au loin : sa couleur reste la même.

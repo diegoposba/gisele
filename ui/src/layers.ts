@@ -58,7 +58,7 @@ export type Layer = {
   /** Valeurs dont dépendent les tailles. `null` : elles se calculent. */
   sizing: Sizing | null;
   heatmap: Heatmap | null;
-  /** Ce que compte chacun de ses points. `null` : cela se calcule. */
+  /** Ce que compte chacune de ses entités. `null` : cela se calcule. */
   weighing: Weighing | null;
   /** Sa légende est dépliée. */
   open: boolean;

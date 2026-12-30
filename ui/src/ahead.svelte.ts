@@ -15,8 +15,10 @@ export class Ahead {
     // Rust a changé autre chose : l'annulation, un autre champ, une autre palette.
     $effect(() => {
       const legend = legendOf(this.#layer(), look);
-      const fields = legend && ('axes' in legend ? JSON.stringify(legend.axes) : legend.field);
-      void [this.#layer().edition, fields, legend?.palette, legend?.reversed];
+      // Une densité n'a pas de lignes.
+      if (!legend || 'spreading' in legend) return;
+      const fields = 'axes' in legend ? JSON.stringify(legend.axes) : legend.field;
+      void [this.#layer().edition, fields, legend.palette, legend.reversed];
       this.#entries = {};
     });
   }

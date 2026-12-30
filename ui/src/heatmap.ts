@@ -1,4 +1,5 @@
-// Heatmap d'une couche de points : une tache par point, qui s'ajoutent. Rust compte la densité.
+// Heatmap d'une couche : une tache par point, ou au centre de chaque polygone. Elles s'ajoutent, et
+// Rust compte la densité.
 import { invoke } from '@tauri-apps/api/core';
 import source from '../../design/palettes.json';
 import { ramps } from './choropleth';
@@ -14,14 +15,16 @@ export type Spreading = {
   metric: boolean;
   /** À 1, seul l'endroit le plus dense prend la dernière couleur. */
   intensity: number;
-  /** Les points restent visibles, par-dessus. */
-  dots: boolean;
+  /** Les entités restent visibles, par-dessus. */
+  shown: boolean;
 };
+
+/** Ce que compte une entité : sa surface, ou un champ. `null` : un. */
+export type Weight = 'area' | { field: string };
 
 /** Mêmes champs que `Brief`, dans src-tauri/src/heat.rs. */
 export type Heatmap = LegendStyle & {
-  /** Ce que compte chaque point. `null` : un. */
-  field: string | null;
+  weight: Weight | null;
   spreading: Spreading;
 };
 
@@ -58,6 +61,11 @@ export function heatColors({ palette, reversed }: Pick<LegendStyle, 'palette' | 
   return reversed ? colors.toReversed() : colors;
 }
 
+/** Ce que l'on compte, en un mot. `null` : les entités. */
+export function weightName(weight: Weight | null): string | null {
+  return weight === 'area' ? m.heatmap_area() : (weight?.field ?? null);
+}
+
 /** Ce rayon dans l'autre unité, là où se trouve la carte : rien ne bouge à l'écran. */
 export async function otherUnit({ radius, metric }: Spreading): Promise<Partial<Spreading>> {
   const { metersPerPixel } = await invoke<RenderStats>('render_stats');
@@ -67,8 +75,8 @@ export async function otherUnit({ radius, metric }: Spreading): Promise<Partial<
   return { radius: Math.min(max, Math.max(min, value)), metric: !metric };
 }
 
-export function setHeatField(id: number, field: string | null) {
-  void invoke('set_heat_field', { id, field });
+export function setHeatWeight(id: number, weight: Weight | null) {
+  void invoke('set_heat_weight', { id, weight });
 }
 
 export function setSpreading(id: number, spreading: Spreading) {

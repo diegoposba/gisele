@@ -42,10 +42,10 @@
   let open = $state<ColorKey | null>(null);
   const looks = $derived(looksFor(layer.kind));
   // Sans champ choisi, il n'y a pas encore de contours à accorder. Une taille a ses propres sections.
-  // Une densité ne garde que les points, si elle les montre.
+  // Une densité remplace ses entités, sauf si elle les montre.
   const sections = $derived.by(() => {
     if (!legend) return sectionsFor(layer.kind);
-    if ('spreading' in legend) return legend.spreading.dots ? sectionsFor(layer.kind) : [];
+    if ('spreading' in legend) return legend.spreading.shown ? sectionsFor(layer.kind) : [];
     return layer.look === 'size' ? [] : sharedSections(layer.kind);
   });
 

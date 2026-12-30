@@ -5,7 +5,7 @@ import { axisName, type Bivariate } from './bivariate';
 import type { Categories } from './categories';
 import { ends, measureName, type Choropleth } from './choropleth';
 import { shaded, type Rgb } from './color';
-import { heatColors, type Heatmap } from './heatmap';
+import { heatColors, weightName, type Heatmap } from './heatmap';
 import type { Layer } from './layers';
 import { m } from './paraglide/messages.js';
 import { markOf, signsOf, type Size } from './size';
@@ -52,17 +52,15 @@ export type Line = {
 
 /** Types de représentation d'une couche. Sans `look` : prévu, pas encore fait (docs/M3.md). */
 export function looksFor(kind: Layer['kind']): { text: string; look?: Look }[] {
+  const flat = kind === 'polygons' || kind === 'mixed';
   return [
     { text: m.look_simple(), look: 'simple' },
     { text: m.look_categories(), look: 'categories' },
     { text: m.look_choropleth(), look: 'choropleth' },
-    ...(kind === 'polygons' || kind === 'mixed'
-      ? [{ text: m.look_bivariate(), look: 'bivariate' as const }]
-      : []),
+    ...(flat ? [{ text: m.look_bivariate(), look: 'bivariate' as const }] : []),
     { text: m.look_size(), look: 'size' },
-    ...(kind === 'points'
-      ? [{ text: m.look_heatmap(), look: 'heatmap' as const }, { text: m.look_h3() }]
-      : []),
+    ...(flat || kind === 'points' ? [{ text: m.look_heatmap(), look: 'heatmap' as const }] : []),
+    ...(kind === 'points' ? [{ text: m.look_h3() }] : []),
   ];
 }
 
@@ -104,7 +102,7 @@ export function drawnAs(layer: Layer, legend: LegendStyle) {
 /** Son titre, tant que l'utilisateur n'en écrit pas un autre. */
 export function usualTitle(legend: AnyLegend): string {
   if ('axes' in legend) return legend.axes.map(axisName).join(' × ');
-  if ('spreading' in legend) return legend.field ?? m.heatmap_title();
+  if ('spreading' in legend) return weightName(legend.weight) ?? m.heatmap_title();
   return 'first' in legend ? legend.field : measureName(legend);
 }
 

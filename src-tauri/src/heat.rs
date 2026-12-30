@@ -1,5 +1,5 @@
-//! Densité des points : chacun s'étale en une tache, et les taches s'ajoutent. Un point compte pour
-//! un, ou pour la valeur d'un champ.
+//! Densité des points, et des polygones par leur centre : chacun s'étale en une tache, et les taches
+//! s'ajoutent. Il compte pour un, pour sa surface, ou pour la valeur d'un champ.
 //!
 //! L'endroit le plus dense de toute la couche prend la couleur la plus forte : se déplacer ne change
 //! aucune couleur. Un filtre, si : il ne reste que ce qu'il garde.
@@ -7,6 +7,8 @@
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Weak};
 
+use gisele_core::area::areas;
+use gisele_core::center::centers;
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::density::Density;
 use gisele_core::layer::{Position, Shape, VectorData};
@@ -35,8 +37,8 @@ pub struct Spreading {
     /// À 1, seul l'endroit le plus dense prend la dernière couleur. Au-delà, les autres s'en
     /// rapprochent d'autant.
     intensity: f32,
-    /// Les points restent visibles, par-dessus.
-    dots: bool,
+    /// Ses entités restent visibles, par-dessus.
+    shown: bool,
 }
 
 impl Default for Spreading {
@@ -45,7 +47,7 @@ impl Default for Spreading {
             radius: 25.0,
             metric: false,
             intensity: 1.0,
-            dots: false,
+            shown: false,
         }
     }
 }
@@ -64,12 +66,20 @@ impl Spreading {
     }
 }
 
+/// Ce que compte une entité, au lieu d'un.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Weight {
+    Area,
+    Field(String),
+}
+
 /// Réglages gardés par la couche, même quand elle est représentée autrement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Heatmap {
-    /// Ce que compte chaque point. `None` : un.
+    /// `None` : chaque entité compte pour un.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<String>,
+    weight: Option<Weight>,
     spreading: Spreading,
     #[serde(flatten)]
     pub legend: Legend,
@@ -80,7 +90,7 @@ pub fn brief<S: Serializer>(map: &Option<Heatmap>, serializer: S) -> Result<S::O
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Brief<'a> {
-        field: Option<&'a str>,
+        weight: Option<&'a Weight>,
         spreading: Spreading,
         title: Option<&'a str>,
         palette: &'a str,
@@ -90,7 +100,7 @@ pub fn brief<S: Serializer>(map: &Option<Heatmap>, serializer: S) -> Result<S::O
         outline: [u8; 3],
     }
     let brief = map.as_ref().map(|map| Brief {
-        field: map.field.as_deref(),
+        weight: map.weight.as_ref(),
         spreading: map.spreading,
         title: map.legend.title.as_deref(),
         palette: &map.legend.palette,
@@ -105,7 +115,7 @@ pub fn brief<S: Serializer>(map: &Option<Heatmap>, serializer: S) -> Result<S::O
 impl Heatmap {
     pub fn new(layer: &LayerInfo) -> Self {
         Self {
-            field: None,
+            weight: None,
             spreading: Spreading::default(),
             legend: Legend::new(first_heat(), layer.kind, &layer.style),
         }
@@ -114,18 +124,18 @@ impl Heatmap {
     /// Écarte ce qui n'a pas de sens, dans un projet retouché.
     pub fn settled(self) -> Self {
         Self {
-            field: self.field,
+            weight: self.weight,
             spreading: self.spreading.settled(),
             legend: self.legend.settled(),
         }
     }
 
-    fn measure(&self) -> Option<Measure> {
-        let field = self.field.clone()?;
-        Some(Measure {
-            field,
-            divisor: None,
-        })
+    /// Champ dont elle dépend.
+    pub fn field(&self) -> Option<&str> {
+        match &self.weight {
+            Some(Weight::Field(field)) => Some(field),
+            _ => None,
+        }
     }
 }
 
@@ -136,9 +146,29 @@ pub struct Weighing {
     attributes: Weak<Attributes>,
     data: Weak<VectorData>,
     crs: u16,
-    field: Option<String>,
-    /// `None` : un chacune. Ou le champ qui n'existe pas, ou plus.
-    numbers: Result<Option<Arc<Numbers>>, String>,
+    weight: Option<Weight>,
+    /// Ou le champ qui n'existe pas, ou plus.
+    values: Result<Values, String>,
+    /// Où compter chaque entité qui n'a pas de points. Vide : elles en ont toutes.
+    centers: Vec<Option<Position>>,
+}
+
+#[derive(Debug)]
+enum Values {
+    /// Un pour toutes.
+    One,
+    Areas(Vec<f64>),
+    Numbers(Arc<Numbers>),
+}
+
+impl Values {
+    fn list(&self) -> Option<&[f64]> {
+        match self {
+            Self::One => None,
+            Self::Areas(areas) => Some(areas),
+            Self::Numbers(numbers) => Some(&numbers.values),
+        }
+    }
 }
 
 impl Serialize for Weighing {
@@ -147,7 +177,7 @@ impl Serialize for Weighing {
         struct Brief {
             found: bool,
         }
-        let found = self.numbers.is_ok();
+        let found = self.values.is_ok();
         Brief { found }.serialize(serializer)
     }
 }
@@ -155,28 +185,31 @@ impl Serialize for Weighing {
 impl Weighing {
     /// Champ qui n'existe pas, ou plus.
     pub fn lost(&self) -> Option<&str> {
-        self.numbers.as_ref().err().map(String::as_str)
+        self.values.as_ref().err().map(String::as_str)
     }
 
     fn answers(&self, map: &Heatmap, facts: Facts) -> bool {
         let same = self.attributes.as_ptr() == Arc::as_ptr(facts.attributes);
-        (same || self.field.is_none())
+        (same || map.field().is_none())
             && self.data.as_ptr() == Arc::as_ptr(facts.data)
             && self.crs == facts.crs
-            && self.field == map.field
+            && self.weight == map.weight
     }
 
-    /// Points des entités gardées, et ce que compte chacun. Une entité faite de plusieurs points
-    /// partage sa valeur entre eux.
+    /// Points des entités gardées, ou centre de leur plus grand polygone, et ce que compte chacun.
+    /// Une entité faite de plusieurs points partage sa valeur entre eux.
     fn points(&self, data: &VectorData, kept: Option<&[u32]>) -> Vec<(Position, f64)> {
-        let values = self.numbers.as_ref().ok().and_then(Option::as_ref);
+        let values = self.values.as_ref().ok().and_then(Values::list);
         let one = |feature: usize| {
             let own = data.parts(Shape::Points, feature);
-            let weight = values.map_or(1.0, |numbers| {
-                let value = numbers.values.get(feature).copied().unwrap_or(f64::NAN);
-                value / own.len() as f64
+            let weight = values.map_or(1.0, |values| {
+                let value = values.get(feature).copied().unwrap_or(f64::NAN);
+                value / own.len().max(1) as f64
             });
-            data.points[own].iter().map(move |point| (*point, weight))
+            let center = self.centers.get(feature).copied().flatten();
+            let center = center.filter(|_| own.is_empty());
+            let points = data.points[own].iter().copied().chain(center);
+            points.map(move |point| (point, weight))
         };
         match kept {
             Some(kept) => kept.iter().flat_map(|rank| one(*rank as usize)).collect(),
@@ -296,18 +329,18 @@ impl LayerInfo {
             radius: spreading.radius,
             intensity: spreading.intensity,
             ramp: Arc::new(heat(&map.legend.palette).colors(map.legend.reversed)),
-            dots: spreading.dots,
+            shown: spreading.shown,
         })
     }
 }
 
 impl LayerList {
-    /// `field` : ce que compte chaque point d'une couche. `None` : un.
-    pub fn set_heat_field(&mut self, id: u32, field: Option<String>) {
+    /// `weight` : ce que compte chaque entité d'une couche. `None` : un.
+    pub fn set_heat_weight(&mut self, id: u32, weight: Option<Weight>) {
         let rank = self.rank(id);
         if let Some(map) = rank.and_then(|rank| self.layers[rank].heatmap.as_mut()) {
             // Un titre écrit ne dirait plus vrai.
-            (map.field, map.legend.title) = (field, None);
+            (map.weight, map.legend.title) = (weight, None);
         }
     }
 
@@ -322,13 +355,29 @@ impl LayerList {
 impl Columns {
     /// Ce que compte chaque entité d'une couche. `facts` : voir [`Self::shadings`].
     pub fn weighing(&self, map: &Heatmap, facts: Facts) -> Result<Weighing, &'static str> {
-        let numbers = map.measure().map(|measure| self.numbers(facts, &measure));
+        let (data, crs) = (facts.data, Crs::from_code(facts.crs).ok_or("content")?);
+        let values = match &map.weight {
+            None => Ok(Values::One),
+            Some(Weight::Area) => Ok(Values::Areas(guard(|| Ok(areas(data, crs)))?)),
+            Some(Weight::Field(field)) => {
+                let measure = Measure {
+                    field: field.clone(),
+                    divisor: None,
+                };
+                self.numbers(facts, &measure)?.map(Values::Numbers)
+            }
+        };
         Ok(Weighing {
             attributes: Arc::downgrade(facts.attributes),
-            data: Arc::downgrade(facts.data),
+            data: Arc::downgrade(data),
             crs: facts.crs,
-            field: map.field.clone(),
-            numbers: numbers.transpose()?.transpose(),
+            weight: map.weight.clone(),
+            values,
+            centers: if data.polygons.is_empty() {
+                Vec::new()
+            } else {
+                guard(|| Ok(centers(data, crs)))?
+            },
         })
     }
 }
@@ -346,6 +395,10 @@ mod tests {
     use crate::project::Project;
 
     const LAYER: u32 = 0;
+
+    fn field(name: &str) -> Option<Weight> {
+        Some(Weight::Field(name.into()))
+    }
 
     /// Des points éloignés les uns des autres, avec ces valeurs, écrites en JSON.
     fn points(values: &[&str]) -> LayerList {
@@ -396,7 +449,7 @@ mod tests {
         assert_eq!(weights(&list), [1.0; 6]);
 
         // Sans valeur, négatifs ou nuls : ils ne comptent pas.
-        list.set_heat_field(LAYER, Some("pop".into()));
+        list.set_heat_weight(LAYER, field("pop"));
         assert_eq!(list.layers[0].paint(), Paint::Awaited);
         follow(&columns, &mut list);
         assert_eq!(weights(&list), [0.25, 1.0, 0.5]);
@@ -410,7 +463,7 @@ mod tests {
         follow(&columns, &mut list);
         assert_eq!(weights(&list), [0.5, 1.0]);
         list.clear_filters(LAYER);
-        list.set_heat_field(LAYER, None);
+        list.set_heat_weight(LAYER, None);
         follow(&columns, &mut list);
         assert_eq!(weights(&list), [1.0; 6]);
     }
@@ -427,9 +480,58 @@ mod tests {
         list.set_look(LAYER, Look::Heatmap);
         follow(&columns, &mut list);
         assert_eq!(weights(&list), [1.0; 4], "chaque point compte pour un");
-        list.set_heat_field(LAYER, Some("pop".into()));
+        list.set_heat_weight(LAYER, field("pop"));
         follow(&columns, &mut list);
         assert_eq!(weights(&list), [0.5, 0.5, 0.5, 1.0]);
+    }
+
+    /// Le plus grand de ses morceaux porte tout ce que compte un polygone.
+    #[test]
+    fn a_polygon_counts_at_its_center() {
+        let square = |west: f64, side: f64| {
+            let (east, south, north) = (west + side, -side / 2.0, side / 2.0);
+            format!(
+                "[[[{west},{south}],[{east},{south}],[{east},{north}],[{west},{north}],[{west},{south}]]]"
+            )
+        };
+        let feature = |pop: u32, parts: &[String]| {
+            let parts = parts.join(",");
+            format!(
+                r#"{{"type":"Feature","properties":{{"pop":{pop}}},"geometry":{{"type":"MultiPolygon","coordinates":[{parts}]}}}}"#
+            )
+        };
+        let written = [
+            feature(30, &[square(0.0, 1.0), square(3.0, 0.1)]),
+            feature(60, &[square(10.0, 2.0)]),
+        ];
+        let (columns, mut list) = (Columns::default(), placed(holding(&written)));
+        list.set_look(LAYER, Look::Heatmap);
+        follow(&columns, &mut list);
+        assert_eq!(weights(&list), [1.0; 2]);
+        // Leurs centres : 0,5 et 11 degrés est.
+        let density = painted(&list).density;
+        let [west, _] = density.area.unwrap().min;
+        let [east, _] = density.area.unwrap().max;
+        let gap = f64::from(east - west) / 32f64.exp2() * 360.0;
+        assert!((gap - 10.5).abs() < 1e-3, "{gap}");
+        list.set_heat_weight(LAYER, field("pop"));
+        follow(&columns, &mut list);
+        assert_eq!(weights(&list), [0.5, 1.0]);
+
+        // Sa surface compte en entier, petit morceau compris.
+        list.set_heat_weight(LAYER, Some(Weight::Area));
+        assert_eq!(list.layers[0].paint(), Paint::Awaited);
+        follow(&columns, &mut list);
+        let [small, large] = weights(&list)[..] else {
+            panic!()
+        };
+        assert!((small - 0.2525).abs() < 1e-3 && large == 1.0, "{small}");
+        // Elle ne dépend d'aucune colonne, et un projet la garde.
+        list.layers[0].forget_fields(|_| false);
+        assert_eq!(list.layers[0].look, Look::Heatmap);
+        let text = serde_json::to_string(&Project::content(&list)).unwrap();
+        let project: Project = serde_json::from_str(&text).unwrap();
+        assert_eq!(Project::content(&list), project);
     }
 
     #[test]
@@ -439,13 +541,13 @@ mod tests {
         follow(&columns, &mut list);
         let before = painted(&list);
         assert_eq!(
-            (before.radius, before.intensity, before.dots),
+            (before.radius, before.intensity, before.shown),
             (25.0, 1.0, false)
         );
         let start = Spreading {
             radius: 1e9,
             intensity: f32::NAN,
-            dots: true,
+            shown: true,
             ..spreading(&list)
         };
         list.set_spreading(LAYER, start);
@@ -455,7 +557,7 @@ mod tests {
         assert!(Arc::ptr_eq(&before.density, &after.density));
         // Hors des bornes, un réglage revient dedans.
         assert_eq!(
-            (after.radius, after.intensity, after.dots),
+            (after.radius, after.intensity, after.shown),
             (150.0, 1.0, true)
         );
         assert_eq!(after.ramp.len(), before.ramp.len());
@@ -485,7 +587,7 @@ mod tests {
     fn a_lost_field_shows_plain_points() {
         let (columns, mut list) = (Columns::default(), points(&["1"]));
         list.set_look(LAYER, Look::Heatmap);
-        list.set_heat_field(LAYER, Some("absent".into()));
+        list.set_heat_weight(LAYER, field("absent"));
         follow(&columns, &mut list);
         let layer = &mut list.layers[0];
         assert_eq!(layer.paint(), Paint::Plain);
@@ -508,7 +610,7 @@ mod tests {
             list.set_look(LAYER, Look::Heatmap);
         });
         history.record(&mut list, None, now, |list| {
-            list.set_heat_field(LAYER, Some("pop".into()));
+            list.set_heat_weight(LAYER, field("pop"));
             let metric = Spreading {
                 metric: true,
                 radius: 800.0,
