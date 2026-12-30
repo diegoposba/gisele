@@ -26,7 +26,7 @@ use gisele_render::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
-use crate::categories::Paint;
+use crate::legend::Paint;
 
 /// Identifie Gisèle auprès des serveurs, comme l'exige OpenStreetMap.
 const USER_AGENT: &str = concat!(

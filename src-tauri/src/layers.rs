@@ -24,11 +24,13 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use crate::categories::{self, Categories, Entry, Look, Sorting};
-use crate::filters::{self, Columns, Kept, Lost, Refusal, Sieve, behind, same_hidden};
+use crate::categories::{self, Categories, Sorting};
+use crate::choropleth::{self, Choropleth, Grading, Measure, Plan};
+use crate::filters::{self, Columns, Facts, Kept, Lost, Refusal, Sieve, behind};
 use crate::groups::LayerGroup;
 use crate::history::{History, Reach, Series};
 use crate::joins::{Basis, Join, Junction, Late};
+use crate::legend::{Entry, Look};
 use crate::map_view::{Basemap, MapView, Message};
 use crate::{project, session};
 
@@ -122,6 +124,11 @@ pub struct LayerInfo {
     /// Rang de ses entités parmi ses catégories. `None` : pas encore calculé.
     #[serde(serialize_with = "filters::write")]
     pub sorting: Option<Arc<Sorting>>,
+    #[serde(serialize_with = "choropleth::brief")]
+    pub choropleth: Option<Choropleth>,
+    /// Classe de ses entités. `None` : pas encore calculé.
+    #[serde(serialize_with = "filters::write")]
+    pub grading: Option<Arc<Grading>>,
     /// Sa légende est dépliée.
     pub open: bool,
     /// Entités de la table. `None` : toutes.
@@ -248,7 +255,8 @@ impl LayerInfo {
     /// Oublie ce que son fichier a donné. La carte doit alors la retirer.
     pub fn empty(&mut self) {
         self.features = 0;
-        (self.kept, self.shown, self.sorting) = (None, None, None);
+        (self.kept, self.shown) = (None, None);
+        (self.sorting, self.grading) = (None, None);
         self.data = Arc::default();
         self.own = Arc::default();
         self.attributes = self.own.clone();
@@ -523,10 +531,43 @@ impl Layers {
         Ok(())
     }
 
-    /// Change la couleur, le contour ou le nom d'une catégorie, ou la cache.
-    pub fn set_category(&self, app: &AppHandle, id: u32, rank: Option<u32>, entry: Entry) {
-        let series = Some(Series::Category(id, rank));
-        self.act(app, series, |list| list.set_category(id, rank, entry));
+    /// Représente une couche d'après un nombre.
+    pub fn measure(&self, app: &AppHandle, id: u32, by: Measure) -> Result<(), &'static str> {
+        let layer = self.layer(id).ok_or("content")?;
+        self.grade(app, id, self.columns.measured(&layer, by)?);
+        Ok(())
+    }
+
+    /// Change la méthode d'une choroplèthe, ou ses réglages.
+    pub fn plan(&self, app: &AppHandle, id: u32, plan: Plan) -> Result<(), &'static str> {
+        let layer = self.layer(id).ok_or("content")?;
+        self.grade(app, id, self.columns.planned(&layer, plan)?);
+        Ok(())
+    }
+
+    fn grade(&self, app: &AppHandle, id: u32, (choropleth, grading): (Choropleth, Grading)) {
+        let grading = Arc::new(grading);
+        self.act(app, None, |list| {
+            if let Some(rank) = list.rank(id) {
+                let layer = &mut list.layers[rank];
+                (layer.look, layer.choropleth) = (Look::Choropleth, Some(choropleth));
+                layer.graded_by(&grading);
+            }
+        });
+        follow(app.clone());
+    }
+
+    /// Déplace les limites d'une choroplèthe.
+    pub fn set_limits(&self, app: &AppHandle, id: u32, limits: Vec<f64>) {
+        let series = Some(Series::Limits(id));
+        self.act(app, series, |list| list.set_limits(id, limits));
+        follow(app.clone());
+    }
+
+    /// Change la couleur, le contour ou le nom d'une ligne de la légende, ou la cache.
+    pub fn set_entry(&self, app: &AppHandle, id: u32, rank: Option<u32>, entry: Entry) {
+        let series = Some(Series::Entry(id, rank));
+        self.act(app, series, |list| list.set_entry(id, rank, entry));
         follow(app.clone());
     }
 
@@ -545,6 +586,7 @@ impl Layers {
 
     pub fn set_palette(&self, app: &AppHandle, id: u32, palette: String, reversed: bool) {
         self.act(app, None, |list| list.set_palette(id, palette, reversed));
+        follow(app.clone());
     }
 
     /// Ajoute une couche à un groupe.
@@ -890,8 +932,8 @@ fn follow(app: AppHandle) {
                     join(job, &list, layer);
                     continue;
                 }
-                Some(Late::Sorting(layer)) => {
-                    sort(job, layer);
+                Some(Late::Shading(layer)) => {
+                    shade(job, layer);
                     continue;
                 }
                 Some(Late::Sieve(layer)) => layer,
@@ -903,7 +945,7 @@ fn follow(app: AppHandle) {
                     let layers = list.layers.iter_mut();
                     for layer in layers.filter(|l| same_choice(l, layer)) {
                         layer.sieve = behind(&layer.shown).clone();
-                        layer.show_categories();
+                        layer.show_all();
                         let shown = layer.shown.as_ref();
                         let shown = shown.map(|kept| kept.moved(&layer.attributes, None));
                         layer.shown = shown.map(Arc::new);
@@ -936,29 +978,29 @@ fn join(job: &Job, list: &LayerList, model: &LayerInfo) {
     warn(job, &model.name, lost);
 }
 
-/// Range les entités d'une couche dans ses catégories.
-fn sort(job: &Job, model: &LayerInfo) {
-    let Some(categories) = model.shown_categories() else {
+/// Range les entités d'une couche dans ses catégories ou ses classes.
+fn shade(job: &Job, model: &LayerInfo) {
+    let shading = job.layers.columns.shading(model, model.facts());
+    let shading = shading.unwrap_or_else(|code| {
+        job.report(model.name.clone(), code);
+        None
+    });
+    // Un fichier illisible : la couche garde un seul aspect, sans tout recommencer sans fin.
+    let Some(shading) = shading else {
+        job.change(|list| {
+            for layer in list.layers.iter_mut().filter(|l| l.is_unshaded()) {
+                layer.look = Look::Simple;
+            }
+        });
         return;
     };
-    let (attributes, features) = (&model.attributes, model.data.features);
-    let sorting = job.layers.columns.sorting(categories, attributes, features);
-    let lost = match &sorting {
-        Ok(sorting) => (!sorting.is_found()).then_some("category_column"),
-        Err(code) => Some(*code),
-    };
-    warn(
-        job,
-        &model.name,
-        lost.map(|code| (categories.field.clone(), code))
-            .into_iter()
-            .collect(),
-    );
-    let sorting = sorting.unwrap_or_else(|_| Sorting::new(categories, attributes, None));
-    let sorting = Arc::new(sorting);
+    let lost = shading
+        .lost()
+        .map(|field| (field.to_owned(), "category_column"));
+    warn(job, &model.name, lost.into_iter().collect());
     job.change(|list| {
         for layer in &mut list.layers {
-            layer.sorted_by(&sorting);
+            layer.shaded_by(&shading);
         }
     });
 }
@@ -977,7 +1019,7 @@ fn same_choice(a: &LayerInfo, b: &LayerInfo) -> bool {
 
 /// Elles montrent aussi les mêmes sur la carte.
 fn same_drawing(a: &LayerInfo, b: &LayerInfo) -> bool {
-    same_choice(a, b) && same_hidden(&a.hidden(), &b.hidden())
+    same_choice(a, b) && a.crs == b.crs && a.hidden() == b.hidden()
 }
 
 /// Choisit les entités d'une couche d'après ses filtres, puis la redessine.
@@ -999,9 +1041,8 @@ fn sift(job: &Job, model: &LayerInfo) -> Result<(), &'static str> {
             return Ok(());
         }
     }
-    let features = model.data.features;
     let columns = &job.layers.columns;
-    let shown = columns.hide(&model.attributes, features, &kept, model.hidden())?;
+    let shown = columns.hide(model.facts(), &kept, model.hidden())?;
     if filters::features(&shown) == filters::features(&model.shown) {
         // Un tableau a changé, mais pas ce que la carte montre.
         job.change(|list| {
@@ -1082,6 +1123,8 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             look: Look::default(),
             categories: None,
             sorting: None,
+            choropleth: None,
+            grading: None,
             open: true,
             kept: None,
             shown: None,
@@ -1273,17 +1316,16 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
         let kept = columns.sift(&attributes, features, sieve, &mut lost)?;
         let crs = Crs::from_code(code).ok_or("content")?;
         // Sans attendre une seconde lecture, la carte montre d'emblée les bonnes couleurs.
-        let sorting = match next.shown_categories() {
-            Some(categories) => Some(columns.sorting(categories, &attributes, features)?),
-            None => None,
+        let facts = Facts {
+            attributes: &attributes,
+            data: &content.data,
+            crs: code,
         };
-        if sorting.as_ref().is_some_and(|sorting| !sorting.is_found()) {
-            let field = next.shown_categories().map(|c| c.field.clone());
-            lost.push((field.unwrap_or_default(), "category_column"));
-        }
-        let sorting = sorting.map(Arc::new);
+        let shading = columns.shading(next, facts)?;
+        let missing = shading.as_ref().and_then(|shading| shading.lost());
+        lost.extend(missing.map(|field| (field.to_owned(), "category_column")));
         let hidden = next.hidden();
-        let shown = columns.hide(&attributes, features, &kept, hidden.clone())?;
+        let shown = columns.hide(facts, &kept, hidden.clone())?;
         let mesh = prepare(
             &content.data,
             filters::features(&shown),
@@ -1294,7 +1336,7 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
             let mut layers: Vec<_> = (list.layers.iter_mut())
                 .filter(|l| concerned(l) && content.crs(l) == code)
                 .filter(|l| l.sieve == *sieve && l.joins == next.joins)
-                .filter(|l| same_hidden(&l.hidden(), &hidden))
+                .filter(|l| l.hidden() == hidden)
                 .collect();
             // D'abord celles que la carte montre déjà : elle ne fait que les replacer.
             layers.sort_by_key(|layer| !layer.is_drawn());
@@ -1313,9 +1355,9 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
                 layer.attributes = attributes.clone();
                 layer.basis = basis.clone();
                 layer.kept = kept.clone();
-                layer.sorting = None;
-                if let Some(sorting) = &sorting {
-                    layer.sorted_by(sorting);
+                (layer.sorting, layer.grading) = (None, None);
+                if let Some(shading) = &shading {
+                    layer.shaded_by(shading);
                 }
                 layer.drawn_from(&mesh, shown.clone());
             }
@@ -1420,6 +1462,8 @@ pub mod tests {
             look: Look::default(),
             categories: None,
             sorting: None,
+            choropleth: None,
+            grading: None,
             open: true,
             kept: None,
             shown: None,
@@ -1597,7 +1641,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

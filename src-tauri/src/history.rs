@@ -21,8 +21,10 @@ pub enum Series {
     /// Curseur ou couleur d'une couche, tant que la main bouge.
     Opacity(u32),
     Style(u32),
-    /// Une catégorie, d'après son rang.
-    Category(u32, Option<u32>),
+    /// Une ligne de la légende, d'après son rang.
+    Entry(u32, Option<u32>),
+    /// Limites d'une choroplèthe.
+    Limits(u32),
     /// Valeurs cochées l'une après l'autre dans un filtre.
     Filter(u32),
     /// Fichiers ouverts ensemble : numéro du travail qui les lit.
@@ -55,6 +57,7 @@ fn light(list: &LayerList) -> LayerList {
         kept: None,
         shown: None,
         sorting: None,
+        grading: None,
         ..layer.clone()
     });
     LayerList {
@@ -145,6 +148,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         joins: then.joins,
         look: then.look,
         categories: then.categories,
+        choropleth: then.choropleth,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

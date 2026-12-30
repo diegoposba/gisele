@@ -13,11 +13,13 @@ use gisele_core::style::LayerStyle;
 use gisele_io::{CsvSettings, Filter};
 use serde::{Deserialize, Serialize};
 
-use crate::categories::{Categories, Look};
+use crate::categories::Categories;
+use crate::choropleth::Choropleth;
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
 use crate::joins::{Basis, Junction};
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
+use crate::legend::Look;
 use crate::map_view::Basemap;
 
 pub const EXTENSION: &str = "gisele";
@@ -81,6 +83,8 @@ struct SavedLayer {
     look: Look,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     categories: Option<Categories>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choropleth: Option<Choropleth>,
     /// Sa légende est repliée.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     folded: bool,
@@ -180,6 +184,7 @@ impl Project {
                 .collect(),
             look: layer.look,
             categories: layer.categories.clone(),
+            choropleth: layer.choropleth.clone(),
             folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
@@ -282,6 +287,8 @@ impl Project {
                 look: layer.look,
                 categories: layer.categories.map(Categories::settled),
                 sorting: None,
+                choropleth: layer.choropleth.map(Choropleth::settled),
+                grading: None,
                 open: !layer.folded,
                 kept: None,
                 shown: None,
