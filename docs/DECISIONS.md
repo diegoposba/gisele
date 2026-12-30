@@ -439,3 +439,21 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Palettes** : cinq grilles de neuf couleurs dans `design/palettes.json`. Écart CIEDE2000 minimal entre deux couleurs quelconques, daltonismes compris : Ocre et ardoise 13,6, Brique et lagon 12,8, Corail et bleu 11,7, Or et marine 9,1, Grenat et sapin 9,0 ; avec le gris de « Sans valeur », 7,3 au moins.
 - **Vérification** : sur 240 régions d'Europe, les mêmes effectifs par case que R (`classInt`), en 3 × 3 et en 2 × 2, pour les quantiles, Jenks et les intervalles égaux. R n'a servi qu'à obtenir ces valeurs.
 - **Mesures**, sur 690 890 parcelles, en refaisant les mêmes calculs hors de l'application : deux champs en 0,25 s environ, 0,7 s de plus la première fois si l'on divise par la surface, puis 5 ms pour ranger les entités quand une limite bouge. Toutes hachurées, elles se dessinent en 11 ms au plus en Full HD, sur une puce graphique intégrée : pas d'écart mesurable avec des couleurs unies.
+
+## D036. Taille : symboles proportionnels (premier temps, à valider par Diego)
+- **Contexte** : montrer un nombre par la taille, sur des points, des lignes et des polygones. Diego a choisi un calcul proportionnel, sans classes ni taille minimale ; les cercles seuls au départ, les polygones en option ; et une légende en cercles emboîtés. L'étape se fait en deux temps : une couleur unie, puis la couleur d'après un second champ.
+- **Décision, pour les tailles** (`src-tauri/src/size.rs`) :
+  - La **surface** du cercle suit la valeur : son diamètre suit la racine carrée. Pour une ligne, c'est l'épaisseur. Le contour est compris dans la taille.
+  - Chaque entité a une part de la plus grande taille, qui correspond à la plus grande valeur de la couche. Changer la plus grande taille n'envoie qu'un nombre à la carte graphique, et filtrer ne change rien.
+  - Une valeur négative grossit de la même façon, à la même échelle, dans une seconde couleur. Zéro ne dessine rien.
+  - « Sans valeur » : un cercle de 6 pixels ou un trait de 1 pixel, gris. Son œil, comme celui des valeurs négatives, ne cache que les cercles : la table et les polygones gardent ces entités.
+- **Centres** (`crates/gisele-core/src/center.rs`) : au centre de gravité du plus grand morceau, ou à un point sûrement à l'intérieur si ce centre tombe dehors. Une entité faite de plusieurs points a un seul cercle, sur celui du milieu, pour ne pas compter sa valeur plusieurs fois.
+- **Ordre du dessin** (`crates/gisele-core/src/circles.rs`) : du plus grand au plus petit, pour qu'aucun petit ne disparaisse. Un clic choisit le plus petit sous la souris.
+- **Vitesse** : trier toute la couche empêchait de la dessiner par morceaux, et une image demandait 250 à 440 ms vue de loin. Gisèle prépare donc d'avance, par niveaux de zoom, des listes sans les cercles que huit autres recouvrent déjà : ils ne se verraient pas.
+- **Moteur** : une taille par entité, à côté de son rang de teinte (D033). Aucune dépendance ajoutée.
+- **Vérification** : un projet de trois couches (240 régions d'Europe, des lignes, des points avec des valeurs négatives, nulles et absentes) ouvert avec le code de l'application, puis dessiné dans une image. L'application elle-même reste à essayer par Diego.
+- **Mesures**, sur 690 890 parcelles, cercles de 60 pixels, en Full HD sur une puce graphique intégrée : centres en 50 à 70 ms ; préparation en 0,4 s environ, 1 s au pire ; une image en 15 à 20 ms vue d'ensemble, 5 à 10 ms de près, 72 ms au pire.
+- **Limites** :
+  - De très grands cercles (150 pixels) sur une très grosse couche vue de loin restent moins fluides.
+  - Très pâles (moins de 44 % d'opacité), les cercles laissent deviner ceux du dessous : tous se dessinent alors. Sur la même couche, une image vue de loin peut demander 0,1 à 0,3 s si les valeurs se ressemblent.
+  - Une entité choisie se montre toujours, à 8 pixels au moins, même si son cercle est plus petit.
