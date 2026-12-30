@@ -512,3 +512,24 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une grande parcelle compte en entier dans l'hexagone de son centre.
   - D'un bout à l'autre du monde, la surface des hexagones varie du simple au double.
   - En Lambert 93, une couche mondiale se déforme loin de la France, comme toute autre couche.
+
+## D039. Étiquettes : le texte d'un champ sur la carte (premier temps, à valider par Diego, 2026-12-31)
+- **Contexte** : écrire un champ sur la carte, quelle que soit la représentation. Diego a choisi l'onglet à part, l'aspect de départ, et la place du texte : là où il y a de la place autour d'un point, et le droit de dépasser d'un polygone.
+- **Bibliothèque** : `cosmic-text` 0.19, écrite en Rust, MIT ou Apache-2.0. Elle met le texte en forme, accents et écritures non latines compris, et cherche les polices de l'ordinateur. Le dessin et le placement sont ceux de Gisèle.
+  - Elle amène `ttf-parser`, que son auteur ne maintient plus (RUSTSEC-2026-0192). Ce n'est pas une faille, et ce code n'a rien d'`unsafe`, mais `cargo deny` le refuse : à trancher avec Diego avant la demande de fusion.
+- **Polices** : Bricolage Grotesque en sept graisses, Young Serif et B612 Mono sont livrées avec Gisèle (licence OFL). Celles de l'ordinateur suivent dans la liste. Un projet ne retient que le nom : si la police manque, Bricolage la remplace, un message le dit une fois, et le choix d'origine reste dans le projet.
+- **Lettres** (`letters.rs`) : chacune est dessinée une fois, comme une carte des distances à son contour. Elle reste nette à toutes les tailles, et son contour ne coûte rien.
+  - Une police variable fait ses lettres avec des formes qui se recouvrent. Leurs bords cachés ne comptent pas pour la distance, mais comptent pour savoir où est l'intérieur : les oublier mettait un trait en travers de certains « a ».
+  - Un texte sombre est épaissi de 0,12 px, sans quoi il paraît plus maigre qu'un texte clair.
+- **Placement** (`naming.rs`) : les noms sont choisis à part, dix fois par seconde au plus ; entre-temps ils suivent la carte à chaque image.
+  - La couche du dessus passe d'abord, puis les plus grands polygones, puis l'ordre du fichier pour les points.
+  - Un texte ne recouvre jamais un autre texte, et évite les points nommés quand il le peut. Il garde son côté tant qu'il le peut, et ceux qui se lisent déjà passent avant les nouveaux quand on se déplace : rien ne clignote. Un nom paraît ou disparaît en 150 ms.
+  - La zone étudiée dépasse l'écran de 160 px : un nom est déjà là quand son lieu entre dans l'image.
+- **Texte** : tel qu'il est dans le fichier, sur une ligne, coupé à 120 signes. Une valeur vide n'a pas d'étiquette. Les nombres, « oui » et « non » s'écrivent dans la langue de l'interface, comme dans la table.
+- **Accord avec le reste** : une entité filtrée, ou d'une classe cachée, n'a pas d'étiquette. Une couche cachée non plus. L'opacité de la couche ne change pas ses étiquettes. À côté d'un point dessiné en cercle proportionnel, le texte part du bord du cercle ; sous une heatmap ou des hexagones, où le point ne se voit plus, il se met contre son lieu.
+- **3D** : les textes restent droits et de la même taille, par-dessus tout le reste.
+- **Vérification** : aucun texte n'en recouvre un autre, avec 900 points serrés sur une carte inclinée et tournée ; chaque lettre des polices livrées est contrôlée, sans trait parasite ; un nom garde la même taille et la même place quand la carte tourne et s'incline.
+- **Mesures** sur 690 890 parcelles, à part du dessin : préparation d'environ 1 s à la première fois, dont 0,8 s pour lire le champ dans le fichier ; choix des noms en 20 à 35 ms en se déplaçant, 55 à 80 ms en zoomant avec tout le département à l'écran, 0,15 s la première fois.
+- **Limites** :
+  - Les lignes n'ont pas encore d'étiquette : c'est le second temps, avec le champ de priorité et les zooms.
+  - Un polygone a une seule étiquette, au centre de son plus grand morceau, même si ce centre est hors de l'écran.

@@ -102,7 +102,8 @@ Toutes sous licence SIL OFL 1.1, compatible avec la distribution dans une applic
 - **Icônes.** Dessinées pour Gisèle, dans `design/icones/`, avec leur charte. Traits de 2 px à bouts ronds : la main dans les icônes, les angles vifs dans l'interface. Toujours à 20 px, à la couleur du texte voisin.
 - **Nord.** Le bouton du nord, sous le zoom, tourne avec la carte et se couche avec elle en 3D, aux trois quarts de son angle : couché autant qu'elle, on ne lirait plus sa direction. Un clic remet le nord en haut sans changer l'inclinaison. Il remplace « Vue de départ ». Demande de Diego.
 - **Drapeaux.** Les langues sont montrées par leur drapeau (`flag-icons`), seule exception à la règle des icônes propres à Gisèle. Demande de Diego.
-- **Étiquettes.** Les noms de villes font partie des tuiles, donc une couche opaque les recouvre. Les étiquettes de Gisèle arrivent en M3.9.
+- **Onglets de la symbologie.** « Symboles » et « Étiquettes », sous le nom de la couche, à parts égales. Celui qui est ouvert est en gras, sur une barre ocre de 3 px ; un filet court sous les deux. Il reste ouvert d'une couche à l'autre. Demande de Diego.
+- **Étiquettes.** Encre `#33201a`, contour clair `#fffaf2` de 1,5 px, Bricolage Grotesque Moyen à 13 px : choisi par Diego, pour les deux thèmes, puisque la carte garde ses couleurs. « Afficher les étiquettes » est décoché au départ, et rien d'autre ne se montre alors. Une fois coché, le champ des noms est déjà choisi. Trois sections : Texte, Contour, Placement. La liste des styles montre chaque style tel qu'il est ; celle des polices reste dans la police de l'interface, pour que chaque nom se lise. Les noms de villes du fond de carte, eux, font partie des tuiles : une couche opaque les recouvre.
 - Les données sont réelles : communes du Vaucluse (geo.api.gouv.fr) et fond © les contributeurs d'OpenStreetMap.
 
 ## Modifier la direction
