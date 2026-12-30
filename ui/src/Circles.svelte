@@ -26,7 +26,7 @@
   const sign = $derived(signsOf(sizing)[0]);
   const entry = $derived(colored ? neutral(size.items[sign], sign) : size.items[sign]);
   const css = (color: number[]) => `rgb(${color.join(' ')})`;
-  const ink = $derived(css(inkOn(entry.color)));
+  const outline = $derived(css(outlineOf(entry, size)));
   const id = $props.id();
   const shown = $derived.by(() => {
     const list = examples(sizing, mark);
@@ -55,7 +55,7 @@
         style:width="{LONG}px"
         style:height="{wide}px"
         style:background={entry.marked
-          ? `linear-gradient(${css(entry.color)} ${edge}px, ${ink} 0 ${edge + core}px, ${css(entry.color)} 0)`
+          ? `linear-gradient(${css(entry.color)} ${edge}px, ${css(inkOn(entry.color))} 0 ${edge + core}px, ${css(entry.color)} 0)`
           : css(entry.color)}
       ></span>
       {text}
@@ -74,7 +74,7 @@
           patternTransform="rotate(45)"
         >
           <rect width="6" height="6" fill={css(entry.color)} />
-          <rect width="1.5" height="6" fill={ink} />
+          <rect width="1.5" height="6" fill={outline} />
         </pattern>
       {/if}
       {#each shown as { wide }, i (i)}
@@ -85,7 +85,7 @@
           r={(wide - ring) / 2}
           fill={entry.marked ? `url(#${id}-stripes)` : css(entry.color)}
           fill-opacity={size.scale.opacity / 100}
-          stroke={css(outlineOf(entry, size))}
+          stroke={outline}
           stroke-width={ring}
         />
       {/each}

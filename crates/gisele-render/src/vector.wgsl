@@ -61,7 +61,7 @@ const HATCHED: f32 = 0.22;
 const MARKED: u32 = 0x80000000u;
 // Écart entre deux hachures d'un cercle, puis leur épaisseur, en pixels.
 const STRIPES: vec2<f32> = vec2<f32>(6.0, 1.5);
-// Couleur d'une marque : foncée sur une couleur claire, et l'inverse. Les mêmes que dans color.ts.
+// Couleur d'un filet : foncée sur une couleur claire, et l'inverse. Les mêmes que dans color.ts.
 const DARK_INK: vec3<f32> = vec3<f32>(0.0273, 0.0110, 0.0065);
 const LIGHT_INK: vec3<f32> = vec3<f32>(0.9734, 0.9473, 0.8714);
 
@@ -378,8 +378,8 @@ struct Circle {
     @location(1) @interpolate(flat) radius: vec2<f32>,
     @location(2) @interpolate(flat) color: vec4<f32>,
     @location(3) @interpolate(flat) ring: vec3<f32>,
-    // Couleur de ses hachures, puis leur épaisseur : zéro s'il n'en a pas.
-    @location(4) @interpolate(flat) stripes: vec4<f32>,
+    // Épaisseur de ses hachures, de la couleur du contour : zéro s'il n'en a pas.
+    @location(4) @interpolate(flat) stripes: f32,
 }
 
 // Cercle dont la surface suit une valeur. Son contour est compris dedans : il ne le grossit pas.
@@ -405,7 +405,7 @@ fn vs_circle(
     // Un petit cercle reste d'abord de sa couleur.
     out.radius = vec2<f32>(drawn, min(paint.ring_size, drawn / 3.0));
     if is_marked(owner) {
-        out.stripes = vec4<f32>(ink(out.color.rgb), min(STRIPES.y, drawn / 3.0));
+        out.stripes = min(STRIPES.y, drawn / 3.0);
     }
     let reach = drawn + view.pixel;
     out.offset = vec2<f32>(
@@ -425,11 +425,11 @@ fn vs_circle(
 fn fs_circle(in: Circle) -> @location(0) vec4<f32> {
     let distance = length(in.offset) - in.radius.x;
     var color = in.color.rgb;
-    if in.stripes.a > 0.0 {
+    if in.stripes > 0.0 {
         // De biais, comme celles des polygones. L'une passe par le centre : un petit cercle en a une.
         let across = (in.offset.x - in.offset.y) / sqrt(2.0) / STRIPES.x;
         let away = abs(across - round(across)) * STRIPES.x;
-        color = mix(color, in.stripes.rgb, coverage(away - in.stripes.a / 2.0));
+        color = mix(color, in.ring, coverage(away - in.stripes / 2.0));
     }
     if in.radius.y > 0.0 {
         color = mix(in.ring, color, coverage(distance + in.radius.y));

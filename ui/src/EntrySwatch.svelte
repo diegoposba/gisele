@@ -44,9 +44,9 @@
     border-radius: 50%;
   }
 
-  /* Un nombre négatif : des hachures, ou un filet au milieu d'un trait. */
+  /* Un nombre négatif : des hachures de la couleur du contour, ou un filet au milieu d'un trait. */
   .marked {
-    background: repeating-linear-gradient(135deg, var(--fond) 0 2.2px, var(--encre) 0 3.5px);
+    background: repeating-linear-gradient(135deg, var(--fond) 0 2.2px, var(--contour) 0 3.5px);
   }
 
   .marked.lines {

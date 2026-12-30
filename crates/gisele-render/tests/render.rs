@@ -1106,11 +1106,10 @@ fn small_circles_are_drawn_over_large_ones() {
     assert!(!half.is(240, 160, RED) && !half.is(240, 160, NW));
 }
 
-/// Des hachures sur un cercle, ou un filet au milieu d'une ligne, qui se voient sur toute couleur.
+/// Des hachures de la couleur du contour sur un cercle, ou un filet au milieu d'une ligne.
 #[test]
-fn a_mark_shows_on_any_color() {
+fn a_mark_is_drawn_on_a_circle_or_a_line() {
     const PALE: [u8; 3] = [248, 238, 200];
-    const DARK_INK: [u8; 3] = [46, 27, 19];
     const LIGHT_INK: [u8; 3] = [252, 249, 240];
     let Some(mut gpu) = Gpu::new() else { return };
     let camera = above(0.0, 0.0, 6.0);
@@ -1122,9 +1121,10 @@ fn a_mark_shows_on_any_color() {
     );
     gpu.add_layer(&points, RED);
     gpu.layers[0].style.ring_width = 1.0;
-    for (color, ink) in [(PALE, DARK_INK), (RED, LIGHT_INK)] {
+    for (color, outline) in [(PALE, [90, 40, 20]), (RED, [252, 249, 240])] {
         let (mut classes, mut sizes) = sized(&points, &[0.2, 1.0], &[NW, color], 100.0);
         Arc::make_mut(&mut classes.of)[1] |= MARKED;
+        Arc::make_mut(&mut classes.tints)[1].outline = outline;
         sizes.marked = true;
         gpu.layers[0].classes = Some(classes);
         gpu.layers[0].sizes = Some(sizes);
@@ -1133,10 +1133,14 @@ fn a_mark_shows_on_any_color() {
         let row = |wanted| (252..288).filter(|x| image.is(*x, 160, wanted)).count();
         // Une hachure tous les huit pixels et demi en travers, large de deux.
         assert!((18..30).contains(&row(color)), "{color:?} : {}", row(color));
-        assert!((1..9).contains(&row(ink)), "{color:?} : {}", row(ink));
+        assert!(
+            (1..9).contains(&row(outline)),
+            "{color:?} : {}",
+            row(outline)
+        );
         // De biais, vers le nord-est.
-        let marked = (252..280).find(|x| image.is(*x, 160, ink)).unwrap();
-        assert!((1..6).all(|k| image.is(marked + k, 160 - k, ink)));
+        let marked = (252..280).find(|x| image.is(*x, 160, outline)).unwrap();
+        assert!((1..6).all(|k| image.is(marked + k, 160 - k, outline)));
         assert!(image.is(292, 160, BACKGROUND));
     }
 

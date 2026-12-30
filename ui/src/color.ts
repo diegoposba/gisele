@@ -60,7 +60,7 @@ export function shaded(color: Rgb): Rgb {
   return [r, g, b];
 }
 
-/** Couleur d'une marque posée sur une autre : foncée si celle-ci est claire, et l'inverse. Même calcul
+/** Couleur d'un filet posé sur une autre : foncée si celle-ci est claire, et l'inverse. Même calcul
  *  que `ink`, dans crates/gisele-render/src/vector.wgsl. */
 export function inkOn(color: Rgb): Rgb {
   const [r, g, b] = color.map(toLinear);

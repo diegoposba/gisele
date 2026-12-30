@@ -454,8 +454,8 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Couleur d'après un second champ** : « Unie », « Catégories » ou « Choroplèthe ».
   - Ce sont les réglages du type « Catégories » ou « Choroplèthe » de la couche, pas une copie : une choroplèthe déjà faite se retrouve sur les cercles, et une couleur changée d'un côté l'est de l'autre. Une couche a donc deux légendes en même temps, et chaque commande dit laquelle elle change.
   - Le contour reste celui des cercles, clair au départ : il ne suit pas la légende des couleurs.
-  - Un nombre négatif garde la couleur de son entité, avec des **hachures** sur son cercle. Demande de Diego, après un premier essai avec des cercles vides : leur bord seul ne se voyait pas dans une couleur claire. Les hachures sont foncées sur une couleur claire, claires sur une couleur foncée.
-  - Une ligne négative a un filet au milieu, dans la même encre : des hachures se casseraient à chaque virage.
+  - Un nombre négatif garde la couleur de son entité, avec des **hachures** sur son cercle. Demande de Diego, après un premier essai avec des cercles vides : leur bord seul ne se voyait pas dans une couleur claire. Les hachures ont toujours la couleur du contour (demande de Diego) : claires au départ, elles se voient peu sur les couleurs les plus claires, et un contour assorti ou plus foncé les fait ressortir.
+  - Une ligne négative a un filet au milieu, foncé sur une couleur claire et clair sur une couleur foncée, puisqu'elle n'a pas de contour : des hachures se casseraient à chaque virage.
   - Un cercle hachuré cache ceux qui sont dessous, comme les autres : le dessin n'est pas plus lent (690 890 parcelles, une sur deux négative : 66 ms par image au pire, contre 380 avec des cercles vides).
   - Dans la légende, les tailles sont alors grises, pour ne rappeler aucune couleur.
   - Cacher une catégorie ou une classe ne retire que ses cercles et ses traits. La table et les polygones du fond gardent ces entités, comme pour les lignes de la taille. Sous son propre type, la même ligne cachée retire l'entité de la carte.

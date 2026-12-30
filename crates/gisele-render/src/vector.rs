@@ -42,7 +42,7 @@ const UNSEEN: f32 = 0.05;
 const CUT: u32 = 1;
 
 /// Ajouté au rang de la teinte d'une entité qui a sa taille, il la marque : des hachures sur son
-/// cercle, ou un filet au milieu de sa ligne. Le même que dans vector.wgsl.
+/// cercle, de la couleur du contour, ou un filet au milieu de sa ligne. Le même que dans vector.wgsl.
 pub const MARKED: u32 = 1 << 31;
 
 /// Couleurs d'une entité.
