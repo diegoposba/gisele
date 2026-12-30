@@ -394,7 +394,7 @@ pub mod tests {
                     None
                 }
                 Some(Late::Shading(layer)) => {
-                    let shading = columns.shading(layer, layer.facts()).unwrap().unwrap();
+                    let shading = columns.missing(layer).unwrap().unwrap();
                     let rank = list.rank(layer.id).unwrap();
                     list.layers[rank].shaded_by(&shading);
                     None
@@ -402,7 +402,8 @@ pub mod tests {
                 Some(Late::Circles(layer)) => {
                     let sizing = layer.sizing.as_ref().unwrap();
                     let projection = layer.index.projection;
-                    let arranged = Arranged::new(sizing, &layer.shown, projection).unwrap();
+                    let arranged = Arranged::new(sizing, layer.veil(), &layer.shown, projection);
+                    let arranged = arranged.unwrap();
                     let rank = list.rank(layer.id).unwrap();
                     list.layers[rank].arranged_by(&arranged);
                     None

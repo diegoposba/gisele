@@ -5,8 +5,9 @@
 //! change rien, et deux cartes filtrées restent comparables. Les cercles se rangent du plus grand au
 //! plus petit à l'écart du fil principal.
 
+use std::iter::once;
 use std::ops::RangeInclusive;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use gisele_core::center::centers;
 use gisele_core::circles::{Circles, Share};
@@ -16,13 +17,13 @@ use gisele_core::layer::{Position, VectorData};
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::Attributes;
-use gisele_render::{Classes, Sizes};
+use gisele_render::{Classes, HOLLOW, Sizes};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::choropleth::{Measure, Numbers};
 use crate::filters::{Columns, Facts, Kept, features};
 use crate::layers::{LayerInfo, LayerList, LayerState, guard};
-use crate::legend::{Entry, Legend, Look, Paint};
+use crate::legend::{Colors, Entry, Legend, Look, Paint};
 
 /// Bornes des réglages, en pixels. Les mêmes que dans `ui/src/size.ts`.
 const LARGEST: RangeInclusive<f32> = 10.0..=150.0;
@@ -117,6 +118,10 @@ impl Ground {
 pub struct Size {
     #[serde(flatten)]
     pub measure: Measure,
+    /// Type dont viennent les couleurs : celles de ses catégories ou de sa choroplèthe, avec les
+    /// mêmes réglages. `Simple` : celles d'`items`.
+    #[serde(default, skip_serializing_if = "Look::is_simple")]
+    pub color: Look,
     scale: Scale,
     ground: Ground,
     /// Aspect des nombres positifs, puis des négatifs.
@@ -132,6 +137,7 @@ pub fn brief<S: Serializer>(size: &Option<Size>, serializer: S) -> Result<S::Ok,
     struct Brief<'a> {
         #[serde(flatten)]
         measure: &'a Measure,
+        color: Look,
         title: Option<&'a str>,
         scale: Scale,
         ground: Ground,
@@ -144,6 +150,7 @@ pub fn brief<S: Serializer>(size: &Option<Size>, serializer: S) -> Result<S::Ok,
     }
     let brief = size.as_ref().map(|size| Brief {
         measure: &size.measure,
+        color: size.color,
         title: size.legend.title.as_deref(),
         scale: size.scale,
         ground: size.ground,
@@ -168,6 +175,7 @@ impl Size {
         let below = BELOW.iter().find(apart).unwrap_or(&BELOW[1]);
         Self {
             measure,
+            color: Look::Simple,
             scale: Scale::default(),
             ground: Ground::default(),
             items: [own, *below].map(Entry::new),
@@ -196,6 +204,7 @@ impl Size {
     /// Écarte ce qui n'a pas de sens, dans un projet retouché.
     pub fn settled(self) -> Self {
         Self {
+            color: hue(self.color),
             scale: self.scale.settled(),
             ground: self.ground.settled(),
             items: self.items.map(Entry::settled),
@@ -235,11 +244,23 @@ impl Size {
             } else {
                 0.0
             },
+            ring: self.legend.outline,
             ring_width: self.scale.ring_width,
             ..*own
         }
     }
 }
+
+/// Couleurs que des tailles peuvent prendre.
+fn hue(look: Look) -> Look {
+    match look {
+        Look::Categories | Look::Choropleth => look,
+        _ => Look::Simple,
+    }
+}
+
+/// Des rangs, et ceux dont ils viennent.
+type Mixed = (Weak<Vec<u32>>, Arc<Vec<u32>>);
 
 /// Taille de chaque entité.
 #[derive(Debug)]
@@ -256,10 +277,12 @@ pub struct Sizing {
     /// Tous sont entiers.
     whole: bool,
     centers: Arc<Vec<Option<Position>>>,
-    circles: Vec<Share>,
+    circles: Arc<Vec<Share>>,
     widths: Arc<Vec<Share>>,
     /// Rang de sa ligne dans la légende.
     of: Arc<Vec<u32>>,
+    /// Dernière réponse de [`Self::mixed`].
+    mixed: Mutex<Option<Mixed>>,
 }
 
 /// De quoi régler les tailles et dessiner la légende.
@@ -334,9 +357,9 @@ impl Sizing {
                 None => Arc::default(),
             },
             circles: if round {
-                shares([EMPTY[0], 0.5])
+                Arc::new(shares([EMPTY[0], 0.5]))
             } else {
-                Vec::new()
+                Arc::default()
             },
             widths: if data.lines.is_empty() {
                 Arc::default()
@@ -344,8 +367,35 @@ impl Sizing {
                 Arc::new(shares([EMPTY[1], 1.0]))
             },
             of: Arc::new(values.iter().map(|value| rank(value) as u32).collect()),
+            mixed: Mutex::default(),
             numbers,
         })
+    }
+
+    /// Rang de chaque entité quand sa couleur vient d'ailleurs : 0 sans taille, sinon celui de sa
+    /// couleur, plus un. Les nombres négatifs sont vides.
+    fn mixed(&self, colors: &Arc<Vec<u32>>) -> Arc<Vec<u32>> {
+        let mut known = self.mixed.lock().unwrap();
+        if let Some((from, of)) = &*known
+            && from.as_ptr() == Arc::as_ptr(colors)
+        {
+            return of.clone();
+        }
+        let ranks = self.of.iter().zip(&**colors);
+        let ranks = ranks.map(|(sign, color)| match sign {
+            0 => color + 1,
+            1 => (color + 1) | HOLLOW,
+            _ => 0,
+        });
+        let of = Arc::new(ranks.collect());
+        *known = Some((Arc::downgrade(colors), Arc::clone(&of)));
+        of
+    }
+
+    /// Des nombres sont négatifs.
+    fn goes_below(&self) -> bool {
+        let range = self.numbers.as_ref().ok().and_then(|n| n.spread.range());
+        range.is_some_and(|[min, _]| min < 0.0)
     }
 
     /// Champ qui n'existe pas, ou plus.
@@ -362,44 +412,89 @@ impl Sizing {
     }
 }
 
+/// Lignes cachées de la légende des couleurs. Leurs entités perdent leur cercle ou leur trait ; la
+/// table et les polygones du fond les gardent.
+#[derive(Debug, Clone)]
+pub struct Veil {
+    /// Rang de chaque entité dans cette légende.
+    of: Arc<Vec<u32>>,
+    hidden: Vec<bool>,
+}
+
+impl PartialEq for Veil {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.of, &other.of) && self.hidden == other.hidden
+    }
+}
+
+impl Veil {
+    fn cover(&self, shares: &[Share]) -> Vec<Share> {
+        let hidden = |rank: &u32| self.hidden.get(*rank as usize).copied().unwrap_or_default();
+        let shares = shares.iter().zip(&*self.of);
+        (shares.map(|(share, rank)| if hidden(rank) { 0.0 } else { *share })).collect()
+    }
+}
+
 /// Cercles d'une couche, placés sur la carte.
 #[derive(Debug)]
 pub struct Arranged {
     sizing: Arc<Sizing>,
+    veil: Option<Veil>,
     /// Entités que gardaient ses filtres.
     kept: Option<Arc<Kept>>,
     circles: Arc<Circles>,
+    /// Tailles des entités, sans celles que cache la légende des couleurs.
+    shares: Arc<Vec<Share>>,
+    widths: Arc<Vec<Share>>,
 }
 
 impl Arranged {
+    /// `veil` : voir [`LayerInfo::veil`].
     pub fn new(
         sizing: &Arc<Sizing>,
+        veil: Option<Veil>,
         kept: &Option<Arc<Kept>>,
         map: Projection,
     ) -> Result<Arc<Self>, &'static str> {
         let crs = Crs::from_code(sizing.crs).ok_or("content")?;
+        let left = |shares: &Arc<Vec<Share>>| match &veil {
+            Some(veil) => Arc::new(veil.cover(shares)),
+            None => shares.clone(),
+        };
+        let (shares, widths) = (left(&sizing.circles), left(&sizing.widths));
         let circles = guard(|| {
             Ok(Circles::new(
                 &sizing.centers,
-                &sizing.circles,
+                &shares,
                 features(kept),
                 &Placer::new(crs, map),
             ))
         })?;
         Ok(Arc::new(Self {
             sizing: sizing.clone(),
+            veil,
             kept: kept.clone(),
             circles: Arc::new(circles),
+            shares,
+            widths,
         }))
     }
 
     /// Ce sont ceux de ces tailles, de ces entités et de cette projection.
-    pub fn answers(&self, sizing: &Arc<Sizing>, kept: &Option<Arc<Kept>>, map: Projection) -> bool {
+    pub fn answers(
+        &self,
+        sizing: &Arc<Sizing>,
+        veil: &Option<Veil>,
+        kept: &Option<Arc<Kept>>,
+        map: Projection,
+    ) -> bool {
         let same = match (&self.kept, kept) {
             (Some(own), Some(kept)) => Arc::ptr_eq(own, kept) || own.features == kept.features,
             (own, kept) => own.is_none() && kept.is_none(),
         };
-        same && Arc::ptr_eq(&self.sizing, sizing) && self.circles.projection == map
+        same && Arc::ptr_eq(&self.sizing, sizing)
+            && self.veil == *veil
+            && self.circles.projection == map
     }
 }
 
@@ -431,32 +526,40 @@ impl LayerInfo {
         }
     }
 
+    /// Ce que la légende des couleurs retire à ses tailles. `None` : rien.
+    pub fn veil(&self) -> Option<Veil> {
+        let colors = self.shown_size().and_then(|_| self.colors())?;
+        let (of, hidden) = (colors.classes.of, colors.hidden);
+        let hides = hidden.contains(&true);
+        hides.then_some(Veil { of, hidden })
+    }
+
+    fn is_arranged_by(&self, arranged: &Arranged) -> bool {
+        let sizing = self.sizing.as_ref();
+        let map = self.index.projection;
+        sizing.is_some_and(|sizing| arranged.answers(sizing, &self.veil(), &self.shown, map))
+    }
+
     /// Prend ces cercles s'ils sont encore d'actualité.
     pub fn arranged_by(&mut self, arranged: &Arc<Arranged>) {
-        let own = self.sizing.as_ref();
-        if own.is_some_and(|own| arranged.answers(own, &self.shown, self.index.projection)) {
+        if self.is_arranged_by(arranged) {
             self.arranged = Some(arranged.clone());
         }
     }
 
-    /// Ses cercles attendent de suivre ses tailles, ses filtres ou la projection.
+    /// Ses cercles attendent de suivre ses tailles, ses couleurs, ses filtres ou la projection.
     pub fn is_unarranged(&self) -> bool {
-        let right = |sizing: &Arc<Sizing>| {
-            let arranged = self.arranged.as_ref();
-            arranged.is_some_and(|d| d.answers(sizing, &self.shown, self.index.projection))
-        };
-        let ready = self.state == LayerState::Ready && self.is_drawn() && self.is_sized();
-        let sizing = self.sizing.as_ref().filter(|s| s.lost().is_none());
-        ready && sizing.is_some_and(|sizing| !right(sizing))
+        let ready = self.state == LayerState::Ready && self.is_drawn();
+        let known = ready && self.is_colored() && self.is_sized();
+        let sizing = self.sizing.as_ref().filter(|s| known && s.lost().is_none());
+        let arranged = self.arranged.as_ref();
+        sizing.is_some() && !arranged.is_some_and(|arranged| self.is_arranged_by(arranged))
     }
 
     /// Ce que la carte doit en savoir. Ses filtres peuvent avoir changé : elle montre alors les
-    /// cercles d'avant.
-    pub fn sized(&self) -> Paint {
-        let Some((size, sizing)) = (self.shown_size())
-            .zip(self.sizing.as_ref())
-            .filter(|_| self.is_sized())
-        else {
+    /// cercles d'avant. `colors` : celles qui viennent d'ailleurs.
+    pub fn sized(&self, size: &Size, colors: Option<Colors>) -> Paint {
+        let Some(sizing) = self.sizing.as_ref().filter(|_| self.is_sized()) else {
             return Paint::Awaited;
         };
         if sizing.lost().is_some() {
@@ -466,20 +569,28 @@ impl LayerInfo {
         let Some(arranged) = arranged.filter(|d| Arc::ptr_eq(&d.sizing, sizing)) else {
             return Paint::Awaited;
         };
-        let tints = size.entries().map(|entry| size.legend.tint(entry));
-        Paint::Sized(
-            Classes {
+        let classes = match &colors {
+            Some(Colors { classes, .. }) => {
+                let empty = size.legend.tint(&size.legend.empty);
+                Classes {
+                    of: sizing.mixed(&classes.of),
+                    tints: Arc::new(once(empty).chain(classes.tints.iter().copied()).collect()),
+                }
+            }
+            None => Classes {
                 of: sizing.of.clone(),
-                tints: Arc::new(tints.to_vec()),
+                tints: Arc::new(size.entries().map(|entry| size.legend.tint(entry)).to_vec()),
             },
-            Sizes {
-                circles: arranged.circles.clone(),
-                widths: sizing.widths.clone(),
-                largest: size.scale.largest,
-                widest: size.scale.widest,
-                opacity: size.scale.opacity,
-            },
-        )
+        };
+        let sizes = Sizes {
+            circles: arranged.circles.clone(),
+            widths: arranged.widths.clone(),
+            largest: size.scale.largest,
+            widest: size.scale.widest,
+            opacity: size.scale.opacity,
+            hollow: colors.is_some() && sizing.goes_below(),
+        };
+        Paint::Sized(classes, sizes)
     }
 
     /// Aspect de ce qui n'a pas sa propre taille ou sa propre couleur.
@@ -500,17 +611,26 @@ impl LayerInfo {
         let Paint::Sized(..) = self.paint() else {
             return None;
         };
-        let sizing = self.sizing.as_ref()?;
+        let arranged = self.arranged.as_ref()?;
         let share = |list: &[Share]| list.get(feature).copied().unwrap_or_default();
         let own = Own {
-            circle: share(&sizing.circles),
-            line: share(&sizing.widths),
+            circle: share(&arranged.shares),
+            line: share(&arranged.widths),
         };
-        Some((own, sizing.centers.get(feature).copied().flatten()))
+        let center = arranged.sizing.centers.get(feature);
+        Some((own, center.copied().flatten()))
     }
 }
 
 impl LayerList {
+    /// `look` : type dont les tailles d'une couche prennent les couleurs. `Simple` : les leurs.
+    pub fn set_size_color(&mut self, id: u32, look: Look) {
+        let rank = self.rank(id);
+        if let Some(size) = rank.and_then(|rank| self.layers[rank].size.as_mut()) {
+            size.color = hue(look);
+        }
+    }
+
     pub fn set_scale(&mut self, id: u32, scale: Scale, ground: Ground) {
         let rank = self.rank(id);
         if let Some(size) = rank.and_then(|rank| self.layers[rank].size.as_mut()) {
@@ -697,7 +817,7 @@ mod tests {
             let size = list.layers[0].size.as_mut().unwrap();
             let entry = size.entry(rank).unwrap().clone();
             let hidden = !entry.hidden;
-            list.set_entry(LAYER, rank, Entry { hidden, ..entry });
+            list.set_entry(LAYER, Look::Size, rank, Entry { hidden, ..entry });
         };
         hide(&mut list, Some(1));
         assert_eq!(list.layers[0].paint(), Paint::Awaited);
@@ -713,7 +833,7 @@ mod tests {
 
         // Changer une couleur ne recalcule rien.
         let before = painted(&list);
-        list.set_entry(LAYER, Some(0), Entry::new([1, 2, 3]));
+        list.set_entry(LAYER, Look::Size, Some(0), Entry::new([1, 2, 3]));
         assert_eq!(follow(&columns, &mut list), 0);
         let after = painted(&list);
         assert_eq!(after.0.tints[0].fill, [1, 2, 3]);
@@ -743,6 +863,171 @@ mod tests {
             }
         );
         assert_eq!(own(1).1, None);
+    }
+
+    /// Des points qui ont un solde et un type, écrits en JSON.
+    fn typed(rows: &[(&str, &str)]) -> LayerList {
+        let written = rows.iter().map(|(solde, kind)| {
+            format!(
+                r#"{{"type":"Feature","properties":{{"solde":{solde},"type":{kind}}},"geometry":{{"type":"Point","coordinates":[2.0,47.0]}}}}"#
+            )
+        });
+        placed(holding(&written.collect::<Vec<_>>()))
+    }
+
+    /// Colore ses tailles d'après les catégories d'un champ, comme le fait l'interface.
+    fn color(columns: &Columns, list: &mut LayerList, field: &str) {
+        list.set_size_color(LAYER, Look::Categories);
+        let (categories, sorting) = columns.categories(&list.layers[0], field).unwrap();
+        let layer = &mut list.layers[0];
+        layer.turn_to(Look::Categories);
+        layer.categories = Some(categories);
+        layer.sorted_by(&Arc::new(sorting));
+        follow(columns, list);
+    }
+
+    /// Cache ou montre une catégorie.
+    fn hide_type(columns: &Columns, list: &mut LayerList, rank: Option<u32>, hidden: bool) {
+        let categories = list.layers[0].categories.as_mut().unwrap();
+        let entry = categories.entry(rank).unwrap().clone();
+        list.set_entry(LAYER, Look::Categories, rank, Entry { hidden, ..entry });
+        follow(columns, list);
+    }
+
+    const ROWS: [(&str, &str); 5] = [
+        ("25", r#""a""#),
+        ("-100", r#""b""#),
+        ("4", r#""a""#),
+        ("null", r#""b""#),
+        ("-1", "null"),
+    ];
+
+    #[test]
+    fn sizes_take_the_colors_of_another_field() {
+        let (columns, mut list) = (Columns::default(), typed(&ROWS));
+        size(&columns, &mut list, "solde");
+        let plain = painted(&list);
+        assert!(!plain.1.hollow, "une seconde couleur dit déjà le signe");
+        list.set_size_color(LAYER, Look::Categories);
+        assert_eq!(painted(&list), plain, "le champ reste à choisir");
+        color(&columns, &mut list, "type");
+        assert_eq!(list.layers[0].look, Look::Size);
+
+        // Une teinte pour les entités sans taille, puis « a », « b » et « Sans valeur ».
+        let (classes, sizes) = painted(&list);
+        assert_eq!(*classes.of, [1, 2 | HOLLOW, 1, 0, 3 | HOLLOW]);
+        let categories = list.layers[0].categories.clone().unwrap();
+        let entries = [Some(0), Some(1), None].map(|rank| {
+            let mut categories = categories.clone();
+            categories.entry(rank).unwrap().color
+        });
+        let fills: Vec<_> = classes.tints.iter().map(|tint| tint.fill).collect();
+        assert_eq!(fills[0], known(&list).legend.empty.color);
+        assert_eq!(fills[1..], entries);
+        // Le contour reste celui des cercles.
+        let ring = list.layers[0].style.ring;
+        assert!(classes.tints.iter().all(|tint| tint.outline == ring));
+        // Rien n'est à ranger de nouveau : les cercles sont les mêmes.
+        assert!(sizes.hollow && Arc::ptr_eq(&sizes.circles, &plain.1.circles));
+
+        // Changer de palette, ou de couleur, ne touche ni aux rangs ni aux cercles.
+        list.set_palette(LAYER, Look::Categories, "vitrail".into(), false);
+        assert_eq!(follow(&columns, &mut list), 0);
+        let vivid = painted(&list);
+        assert_ne!(vivid.0.tints, classes.tints);
+        assert!(Arc::ptr_eq(&vivid.0.of, &classes.of) && vivid.1 == sizes);
+
+        // Ce sont les réglages du type « Catégories ».
+        list.set_look(LAYER, Look::Categories);
+        follow(&columns, &mut list);
+        let Paint::Classes(alone) = list.layers[0].paint() else {
+            panic!("une couleur par entité");
+        };
+        assert_eq!(alone.tints[0].fill, vivid.0.tints[1].fill);
+        assert_ne!(alone.tints[0].outline, ring);
+        list.set_look(LAYER, Look::Size);
+        follow(&columns, &mut list);
+        list.set_size_color(LAYER, Look::Simple);
+        assert_eq!(follow(&columns, &mut list), 0);
+        assert_eq!(painted(&list), plain);
+    }
+
+    #[test]
+    fn a_hidden_color_loses_its_circles() {
+        let (columns, mut list) = (Columns::default(), typed(&ROWS));
+        size(&columns, &mut list, "solde");
+        color(&columns, &mut list, "type");
+        let all = circles(&list);
+        assert_eq!(all.len(), 5);
+        hide_type(&columns, &mut list, Some(0), true);
+        close(&circles(&list), &[(1, 1.0), (4, 0.1), (3, -6.0)]);
+        // La table et les polygones du fond gardent ces entités.
+        assert!(list.layers[0].kept.is_none() && list.layers[0].shown.is_none());
+        assert_eq!(list.layers[0].own_size(0).unwrap().0.circle, 0.0);
+        hide_type(&columns, &mut list, None, true);
+        close(&circles(&list), &[(1, 1.0), (3, -6.0)]);
+
+        // Sous son propre type, la même ligne cachée retire l'entité de la carte.
+        list.set_look(LAYER, Look::Categories);
+        follow(&columns, &mut list);
+        assert_eq!(features(&list.layers[0].shown), Some(&[1, 3][..]));
+        list.set_look(LAYER, Look::Size);
+        follow(&columns, &mut list);
+        assert!(list.layers[0].shown.is_none());
+        close(&circles(&list), &[(1, 1.0), (3, -6.0)]);
+
+        // Une couleur unie n'en cache aucun.
+        list.set_size_color(LAYER, Look::Simple);
+        follow(&columns, &mut list);
+        assert_eq!(circles(&list), all);
+        list.set_size_color(LAYER, Look::Categories);
+        hide_type(&columns, &mut list, Some(0), false);
+        hide_type(&columns, &mut list, None, false);
+        assert_eq!(circles(&list), all);
+    }
+
+    #[test]
+    fn a_choropleth_colors_the_sizes() {
+        let (columns, mut list) = (Columns::default(), placed(towns()));
+        size(&columns, &mut list, "surface");
+        list.set_size_color(LAYER, Look::Choropleth);
+        let (choropleth, grading) = columns.measured(&list.layers[0], by("surface")).unwrap();
+        let layer = &mut list.layers[0];
+        layer.turn_to(Look::Choropleth);
+        layer.choropleth = Some(choropleth);
+        layer.graded_by(&Arc::new(grading));
+        follow(&columns, &mut list);
+        assert_eq!(list.layers[0].look, Look::Size);
+        let (classes, sizes) = painted(&list);
+        // Du plus clair au plus foncé, et rien pour l'entité sans valeur.
+        let of = &classes.of;
+        assert!(of[3] < of[1] && of[1] < of[4] && of[4] < of[0] && of[2] == 0);
+        assert!(!sizes.hollow);
+        assert_eq!(classes.tints.len() as u32, of[0] + 2);
+
+        // Un projet s'en souvient, et une couleur qui n'existe pas redevient unie.
+        let text = serde_json::to_string(&Project::content(&list)).unwrap();
+        assert!(text.contains(r#""color":"choropleth""#), "{text}");
+        let mut size = known(&list).clone();
+        assert_eq!(size.clone().settled(), size);
+        size.color = Look::Bivariate;
+        assert_eq!(size.settled().color, Look::Simple);
+    }
+
+    /// Le champ des couleurs a disparu : les cercles restent, d'une seule couleur.
+    #[test]
+    fn a_missing_color_leaves_the_sizes() {
+        let (columns, mut list) = (Columns::default(), typed(&ROWS));
+        size(&columns, &mut list, "solde");
+        let plain = painted(&list);
+        color(&columns, &mut list, "type");
+        list.layers[0].categories.as_mut().unwrap().field = "absent".into();
+        follow(&columns, &mut list);
+        assert_eq!(painted(&list), plain);
+        assert_eq!(known(&list).color, Look::Categories);
+        list.layers[0].forget_fields(|field| field == "solde");
+        assert_eq!(known(&list).color, Look::Simple);
+        assert_eq!(list.layers[0].look, Look::Size);
     }
 
     /// Les polygones ne se voient que si on les demande.
@@ -790,12 +1075,12 @@ mod tests {
             ..Scale::default()
         };
         list.set_scale(LAYER, scale, Ground::default());
-        list.set_legend_title(LAYER, Some("Habitants".into()));
+        list.set_legend_title(LAYER, Look::Size, Some("Habitants".into()));
         let named = Entry {
             name: Some("Hausses".into()),
             ..Entry::new([9; 3])
         };
-        list.set_entry(LAYER, Some(0), named);
+        list.set_entry(LAYER, Look::Size, Some(0), named);
         size(&columns, &mut list, "b");
         assert_eq!(circles(&list)[0], (0, 1.0));
         let size = known(&list);
@@ -864,7 +1149,7 @@ mod tests {
         list.layers[0].style = LayerStyle::new([1, 2, 3]);
         size(&columns, &mut list, "solde");
         let text = serde_json::to_string(&list.layers[0]).unwrap();
-        let expected = r#""size":{"field":"solde","title":null,"scale":{"largest":60.0,"widest":12.0,"opacity":75,"ringWidth":1.0},"ground":{"shown":false,"color":[244,239,228],"opacity":85,"outline":[185,176,160],"outlineWidth":0.5},"items":[{"color":[1,2,3]},{"color":[53,118,133]}],"palette":"","reversed":false,"empty":{"color":EMPTY},"sameOutline":true,"outline":[252,249,240]},"sizing":{"found":true,"empty":true,"whole":true,"range":[-100.0,25.0]}"#;
+        let expected = r#""size":{"field":"solde","color":"simple","title":null,"scale":{"largest":60.0,"widest":12.0,"opacity":75,"ringWidth":1.0},"ground":{"shown":false,"color":[244,239,228],"opacity":85,"outline":[185,176,160],"outlineWidth":0.5},"items":[{"color":[1,2,3]},{"color":[53,118,133]}],"palette":"","reversed":false,"empty":{"color":EMPTY},"sameOutline":true,"outline":[252,249,240]},"sizing":{"found":true,"empty":true,"whole":true,"range":[-100.0,25.0]}"#;
         let empty = serde_json::to_string(&known(&list).legend.empty.color).unwrap();
         assert!(text.contains(&expected.replace("EMPTY", &empty)), "{text}");
     }

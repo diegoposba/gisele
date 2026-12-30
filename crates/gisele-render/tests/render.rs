@@ -15,8 +15,8 @@ use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_l
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
-    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, LayerMesh, Renderer, Scene, Sizes,
-    TileFilter, Tint, render_to_image,
+    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, HOLLOW, LayerMesh, Renderer, Scene,
+    Sizes, TileFilter, Tint, render_to_image,
 };
 
 const NW: [u8; 3] = [200, 40, 40];
@@ -996,6 +996,7 @@ fn sized(data: &VectorData, shares: &[f32], colors: &[[u8; 3]], largest: f32) ->
         largest,
         widest: largest,
         opacity: 100,
+        hollow: false,
     };
     (classes, sizes)
 }
@@ -1103,6 +1104,59 @@ fn small_circles_are_drawn_over_large_ones() {
     let half = choose(50);
     assert_ne!(half.at(240, 160), half.at(270, 160));
     assert!(!half.is(240, 160, RED) && !half.is(240, 160, NW));
+}
+
+/// Un cercle vide ne garde que son bord, de sa couleur ; une ligne vide garde ses deux bords.
+#[test]
+fn a_hollow_shape_keeps_only_its_edge() {
+    const BLUE: [u8; 3] = [30, 30, 220];
+    const LIGHT: [u8; 3] = [250, 250, 240];
+    let Some(mut gpu) = Gpu::new() else { return };
+    let camera = above(0.0, 0.0, 6.0);
+    // Un petit cercle plein, puis un grand cercle vide autour.
+    let points = features(
+        VectorData::default(),
+        |data, _| data.points.push([0.0, 0.0]),
+        2,
+    );
+    gpu.add_layer(&points, RED);
+    let (mut classes, mut sizes) = sized(&points, &[0.4, 1.0], &[RED, BLUE], 100.0);
+    Arc::make_mut(&mut classes.of)[1] |= HOLLOW;
+    sizes.hollow = true;
+    gpu.layers[0].style.ring_width = 1.0;
+    gpu.layers[0].classes = Some(classes);
+    gpu.layers[0].sizes = Some(sizes);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    assert!(image.is(240, 160, RED));
+    assert!(image.is(275, 160, BACKGROUND), "l'intérieur est vide");
+    assert!(image.is(288, 160, BLUE), "le bord a la couleur du cercle");
+    assert!(image.is(292, 160, BACKGROUND));
+
+    // Une ligne vide, et une pleine plus au nord.
+    let lines = features(
+        VectorData::default(),
+        |data, rank| {
+            let y = rank as f64;
+            data.lines.push(vec![[-2.0, y], [0.0, y], [2.0, y]]);
+        },
+        2,
+    );
+    gpu.layers.clear();
+    gpu.add_layer(&lines, RED);
+    let layer = gpu.layers.last_mut().unwrap();
+    let (mut classes, mut sizes) = sized(&lines, &[1.0, 1.0], &[RED, BLUE], 20.0);
+    Arc::make_mut(&mut classes.of)[0] |= HOLLOW;
+    sizes.hollow = true;
+    layer.style.ring = LIGHT;
+    layer.classes = Some(classes);
+    layer.sizes = Some(sizes);
+    let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+    // Même au coude, rien ne coupe le cœur.
+    for x in [200, 240, 247, 280] {
+        assert!(image.is(x, 160, LIGHT), "le cœur est clair");
+        assert!(image.is(x, 151, RED) && image.is(x, 168, RED), "les bords");
+    }
+    assert!(image.is(240, 115, BLUE), "l'autre reste pleine");
 }
 
 /// Passer sur ce qui est caché ne change pas l'image.

@@ -8,13 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use gisele_io::{Attributes, ColumnValues, Filter, Rule, Value, firsts, fold, found, starts_with};
-use gisele_render::Classes;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::filters::{Columns, Facts};
 use crate::layers::{LayerInfo, LayerList};
-use crate::legend::{Entry, Legend, Look, colors, first_palette};
+use crate::legend::{Colors, Entry, Legend, Look, colors, first_palette};
 
 /// Valeurs que l'interface reçoit avec la couche.
 const FIRST: usize = 8;
@@ -324,25 +323,13 @@ impl Sorting {
         let same = Arc::ptr_eq(own, known) || own.len() == known.len() && starts_with(own, known);
         self.field == categories.field && same
     }
-
-    fn classes(&self, categories: &Categories) -> Option<Classes> {
-        let entries = categories
-            .items
-            .entries
-            .iter()
-            .chain([&categories.legend.empty]);
-        Some(Classes {
-            of: self.of.clone()?,
-            tints: Arc::new(entries.map(|entry| categories.legend.tint(entry)).collect()),
-        })
-    }
 }
 
 impl LayerInfo {
     /// Catégories qu'elle montre, si elle est représentée ainsi.
     pub fn shown_categories(&self) -> Option<&Categories> {
         let shown = self.categories.as_ref();
-        shown.filter(|_| self.look == Look::Categories)
+        shown.filter(|_| self.hue() == Look::Categories)
     }
 
     /// Ce classement est bien celui de ses catégories, d'après ses attributs actuels.
@@ -354,7 +341,7 @@ impl LayerInfo {
     /// Prend ce classement s'il est encore d'actualité, avec les valeurs qu'il a trouvées en plus.
     pub fn sorted_by(&mut self, sorting: &Arc<Sorting>) {
         let current = sorting.attributes.as_ptr() == Arc::as_ptr(&self.attributes);
-        let shown = current && self.look == Look::Categories;
+        let shown = current && self.hue() == Look::Categories;
         let Some(categories) = self.categories.as_mut().filter(|_| shown) else {
             return;
         };
@@ -372,8 +359,11 @@ impl LayerInfo {
     }
 
     /// Couleurs de ses entités. `None` : son champ n'existe plus.
-    pub fn sorted(&self) -> Option<Classes> {
-        self.sorting.as_ref()?.classes(self.shown_categories()?)
+    pub fn sorted(&self) -> Option<Colors> {
+        let Categories { items, legend, .. } = self.shown_categories()?;
+        let entries = items.entries.iter().chain([&legend.empty]);
+        let of = self.sorting.as_ref()?.of.as_ref()?;
+        Some(Colors::new(of, entries, self.outlines(legend)))
     }
 }
 
@@ -476,7 +466,7 @@ mod tests {
             .map_or(&known(list).legend.empty, |rank| &items.entries[rank])
             .clone();
         change(&mut entry);
-        list.set_entry(TOWN, rank.map(|rank| rank as u32), entry);
+        list.set_entry(TOWN, Look::Categories, rank.map(|rank| rank as u32), entry);
     }
 
     fn tints(list: &LayerList) -> Vec<Tint> {
@@ -534,7 +524,7 @@ mod tests {
         change(&mut list, Some(text("Eu")), |entry| entry.color = [1, 2, 3]);
         assert_eq!(follow(&columns, &mut list), 0);
         assert_eq!(painted(&list), [a, b, a, [1, 2, 3], a]);
-        list.set_palette(TOWN, "vitrail".into(), true);
+        list.set_palette(TOWN, Look::Categories, "vitrail".into(), true);
         let [d, e, f, ..] = colors("vitrail", true)[..] else {
             panic!("huit couleurs");
         };
@@ -566,12 +556,12 @@ mod tests {
             entry.outline = Some(own)
         });
         assert_eq!(outlines(&list), [a, own, a, c, a]);
-        list.set_outline(TOWN, true, NEUTRAL);
+        list.set_outline(TOWN, Look::Categories, true, NEUTRAL);
         assert_eq!(outlines(&list), [NEUTRAL; 5]);
         // Un autre champ garde ce choix. En changer rend à chaque valeur son contour.
         sort_by(&columns, &mut list, "surface");
         assert_eq!(outlines(&list), [NEUTRAL; 5]);
-        list.set_outline(TOWN, false, NEUTRAL);
+        list.set_outline(TOWN, Look::Categories, false, NEUTRAL);
         assert_eq!(outlines(&list)[0], shaded(painted(&list)[0]));
     }
 
@@ -661,7 +651,7 @@ mod tests {
         let (columns, mut list) = (Columns::default(), towns());
         sort_by(&columns, &mut list, "commune");
         let before = painted(&list);
-        list.set_legend_title(TOWN, Some(" Communes ".into()));
+        list.set_legend_title(TOWN, Look::Categories, Some(" Communes ".into()));
         change(&mut list, Some(text("Bourges")), |entry| {
             (entry.name, entry.hidden) = (Some("  ".into()), true);
         });
@@ -675,7 +665,7 @@ mod tests {
         assert_eq!(features(&layer.shown), Some(&[1, 3][..]), "sans Bourges");
 
         // Un autre champ compte toutes les entités, et ne garde que la palette.
-        list.set_palette(TOWN, "lavis".into(), true);
+        list.set_palette(TOWN, Look::Categories, "lavis".into(), true);
         sort_by(&columns, &mut list, "surface");
         assert_eq!(values(&list).len(), 4);
         let categories = known(&list);

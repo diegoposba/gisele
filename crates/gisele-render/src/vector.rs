@@ -41,6 +41,10 @@ const UNSEEN: f32 = 0.05;
 /// Valeur du pochoir là où l'entité choisie est découpée ; zéro ailleurs.
 const CUT: u32 = 1;
 
+/// Ajouté au rang de la teinte d'une entité qui a sa taille, il la vide : il ne reste que le bord de
+/// son cercle, ou de sa ligne. Le même que dans vector.wgsl.
+pub const HOLLOW: u32 = 1 << 31;
+
 /// Couleurs d'une entité.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tint {
@@ -54,7 +58,7 @@ pub struct Tint {
 /// Teinte de chaque entité d'une couche.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Classes {
-    /// Rang de la teinte de chaque entité.
+    /// Rang de la teinte de chaque entité, avec [`HOLLOW`] pour certaines.
     pub of: Arc<Vec<u32>>,
     pub tints: Arc<Vec<Tint>>,
 }
@@ -71,6 +75,8 @@ pub struct Sizes {
     pub widest: f32,
     /// Opacité des cercles, en pour cent.
     pub opacity: u8,
+    /// Des entités sont vides : voir [`HOLLOW`]. Le cœur des lignes a la couleur `ring` du style.
+    pub hollow: bool,
 }
 
 impl PartialEq for Sizes {
@@ -78,8 +84,8 @@ impl PartialEq for Sizes {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.circles, &other.circles)
             && Arc::ptr_eq(&self.widths, &other.widths)
-            && (self.largest, self.widest, self.opacity)
-                == (other.largest, other.widest, other.opacity)
+            && (self.largest, self.widest, self.opacity, self.hollow)
+                == (other.largest, other.widest, other.opacity, other.hollow)
     }
 }
 
@@ -168,6 +174,7 @@ impl Part {
 /// Réglages d'une couche dont les entités ont chacune leur taille : les lignes, puis les cercles.
 fn sized_paints(style: &LayerStyle, sizes: &Sizes) -> [Vec<u8>; 2] {
     let mut lines = Part::Line.paint(style, 1.0);
+    lines[4..7].copy_from_slice(&srgb_to_linear(style.ring));
     lines[8] = f64::from(sizes.widest);
     let mut circles = Part::Circle.paint(style, 1.0);
     circles[3] = f64::from(sizes.opacity) / 100.0;
@@ -220,7 +227,8 @@ impl GpuCircles {
     /// `wide` : place que prend le plus grand cercle sur la carte, en unités entières.
     fn seen(&self, sizes: &Sizes, wide: f64) -> [Range<u32>; 2] {
         let Circles { list, thinned, .. } = &*self.source;
-        let thinned = if hides(sizes.opacity) {
+        // Un cercle vide ne cache rien.
+        let thinned = if hides(sizes.opacity) && !sizes.hollow {
             thinned
         } else {
             &[][..]
@@ -713,6 +721,8 @@ pub struct VectorLayers {
     own: Pipelines,
     /// Quand chaque entité a sa taille : lignes, puis cercles.
     sized_line: wgpu::RenderPipeline,
+    /// Cœur des lignes vides, posé sur elles.
+    sized_core: wgpu::RenderPipeline,
     circle: wgpu::RenderPipeline,
     /// Découpe un polygone dans le pochoir, sans rien peindre.
     stencil: wgpu::RenderPipeline,
@@ -877,6 +887,7 @@ impl VectorLayers {
                 ),
             },
             sized_line: pipeline(&own, "vs_sized_line", "fs_line", list, &[], ignore, all),
+            sized_core: pipeline(&own, "vs_sized_core", "fs_line", list, &[], ignore, all),
             circle: pipeline(
                 &alone,
                 "vs_circle",
@@ -1116,10 +1127,11 @@ impl VectorLayers {
                 Some(_) if !sized => &self.own,
                 _ => &self.plain,
             };
-            let line = if sized {
-                &self.sized_line
-            } else {
-                &pipelines.line
+            let hollow = layer.sizes.as_ref().is_some_and(|sizes| sizes.hollow);
+            let lines = match (sized, hollow) {
+                (true, true) => &[&self.sized_line, &self.sized_core][..],
+                (true, false) => &[&self.sized_line],
+                _ => &[&pipelines.line],
             };
             let chosen = self.chosen.as_ref();
             let chosen = chosen.filter(|(chosen, _)| chosen.layer == layer.id);
@@ -1137,12 +1149,12 @@ impl VectorLayers {
                     layer.id,
                     &layer.style,
                     shown,
-                    (pipelines, line),
+                    (pipelines, lines),
                     &PARTS,
                 );
                 pass.set_stencil_reference(CUT);
                 // Un trait recouvre l'original.
-                let plain = (&self.plain, &self.plain.line);
+                let plain = (&self.plain, &[&self.plain.line][..]);
                 self.draw_parts(pass, chosen.id, &chosen.style, own, plain, &PARTS[..3]);
                 cut(pass, 0);
             } else {
@@ -1151,7 +1163,7 @@ impl VectorLayers {
                     layer.id,
                     &layer.style,
                     shown,
-                    (pipelines, line),
+                    (pipelines, lines),
                     &PARTS,
                 );
             }
@@ -1189,31 +1201,32 @@ impl VectorLayers {
         }
     }
 
+    /// `lines` : dessins des lignes, l'un sur l'autre.
     fn draw_parts(
         &self,
         pass: &mut wgpu::RenderPass,
         id: u32,
         style: &LayerStyle,
         shown: &[Shown],
-        (pipelines, line): (&Pipelines, &wgpu::RenderPipeline),
+        (pipelines, lines): (&Pipelines, &[&wgpu::RenderPipeline]),
         parts: &[Part],
     ) {
         for part in (parts.iter().copied()).filter(|part| part.is_seen(style)) {
-            let pipeline = match (part, &pipelines.outline) {
-                (Part::Fill, _) => &pipelines.fill,
-                (Part::Outline, Some([outline, body])) => {
-                    if style.outline_width > THICK_OUTLINE {
-                        self.draw_part(pass, id, shown, part, outline);
-                        body
-                    } else {
-                        outline
-                    }
+            let outlines;
+            let drawings = match (part, &pipelines.outline) {
+                (Part::Fill, _) => &[&pipelines.fill][..],
+                (Part::Outline, Some(both)) => {
+                    outlines = both.each_ref();
+                    let thick = style.outline_width > THICK_OUTLINE;
+                    if thick { &outlines } else { &outlines[..1] }
                 }
-                (Part::Outline, _) => &pipelines.line,
-                (Part::Line, _) => line,
-                (Part::Point | Part::Circle, _) => &pipelines.point,
+                (Part::Outline, _) => &[&pipelines.line],
+                (Part::Line, _) => lines,
+                (Part::Point | Part::Circle, _) => &[&pipelines.point],
             };
-            self.draw_part(pass, id, shown, part, pipeline);
+            for pipeline in drawings {
+                self.draw_part(pass, id, shown, part, pipeline);
+            }
         }
     }
 

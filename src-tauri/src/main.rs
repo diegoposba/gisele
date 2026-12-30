@@ -259,6 +259,12 @@ fn set_scale(
     layers.set_scale(&app, id, scale, ground);
 }
 
+/// `look` : type dont les tailles d'une couche prennent les couleurs. `Simple` : les leurs.
+#[tauri::command]
+fn set_size_color(id: u32, look: Look, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_size_color(&app, id, look);
+}
+
 /// `axis` : 0 pour le premier nombre, 1 pour le second.
 #[tauri::command]
 fn set_axis_limits(
@@ -283,17 +289,18 @@ fn set_axis_title(
     layers.set_axis_title(&app, id, axis, title);
 }
 
-/// Change une ligne de la légende. `rank` : celui de sa valeur ou de sa classe. `None` : les entités
-/// sans valeur.
+/// Change une ligne de la légende de ce type. `rank` : celui de sa valeur ou de sa classe. `None` :
+/// les entités sans valeur.
 #[tauri::command]
 fn set_entry(
     id: u32,
+    look: Look,
     rank: Option<u32>,
     entry: Entry,
     app: AppHandle,
     layers: tauri::State<'_, Layers>,
 ) {
-    layers.set_entry(&app, id, rank, entry);
+    layers.set_entry(&app, id, look, rank, entry);
 }
 
 /// `from`, `to` : places dans la légende.
@@ -311,34 +318,37 @@ fn move_category(
 #[tauri::command]
 fn set_legend_title(
     id: u32,
+    look: Look,
     title: Option<String>,
     app: AppHandle,
     layers: tauri::State<'_, Layers>,
 ) {
-    layers.set_legend_title(&app, id, title);
+    layers.set_legend_title(&app, id, look, title);
 }
 
 #[tauri::command]
 fn set_palette(
     id: u32,
+    look: Look,
     palette: String,
     reversed: bool,
     app: AppHandle,
     layers: tauri::State<'_, Layers>,
 ) {
-    layers.set_palette(&app, id, palette, reversed);
+    layers.set_palette(&app, id, look, palette, reversed);
 }
 
 /// `same` : un seul contour, `color`, pour toute la légende.
 #[tauri::command]
 fn set_legend_outline(
     id: u32,
+    look: Look,
     same: bool,
     color: [u8; 3],
     app: AppHandle,
     layers: tauri::State<'_, Layers>,
 ) {
-    layers.set_outline(&app, id, same, color);
+    layers.set_outline(&app, id, look, same, color);
 }
 
 /// Change une couche de place, et de groupe. `to` : rang dans l'ordre de dessin, 0 tout en bas.
@@ -879,6 +889,7 @@ fn main() {
             cross_by,
             size_by,
             set_scale,
+            set_size_color,
             set_grid,
             set_axis_limits,
             set_axis_title,

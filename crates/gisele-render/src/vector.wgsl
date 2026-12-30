@@ -56,6 +56,10 @@ const NEAR: f32 = 0.05;
 const NOWHERE: vec4<f32> = vec4<f32>(0.0, 0.0, 2.0, 1.0);
 // Part de la surface que couvrent les hachures.
 const HATCHED: f32 = 0.22;
+// Ajouté au rang d'une teinte, il vide l'entité : il ne reste que son bord. Le même que dans vector.rs.
+const HOLLOW: u32 = 0x80000000u;
+// Épaisseur de ce bord, en pixels.
+const HOLLOW_EDGE: f32 = 2.0;
 
 // Soustraire des entiers est exact : la précision reste bonne à fort zoom, partout sur Terre.
 fn to_screen(p: vec2<u32>) -> vec4<f32> {
@@ -76,7 +80,11 @@ fn to_screen(p: vec2<u32>) -> vec4<f32> {
 // Teinte d'une entité. Le rang d'un sommet qui n'est le premier d'aucune forme n'a pas de sens, et
 // ce qu'il donne ne sert à rien.
 fn own_tint(feature: u32) -> Tint {
-    return tints[classes[min(feature, arrayLength(&classes) - 1u)]];
+    return tints[classes[min(feature, arrayLength(&classes) - 1u)] & ~HOLLOW];
+}
+
+fn is_hollow(feature: u32) -> bool {
+    return classes[min(feature, arrayLength(&classes) - 1u)] >= HOLLOW;
 }
 
 fn own_color(feature: u32) -> vec4<f32> {
@@ -233,6 +241,24 @@ fn vs_sized_line(
     return out;
 }
 
+// Cœur d'une ligne vide, posé sur elle : il en laisse voir les deux bords.
+@vertex
+fn vs_sized_core(
+    @builtin(vertex_index) index: u32,
+    @builtin(instance_index) first: u32,
+) -> Stroke {
+    let owner = sides[index / 3u].x;
+    let whole = own_size(shares[min(owner, arrayLength(&shares) - 1u)]);
+    let size = whole - 2.0 * clamp(whole / 4.0, 1.0, HOLLOW_EDGE);
+    let drawn = max(size, view.pixel);
+    var out = stroke(index, first, drawn);
+    out.color = vec4<f32>(paint.ring.rgb, paint.color.a * size / drawn);
+    if size <= 0.0 || !is_hollow(owner) {
+        out.position = NOWHERE;
+    }
+    return out;
+}
+
 // Contour d'un polygone : de chaque côté, celui de l'entité qui s'y trouve.
 @vertex
 fn vs_own_outline(
@@ -341,6 +367,8 @@ struct Circle {
     @location(1) @interpolate(flat) radius: vec2<f32>,
     @location(2) @interpolate(flat) color: vec4<f32>,
     @location(3) @interpolate(flat) ring: vec3<f32>,
+    // Opacité de l'intérieur : zéro s'il est vide.
+    @location(4) @interpolate(flat) inside: f32,
 }
 
 // Cercle dont la surface suit une valeur. Son contour est compris dedans : il ne le grossit pas.
@@ -365,6 +393,12 @@ fn vs_circle(
     out.color.a *= (radius / drawn) * (radius / drawn);
     // Un petit cercle reste d'abord de sa couleur.
     out.radius = vec2<f32>(drawn, min(paint.ring_size, drawn / 3.0));
+    out.inside = 1.0;
+    if is_hollow(owner) {
+        out.ring = out.color.rgb;
+        out.radius.y = min(max(paint.ring_size, HOLLOW_EDGE), drawn / 3.0);
+        out.inside = 0.0;
+    }
     let reach = drawn + view.pixel;
     out.offset = vec2<f32>(
         select(-reach, reach, (corner & 1u) == 1u),
@@ -382,9 +416,9 @@ fn vs_circle(
 @fragment
 fn fs_circle(in: Circle) -> @location(0) vec4<f32> {
     let distance = length(in.offset) - in.radius.x;
-    var color = in.color.rgb;
+    var color = vec4<f32>(in.color.rgb, in.inside);
     if in.radius.y > 0.0 {
-        color = mix(in.ring, color, coverage(distance + in.radius.y));
+        color = mix(vec4<f32>(in.ring, 1.0), color, coverage(distance + in.radius.y));
     }
-    return vec4<f32>(color, in.color.a * coverage(distance));
+    return vec4<f32>(color.rgb, color.a * in.color.a * coverage(distance));
 }

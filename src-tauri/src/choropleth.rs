@@ -12,13 +12,12 @@ use gisele_core::classes::{Cut, Spread, class_of};
 use gisele_core::crs::Crs;
 use gisele_core::layer::VectorData;
 use gisele_io::Attributes;
-use gisele_render::{Classes, Tint};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::filters::{Columns, Facts};
 use crate::layers::{LayerInfo, LayerList, guard};
-use crate::legend::{Entry, Legend, Look, Ramp, first_ramp, ramp};
+use crate::legend::{Colors, Entry, Legend, Look, Ramp, first_ramp, ramp};
 
 /// Nombre de classes que l'on peut demander.
 const CLASSES: std::ops::RangeInclusive<usize> = 2..=20;
@@ -394,8 +393,8 @@ impl Choropleth {
         }
     }
 
-    /// Une teinte par rang, puis celle des entités sans valeur.
-    fn tints(&self) -> Vec<Tint> {
+    /// Un aspect par rang, puis celui des entités sans valeur.
+    fn aspects(&self) -> Vec<Entry> {
         let mut entries: Vec<_> = if self.plan.is_continuous() {
             let places = (0..LEVELS).map(|rank| rank as f64 / (LEVELS - 1) as f64);
             let (ramp, reversed) = (self.ramp(), self.legend.reversed);
@@ -407,9 +406,6 @@ impl Choropleth {
         };
         entries.push(self.legend.empty.clone());
         entries
-            .iter()
-            .map(|entry| self.legend.tint(entry))
-            .collect()
     }
 }
 
@@ -607,7 +603,7 @@ impl LayerInfo {
     /// Choroplèthe qu'elle montre, si elle est représentée ainsi.
     pub fn shown_choropleth(&self) -> Option<&Choropleth> {
         let shown = self.choropleth.as_ref();
-        shown.filter(|_| self.look == Look::Choropleth)
+        shown.filter(|_| self.hue() == Look::Choropleth)
     }
 
     /// Son classement est celui de ses réglages, d'après ses attributs actuels.
@@ -620,7 +616,7 @@ impl LayerInfo {
 
     /// Prend ce classement s'il est encore d'actualité, avec les limites qu'il a trouvées.
     pub fn graded_by(&mut self, grading: &Arc<Grading>) {
-        let shown = self.look == Look::Choropleth && grading.is_of(self.facts());
+        let shown = self.hue() == Look::Choropleth && grading.is_of(self.facts());
         let Some(choropleth) = self.choropleth.as_mut().filter(|_| shown) else {
             return;
         };
@@ -634,12 +630,11 @@ impl LayerInfo {
     }
 
     /// Couleurs de ses entités. `None` : son champ n'existe plus.
-    pub fn graded(&self) -> Option<Classes> {
+    pub fn graded(&self) -> Option<Colors> {
         let (choropleth, grading) = self.shown_choropleth().zip(self.grading.as_ref())?;
-        grading.lost().is_none().then(|| Classes {
-            of: grading.of.clone(),
-            tints: Arc::new(choropleth.tints()),
-        })
+        let outlines = self.outlines(&choropleth.legend);
+        let known = grading.lost().is_none();
+        known.then(|| Colors::new(&grading.of, &choropleth.aspects(), outlines))
     }
 }
 
@@ -867,11 +862,11 @@ mod tests {
         assert_eq!(follow(&columns, &mut list), 1);
         let ends = [ocre.at(0.0, false), ocre.at(1.0, false)];
         assert_eq!(painted(&list), [ends[1], ends[0], grey(), ends[0], ends[1]]);
-        list.set_palette(TOWN, "ocre".into(), true);
+        list.set_palette(TOWN, Look::Choropleth, "ocre".into(), true);
         assert_eq!(painted(&list)[0], ends[0], "inversée");
 
         // À deux teintes, le milieu est réglable aussi. Il disparaît avec elles.
-        list.set_palette(TOWN, "terre-et-ardoise".into(), false);
+        list.set_palette(TOWN, Look::Choropleth, "terre-et-ardoise".into(), false);
         follow(&columns, &mut list);
         assert_eq!(known(&list).limits, [20.0, 55.0, 90.0]);
         list.set_limits(TOWN, vec![20.0, 500.0]);
@@ -882,7 +877,7 @@ mod tests {
             painted(&list)[4],
             ramp("terre-et-ardoise").at(128.0 / 255.0, false)
         );
-        list.set_palette(TOWN, "ocre".into(), false);
+        list.set_palette(TOWN, Look::Choropleth, "ocre".into(), false);
         follow(&columns, &mut list);
         assert_eq!(known(&list).limits, [20.0, 500.0]);
 
@@ -955,7 +950,7 @@ mod tests {
             color: [1, 2, 3],
             ..Entry::new([0; 3])
         };
-        list.set_entry(TOWN, Some(0), entry);
+        list.set_entry(TOWN, Look::Choropleth, Some(0), entry);
         list.set_limits(TOWN, vec![10.0, 100.0]);
         assert_eq!(follow(&columns, &mut list), 1);
         let choropleth = known(&list);
@@ -1042,7 +1037,7 @@ mod tests {
                 hidden: true,
                 ..Entry::new([9; 3])
             };
-            list.set_entry(TOWN, rank, hidden);
+            list.set_entry(TOWN, Look::Choropleth, rank, hidden);
             follow(&columns, list);
             features(&list.layers[0].shown).map(<[u32]>::to_vec)
         };
@@ -1071,7 +1066,7 @@ mod tests {
         // Moyenne 154,25, écart-type 202 environ : une classe dessous, deux dessus.
         let limits = &known(&list).limits;
         assert_eq!((limits.len(), limits[0]), (2, 154.25));
-        list.set_palette(TOWN, "grenat-et-lagon".into(), false);
+        list.set_palette(TOWN, Look::Choropleth, "grenat-et-lagon".into(), false);
         follow(&columns, &mut list);
         let ramp = ramp("grenat-et-lagon");
         let colors: Vec<_> = known(&list).items.iter().map(|entry| entry.color).collect();
