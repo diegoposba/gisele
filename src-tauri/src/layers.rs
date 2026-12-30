@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -265,6 +266,9 @@ pub struct LayerList {
     /// Fond de carte choisi. `None` : celui du thème.
     #[serde(skip)]
     pub basemap: Option<Basemap>,
+    /// Échelle de la carte, en mètres par pixel. Zéro : pas encore connue.
+    #[serde(skip)]
+    pub scale: f64,
 }
 
 impl LayerInfo {
@@ -396,6 +400,9 @@ impl Layers {
         let (result, list) = {
             let mut list = self.list.lock().unwrap();
             let result = change(&mut list);
+            // Une couche a pu arriver, ou se mettre à suivre le zoom.
+            let scale = list.scale;
+            list.zoomed(scale);
             list.history = self.history.lock().unwrap().reach();
             let placed = list.placed();
             app.state::<MapView>().send(Message::ArrangeLayers(placed));
@@ -434,6 +441,7 @@ impl Layers {
             });
             *list = LayerList {
                 session: list.session + 1,
+                scale: list.scale,
                 ..next
             };
         });
@@ -1121,6 +1129,21 @@ fn reproject(job: &Job, projection: Projection) -> Result<(), (String, &'static 
             .send(Message::SetProjection { projection, meshes });
     });
     Ok(())
+}
+
+/// Fait suivre le zoom aux hexagones qui le demandent. `scales` : échelles de la carte, au fil de ses
+/// mouvements.
+pub fn follow_zoom(app: &AppHandle, scales: &Receiver<f64>) {
+    while let Ok(scale) = scales.recv() {
+        // Seule la dernière compte.
+        let scale = scales.try_iter().last().unwrap_or(scale);
+        let layers = app.state::<Layers>();
+        let changed = layers.list.lock().unwrap().zoomed(scale);
+        if changed {
+            layers.change(app, |_| {});
+            follow(app.clone());
+        }
+    }
 }
 
 /// Fait suivre leurs tableaux aux couches, puis leurs filtres à la table et à la carte. Un filtre

@@ -47,7 +47,8 @@
   /** Des couleurs d'après un nombre : une choroplèthe, ou des hexagones. */
   const shades = $derived('limits' in legend ? legend : null);
   const grading = $derived(gradingOf(layer, look));
-  const width = $derived('grid' in legend && legend.grid.size !== null ? legend.grid.size : null);
+  /** Taille des hexagones que la carte montre. */
+  const width = $derived('grid' in legend ? (layer.gathered?.size ?? legend.grid.size) : null);
   const bivariate = $derived('axes' in legend ? legend : null);
   const size = $derived('scale' in legend ? legend : null);
   const heatmap = $derived('spreading' in legend ? legend : null);

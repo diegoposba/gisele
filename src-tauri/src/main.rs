@@ -877,11 +877,11 @@ fn main() {
                 .get_webview_window("main")
                 .expect("fenêtre principale absente");
             let cache = app.path().app_cache_dir()?.join("tuiles").join("osm");
+            app.manage(Layers::default());
             let view = map_view::start(app.handle().clone(), window, cache);
             let recents = app.path().app_data_dir()?.join("projets-recents.json");
             app.manage(Session::new(recents));
             app.manage(view);
-            app.manage(Layers::default());
             app.manage(Seen::default());
             Ok(())
         })

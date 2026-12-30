@@ -18,6 +18,8 @@ export type RenderStats = Orientation & {
   frames: number;
   zoom: number;
   metersPerPixel: number;
+  /** La même chose en un lieu fixe : seul le zoom la change. */
+  scale: number;
   pendingTiles: number;
   networkError: boolean;
   basemap: BasemapId;

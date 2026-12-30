@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::h3::Cells;
+use crate::layers::follow_zoom;
 use crate::measure::{Recorder, now_ms};
 use crate::selection::{highlight, highlight_sized};
 use crate::size::Own;
@@ -245,6 +246,8 @@ pub struct RenderStats {
     pub zoom: f64,
     /// Mètres au sol par pixel logique, au centre de la vue.
     pub meters_per_pixel: f64,
+    /// La même chose en un lieu fixe : voir [`Camera::scale`].
+    pub scale: f64,
     pub pending_tiles: usize,
     pub network_error: bool,
     pub basemap: Basemap,
@@ -284,11 +287,16 @@ pub fn start(app: AppHandle, window: WebviewWindow, cache_folder: PathBuf) -> Ma
     let recorder = Arc::new(Mutex::new(None));
     let (shared, tile_sender) = (stats.clone(), sender.clone());
     let frames = recorder.clone();
+    let (scales, zooms) = mpsc::channel();
+    // À part : la carte n'attend jamais la liste des couches.
+    let follower = app.clone();
+    thread::spawn(move || follow_zoom(&follower, &zooms));
     thread::Builder::new()
         .name("rendu".into())
         .spawn(move || {
-            let result = start_loader(cache_folder, tile_sender)
-                .and_then(|loader| run(&app, window, &receiver, &loader, &shared, &frames));
+            let result = start_loader(cache_folder, tile_sender).and_then(|loader| {
+                run(&app, window, &receiver, &loader, &shared, &frames, &scales)
+            });
             if let Err(code) = result {
                 eprintln!("Rendu arrêté : {code}");
                 let _ = app.emit("render-error", code);
@@ -869,6 +877,7 @@ fn run(
     loader: &TileLoader,
     stats: &Mutex<RenderStats>,
     recorder: &Mutex<Option<Recorder>>,
+    scales: &Sender<f64>,
 ) -> Result<(), &'static str> {
     let size = window.inner_size().map_err(|_| "window_size")?;
     let scale = window.scale_factor().unwrap_or(1.0);
@@ -915,6 +924,7 @@ fn run(
     let mut last_step = Instant::now();
     let mut last_stats: Option<Instant> = None;
     let mut last_cursor: Option<[f64; 2]> = None;
+    let mut last_scale = 0.0;
     let mut last_orientation = map.orientation();
     let mut last_anchor: Option<Anchor> = None;
     let mut last_view = (map.camera, map.view);
@@ -954,6 +964,11 @@ fn run(
         }
         last_step = now;
 
+        let scale = map.camera.scale();
+        if scale != last_scale {
+            last_scale = scale;
+            let _ = scales.send(scale);
+        }
         let cursor = map.cursor_position();
         if cursor != last_cursor {
             last_cursor = cursor;
@@ -1037,6 +1052,7 @@ fn run(
             s.frames += 1;
             s.zoom = map.camera.zoom;
             s.meters_per_pixel = map.camera.meters_per_pixel();
+            s.scale = map.camera.scale();
             s.pending_tiles = missing.len();
             s.network_error = map.network_error && !missing.is_empty();
             s.basemap = map.basemap();

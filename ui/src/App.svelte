@@ -395,7 +395,7 @@
         {#if selected && isTable(selected)}
           <p>{m.style_table()}</p>
         {:else if selected}
-          {#key selected.id}<StylePanel layer={selected} />{/key}
+          {#key selected.id}<StylePanel layer={selected} scale={stats?.scale ?? 0} />{/key}
         {:else}
           <p>{m.style_none()}</p>
         {/if}

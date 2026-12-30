@@ -277,6 +277,7 @@
   "h3_width": "Hexagones de {width}",
   "h3_hexagon": "{count} hexagone",
   "h3_hexagons": "{count} hexagones",
+  "h3_follow": "Suivre le zoom",
   "h3_code": "Identifiant H3",
   "palette_spectre": "Spectre",
   "palette_crepuscule": "Crépuscule",

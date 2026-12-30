@@ -11,9 +11,11 @@
     formatHexagons,
     formatWidth,
     setGrid,
+    sizeAt,
     sizeFor,
     SMALLEST,
     statistics,
+    widthOf,
     type Grid,
   } from './hexagons';
   import { formatPercent, formatSize, type Layer } from './layers';
@@ -24,7 +26,12 @@
   import RangeField from './RangeField.svelte';
   import ShadesPanel from './ShadesPanel.svelte';
 
-  let { layer }: { layer: Layer } = $props();
+  type Props = {
+    layer: Layer;
+    /** Échelle de la carte, en mètres par pixel. Zéro : pas encore connue. */
+    scale: number;
+  };
+  let { layer, scale }: Props = $props();
 
   const hexagons = $derived(layer.h3!);
   const words = $derived(wordsFor(layer.kind));
@@ -40,6 +47,8 @@
     void [layer.edition, hexagons.sameOutline];
     return untrack(() => hexagons.outline);
   });
+  /** Taille du moment. */
+  const size = $derived(sizeAt(grid, scale));
   let error = $state<string | null>(null);
   /** Le choix de la couleur du contour est déplié. */
   let open = $state(false);
@@ -47,6 +56,11 @@
   function set(change: Partial<Grid>) {
     grid = { ...grid, ...change };
     setGrid(layer.id, grid);
+  }
+
+  /** `follow` : garder à l'écran la largeur que cette taille y a maintenant. */
+  function resize(size: number, follow = grid.pixels !== null) {
+    set({ size, pixels: follow && scale ? widthOf(size) / scale : null });
   }
 
   const values = () =>
@@ -89,17 +103,24 @@
       <span>{statistics().find(({ statistic }) => statistic === hexagons.statistic)?.text}</span>
     </MenuField>
   {/if}
-  {#if grid.size !== null}
-    {const size = $derived(grid.size)}
+  {#if size !== null}
     <!-- Vers la droite, ils grandissent : la taille 0 de H3 est la plus grande. -->
     <RangeField
       label={m.style_size()}
       value={SMALLEST - size}
       max={SMALLEST}
       text={formatWidth(size)}
-      onvalue={(value) => set({ size: SMALLEST - value })}
-      onwrite={(value, written) => set({ size: sizeFor(value, written, size) })}
+      onvalue={(value) => resize(SMALLEST - value)}
+      onwrite={(value, written) => resize(sizeFor(value, written, size))}
     />
+    <label class="follow">
+      <input
+        type="checkbox"
+        checked={grid.pixels !== null}
+        onchange={({ currentTarget }) => resize(size, currentTarget.checked)}
+      />
+      {m.h3_follow()}
+    </label>
   {/if}
 </ShadesPanel>
 
@@ -178,5 +199,9 @@
     justify-self: start;
     gap: 8px;
     cursor: pointer;
+  }
+
+  .follow {
+    margin-left: calc(var(--nom-largeur) + 10px);
   }
 </style>

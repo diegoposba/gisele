@@ -235,6 +235,7 @@ impl Project {
         }
         for layer in &mut content.layers {
             layer.folded = false;
+            layer.hexagons = layer.hexagons.take().map(Hexagons::chosen);
         }
         content
     }

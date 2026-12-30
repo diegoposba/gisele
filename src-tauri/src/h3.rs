@@ -34,6 +34,11 @@ const SMALL: f64 = 0.01;
 pub struct Grid {
     /// Taille H3, de 0 à 15. `None` : Gisèle va en proposer une.
     size: Option<u8>,
+    /// Leur largeur voulue à l'écran, en pixels, s'ils suivent le zoom.
+    pixels: Option<f64>,
+    /// Taille H3 qui la donne en ce moment : voir [`LayerList::zoomed`].
+    #[serde(skip)]
+    now: Option<u8>,
     /// Opacité de leur intérieur, en pour cent.
     opacity: u8,
     outline_width: f32,
@@ -45,6 +50,8 @@ impl Default for Grid {
     fn default() -> Self {
         Self {
             size: None,
+            pixels: None,
+            now: None,
             opacity: 85,
             outline_width: 0.5,
             shown: false,
@@ -56,10 +63,25 @@ impl Grid {
     fn settled(self) -> Self {
         Self {
             size: self.size.map(|size| size.min(*SIZES.end())),
+            pixels: self
+                .pixels
+                .filter(|pixels| *pixels > 0.0 && pixels.is_finite()),
             opacity: self.opacity.min(100),
             outline_width: self.outline_width.clamp(0.0, THICKEST),
+            now: None,
             ..self
         }
+    }
+
+    /// Taille H3 à montrer. `None` : Gisèle va en proposer une.
+    fn size(self) -> Option<u8> {
+        self.now.or(self.size)
+    }
+
+    /// `scale` : celle de la carte, en mètres par pixel. Zéro : pas encore connue.
+    fn follow(&mut self, scale: f64) {
+        let pixels = self.pixels.filter(|_| scale > 0.0);
+        self.now = pixels.map(|pixels| hexagons::nearest(pixels * scale));
     }
 
     fn style(self) -> LayerStyle {
@@ -125,6 +147,15 @@ impl Hexagons {
             shades: self.shades.settled(),
             ..self
         }
+    }
+
+    /// Ce qui en a été choisi. S'ils suivent le zoom, leurs classes changent avec lui.
+    pub fn chosen(mut self) -> Self {
+        self.grid.now = None;
+        if self.grid.pixels.is_some() {
+            self.shades = self.shades.chosen();
+        }
+        self
     }
 
     /// Champ dont ils dépendent.
@@ -209,14 +240,22 @@ pub struct Gathered {
 /// De quoi dessiner l'histogramme et écrire la légende.
 impl Serialize for Gathered {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        GradingBrief {
+        #[derive(Serialize)]
+        struct Brief<'a> {
+            #[serde(flatten)]
+            grading: GradingBrief<'a>,
+            /// Taille H3 de ceux que la carte montre.
+            size: u8,
+        }
+        let grading = GradingBrief {
             found: true,
             empty: self.spread.count() < self.values.len(),
             range: self.spread.range(),
             mean: Some(self.spread.mean()),
             histogram: Some(&self.spread.histogram(BINS)),
-        }
-        .serialize(serializer)
+        };
+        let size = self.hive.size;
+        Brief { grading, size }.serialize(serializer)
     }
 }
 
@@ -229,7 +268,7 @@ impl Gathered {
         projection: Projection,
         before: Option<&Self>,
     ) -> Result<Self, &'static str> {
-        let size = hexagons.grid.size.unwrap_or(locating.proposed);
+        let size = hexagons.grid.size().unwrap_or(locating.proposed);
         let counted = before.filter(|before| before.hive.counts(locating, kept, size));
         let hive = match counted {
             Some(before) => before.hive.clone(),
@@ -272,7 +311,7 @@ impl Gathered {
     /// Ils comptent ce que demandent ces réglages.
     fn is_of(&self, hexagons: &Hexagons, locating: &Arc<Locating>) -> bool {
         Arc::ptr_eq(&self.hive.locating, locating)
-            && hexagons.grid.size.is_none_or(|size| self.hive.size == size)
+            && (hexagons.grid.size()).is_none_or(|size| self.hive.size == size)
             && self.statistic == hexagons.statistic
     }
 
@@ -501,6 +540,19 @@ impl LayerInfo {
 }
 
 impl LayerList {
+    /// Donne leur taille du moment aux hexagones qui suivent le zoom. `scale` : celle de la carte, en
+    /// mètres par pixel. Vrai si l'un d'eux en change.
+    pub fn zoomed(&mut self, scale: f64) -> bool {
+        self.scale = scale;
+        let mut changed = false;
+        for hexagons in self.layers.iter_mut().filter_map(|l| l.hexagons.as_mut()) {
+            let before = hexagons.grid.now;
+            hexagons.grid.follow(scale);
+            changed |= hexagons.grid.now != before;
+        }
+        changed
+    }
+
     pub fn set_grid(&mut self, id: u32, grid: Grid) {
         let rank = self.rank(id);
         if let Some(hexagons) = rank.and_then(|rank| self.layers[rank].hexagons.as_mut()) {
@@ -868,6 +920,73 @@ mod tests {
         list.layers[0].show_all();
         follow(&columns, &mut list);
         assert_eq!(read(&list)[2], Some(1.0));
+    }
+
+    #[test]
+    fn hexagons_follow_the_zoom_without_changing_the_project() {
+        let columns = Columns::default();
+        let mut list = points(&[(0, "1"), (0, "2"), (0, "3"), (1, "4"), (1, "5"), (2, "6")]);
+        hexed(&columns, &mut list);
+        // À cette échelle, un hexagone de taille 5 fait 100 pixels.
+        let scale = hexagons::width(5) / 100.0;
+        assert!(!list.zoomed(scale), "il faut le demander");
+        let pixels = Some(100.0);
+        list.set_grid(
+            LAYER,
+            Grid {
+                pixels,
+                ..grid(&list)
+            },
+        );
+        assert!(list.zoomed(scale) && follow(&columns, &mut list) == 0);
+        let size = |list: &LayerList| list.layers[0].gathered.as_ref().unwrap().hive.size;
+        assert_eq!((size(&list), read(&list)[0]), (5, Some(3.0)));
+
+        // Une classe cachée et nommée, avant de s'éloigner.
+        let entry = Entry {
+            hidden: true,
+            name: Some("Dense".into()),
+            ..known(&list).shades.items[2].clone()
+        };
+        list.set_entry(LAYER, Look::H3, Some(2), entry.clone());
+        follow(&columns, &mut list);
+        assert_eq!(read(&list), [None, Some(2.0), Some(1.0)]);
+        let chosen = Project::content(&list);
+
+        assert!(!list.zoomed(scale * 1.5), "la plus proche reste la même");
+        assert!(list.zoomed(scale * 7f64.sqrt()));
+        // En attendant, la carte garde ceux d'avant.
+        assert!(matches!(list.layers[0].hexed(), Paint::Awaited));
+        follow(&columns, &mut list);
+        assert_eq!(size(&list), 4);
+        // Moins d'hexagones que de classes : il en manque.
+        assert!(list.zoomed(scale * 1e6));
+        follow(&columns, &mut list);
+        assert_eq!((size(&list), known(&list).shades.items.len()), (0, 2));
+        assert!(
+            Project::content(&list) == chosen,
+            "zoomer n'est pas modifier"
+        );
+        let saved = serde_json::to_string(&Project::content(&list)).unwrap();
+        assert!(saved.contains("Dense"));
+
+        list.zoomed(scale);
+        follow(&columns, &mut list);
+        assert_eq!(read(&list), [None, Some(2.0), Some(1.0)]);
+        assert_eq!(known(&list).shades.items[2], entry);
+        assert!(Project::content(&list) == chosen);
+
+        // Une taille fixe, de nouveau.
+        list.set_grid(
+            LAYER,
+            Grid {
+                pixels: None,
+                ..grid(&list)
+            },
+        );
+        assert!(!list.zoomed(scale * 1e6));
+        assert_eq!(follow(&columns, &mut list), 0);
+        assert_eq!(size(&list), 5);
     }
 
     #[test]

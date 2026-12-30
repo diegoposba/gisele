@@ -23,7 +23,12 @@
     type LayerStyle,
   } from './style';
 
-  let { layer }: { layer: Layer } = $props();
+  type Props = {
+    layer: Layer;
+    /** Échelle de la carte, en mètres par pixel. */
+    scale: number;
+  };
+  let { layer, scale }: Props = $props();
 
   const edition = $derived(layer.edition);
   // Attendre la réponse de Rust ferait reculer les curseurs : elle ne compte que si l'aspect change
@@ -91,7 +96,7 @@
   {#if layer.look === 'bivariate'}<BivariatePanel {layer} />{/if}
   {#if layer.look === 'size'}<SizePanel {layer} />{/if}
   {#if layer.look === 'heatmap' && layer.heatmap}<HeatmapPanel {layer} />{/if}
-  {#if layer.look === 'h3' && layer.h3}<HexagonPanel {layer} />{/if}
+  {#if layer.look === 'h3' && layer.h3}<HexagonPanel {layer} {scale} />{/if}
 </div>
 {#each sections as { title, fields } (title)}
   <section aria-label={title}>

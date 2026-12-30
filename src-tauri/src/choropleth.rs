@@ -141,8 +141,19 @@ pub struct Shades {
     middle: Option<usize>,
     /// Aspect de chaque classe. Vide pour un dégradé.
     pub items: Vec<Entry>,
+    /// Aspects choisis quand il y avait un autre nombre de classes. Une autre taille d'hexagones, ou
+    /// un filtre, en donne parfois moins : ils reviennent avec elles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    aside: Vec<Aside>,
     #[serde(flatten)]
     pub legend: Legend,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Aside {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    middle: Option<usize>,
+    items: Vec<Entry>,
 }
 
 /// Des nombres écrits en texte se relisent tels quels, au dernier chiffre près : une valeur posée
@@ -239,6 +250,7 @@ impl Shades {
             limits: Vec::new(),
             middle: None,
             items: Vec::new(),
+            aside: Vec::new(),
             legend,
         }
     }
@@ -278,30 +290,56 @@ impl Shades {
         ramp(&self.legend.palette)
     }
 
-    /// Redonne à chaque classe sa couleur dans la palette.
-    pub fn paint(&mut self) {
+    /// Couleur de chaque classe dans la palette. `middle` : voir [`Shades::middle`].
+    fn colors(&self, count: usize, middle: Option<usize>) -> impl Iterator<Item = [u8; 3]> + use<> {
         let (ramp, reversed) = (self.ramp(), self.legend.reversed);
-        let count = self.items.len();
         // Une palette à deux teintes garde son milieu à la moyenne, même s'il y a plus de classes
         // d'un côté.
-        let (skipped, steps) = match self.middle.filter(|_| ramp.diverging) {
+        let (skipped, steps) = match middle.filter(|_| ramp.diverging) {
             Some(below) => {
                 let most = below.max(count.saturating_sub(below));
                 (most - below, 2 * most - 1)
             }
             None => (0, count.saturating_sub(1)),
         };
-        for (rank, entry) in self.items.iter_mut().enumerate() {
+        (0..count).map(move |rank| {
             let place = match steps {
                 0 => 0.5,
                 steps => (skipped + rank) as f64 / steps as f64,
             };
-            entry.color = ramp.at(place, reversed);
+            ramp.at(place, reversed)
+        })
+    }
+
+    /// Redonne à chaque classe sa couleur dans la palette.
+    pub fn paint(&mut self) {
+        let colors = self.colors(self.items.len(), self.middle);
+        for (entry, color) in self.items.iter_mut().zip(colors) {
+            entry.color = color;
+        }
+        for rank in 0..self.aside.len() {
+            let aside = &self.aside[rank];
+            let colors = self.colors(aside.items.len(), aside.middle);
+            for (entry, color) in self.aside[rank].items.iter_mut().zip(colors) {
+                entry.color = color;
+            }
         }
     }
 
-    /// Prend ces limites. L'aspect des classes ne reste que s'il y en a toujours autant.
+    /// L'aspect actuel des classes, si ce n'est pas celui que donne la palette.
+    fn own_looks(&self) -> Option<Aside> {
+        let colors = self.colors(self.items.len(), self.middle);
+        let plain = self.items.iter().cloned().eq(colors.map(Entry::new));
+        (!plain).then(|| Aside {
+            middle: self.middle,
+            items: self.items.clone(),
+        })
+    }
+
+    /// Prend ces limites. L'aspect des classes ne reste que s'il y en a toujours autant : sinon, il
+    /// est mis de côté.
     pub fn follow(&mut self, limits: Vec<f64>, spread: &Spread) {
+        let before = self.own_looks();
         self.limits = limits;
         if self.plan.method == Method::Deviation {
             let below = self.limits.partition_point(|limit| *limit < spread.mean());
@@ -313,19 +351,63 @@ impl Shades {
                 self.items.clear();
             }
         }
-        self.dress();
+        if self.items.len() != self.count() {
+            self.aside.extend(before);
+            self.dress();
+            if let Some(known) = self.take_aside(self.items.len(), self.middle) {
+                self.items = known;
+            }
+        }
+    }
+
+    /// Reprend l'aspect choisi pour autant de classes, si c'est le cas.
+    fn take_aside(&mut self, count: usize, middle: Option<usize>) -> Option<Vec<Entry>> {
+        let split = self.ramp().diverging;
+        let same = |aside: &Aside| aside.items.len() == count && (!split || aside.middle == middle);
+        let rank = self.aside.iter().rposition(same)?;
+        let known = self.aside.remove(rank);
+        // Un seul par nombre de classes : le dernier.
+        self.aside.retain(|aside| !same(aside));
+        Some(known.items)
+    }
+
+    /// Nombre de classes que donnent ses limites.
+    fn count(&self) -> usize {
+        match self.plan.method {
+            Method::Continuous => 0,
+            _ => self.limits.len() + 1,
+        }
     }
 
     /// Accorde l'aspect des classes à leur nombre.
     fn dress(&mut self) {
-        let count = match self.plan.method {
-            Method::Continuous => 0,
-            _ => self.limits.len() + 1,
-        };
+        let count = self.count();
         if self.items.len() != count {
-            self.items = vec![Entry::new([0; 3]); count];
-            self.paint();
+            let colors = self.colors(count, self.middle);
+            self.items = colors.map(Entry::new).collect();
         }
+    }
+
+    /// Ce qui en a été choisi : ni leurs limites, si elles se calculent, ni le nombre de classes
+    /// qu'elles donnent.
+    pub fn chosen(mut self) -> Self {
+        if self.plan.method != Method::Manual {
+            // Celui d'avant ne vaut plus rien.
+            self.take_aside(self.items.len(), self.middle);
+            self.aside.extend(self.own_looks());
+            let split = self.ramp().diverging;
+            for aside in self.aside.iter_mut().filter(|_| !split) {
+                aside.middle = None;
+            }
+            let order = |aside: &Aside| (aside.items.len(), aside.middle);
+            self.aside.sort_by_key(order);
+            self.items.clear();
+            self.middle = None;
+            if !self.by_hand {
+                self.limits.clear();
+            }
+        }
+        self
     }
 
     /// Limites qui conviennent à ces nombres.
@@ -381,6 +463,7 @@ impl Shades {
         }
         self.middle = None;
         self.items.clear();
+        self.aside.clear();
         self.follow(self.limits_for(spread), spread);
     }
 
@@ -396,6 +479,7 @@ impl Shades {
         } else {
             self.plan.method = Method::Manual;
             self.plan.classes = self.limits.len() + 1;
+            self.aside.clear();
             self.dress();
         }
     }
@@ -411,6 +495,10 @@ impl Shades {
         self.fit_ends();
         let looks = std::mem::take(&mut self.items);
         self.items = looks.into_iter().map(Entry::settled).collect();
+        for aside in &mut self.aside {
+            let looks = std::mem::take(&mut aside.items);
+            aside.items = looks.into_iter().map(Entry::settled).collect();
+        }
         self.dress();
         self
     }
@@ -424,7 +512,8 @@ impl Shades {
     }
 
     pub fn show_all(&mut self) {
-        let entries = self.items.iter_mut();
+        let aside = self.aside.iter_mut().flat_map(|aside| &mut aside.items);
+        let entries = self.items.iter_mut().chain(aside);
         let entries = entries.chain([&mut self.legend.empty]);
         entries.for_each(|entry| entry.hidden = false);
     }

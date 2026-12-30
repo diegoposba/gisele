@@ -5,7 +5,7 @@ import type { Bivariate, Crossing } from './bivariate';
 import type { Choropleth, Grading } from './choropleth';
 import type { Filter } from './filters';
 import type { Heatmap, Weighing } from './heatmap';
-import type { Hexagons, Locating } from './hexagons';
+import type { Gathered, Hexagons, Locating } from './hexagons';
 import type { Join } from './joins';
 import type { Look } from './legend';
 import { m } from './paraglide/messages.js';
@@ -66,7 +66,7 @@ export type Layer = {
   /** Où compter chacune de ses entités. `null` : cela se cherche. */
   locating: Locating | null;
   /** Répartition des nombres de ses hexagones. `null` : elle se calcule. */
-  gathered: Grading | null;
+  gathered: Gathered | null;
   /** Sa légende est dépliée. */
   open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */

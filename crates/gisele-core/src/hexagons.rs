@@ -100,6 +100,13 @@ pub fn width(size: u8) -> f64 {
     (EARTH / cells * 2.0 / 3f64.sqrt()).sqrt() * 1000.0
 }
 
+/// Taille dont la largeur est la plus proche de celle-ci, en mètres.
+pub fn nearest(width: f64) -> u8 {
+    let far = |size: &u8| (self::width(*size) / width).ln().abs();
+    let nearest = SIZES.min_by(|a, b| far(a).total_cmp(&far(b)));
+    nearest.unwrap_or_default()
+}
+
 /// Place de chaque entité, en longitude et latitude : son point, ou le centre d'un polygone. `NaN`
 /// si elle n'en a pas.
 pub fn places(data: &VectorData, crs: Crs) -> Vec<Position> {
@@ -209,10 +216,22 @@ pub fn proposed(places: &[Position]) -> u8 {
 
 /// Contours des hexagones, en longitude et latitude : une entité chacun, dans le même ordre.
 pub fn shape(hexagons: &[Hexagon]) -> VectorData {
+    let outlines = |part: &[Hexagon]| -> Vec<_> {
+        let outlines = part.iter().map(|hexagon| outline(hexagon.cell));
+        outlines.collect()
+    };
+    let parts: Vec<_> = thread::scope(|scope| {
+        let parts = hexagons.chunks(share(hexagons.len()));
+        let parts: Vec<_> = (parts.map(|part| scope.spawn(move || outlines(part)))).collect();
+        let parts = parts.into_iter().map(|part| part.join());
+        parts.collect::<Result<_, _>>()
+    })
+    .unwrap_or_else(|stopped| std::panic::resume_unwind(stopped));
     let mut shape = VectorData::default();
-    for hexagon in hexagons {
-        let rings = outline(hexagon.cell).into_iter();
-        shape.polygons.extend(rings.map(|ring| vec![ring]));
+    for rings in parts.into_iter().flatten() {
+        shape
+            .polygons
+            .extend(rings.into_iter().map(|ring| vec![ring]));
         shape.close_feature();
     }
     shape
@@ -282,6 +301,15 @@ mod tests {
 
     fn all(places: &[Position], values: &[f64], size: u8) -> Vec<Hexagon> {
         gather(places, Some(values), None, size)
+    }
+
+    #[test]
+    fn a_width_gives_the_nearest_size() {
+        for size in SIZES {
+            assert_eq!(nearest(width(size)), size);
+            assert_eq!(nearest(width(size) * 1.5), size);
+        }
+        assert_eq!((nearest(1e9), nearest(1e-3)), (0, 15));
     }
 
     /// Exemples de la documentation de H3 : ils ne doivent changer avec aucune version de la bibliothèque.

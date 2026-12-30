@@ -1,7 +1,7 @@
 // Hexagones H3 d'une couche : ses entités y sont comptées, ou un de leurs champs résumé. Rust les
 // regroupe et place les limites des classes, comme pour une choroplèthe.
 import { invoke } from '@tauri-apps/api/core';
-import type { Shades } from './choropleth';
+import type { Grading, Shades } from './choropleth';
 import type { Field } from './feature.svelte';
 import type { Weight } from './heatmap';
 import { counted, type Layer } from './layers';
@@ -16,6 +16,8 @@ export type Statistic = 'sum' | 'mean' | 'min' | 'max';
 export type Grid = {
   /** Taille H3 : de 0, la plus grande, à 15. `null` : Rust en cherche une. */
   size: number | null;
+  /** Leur largeur voulue à l'écran, s'ils suivent le zoom. */
+  pixels: number | null;
   /** En pour cent. */
   opacity: number;
   outlineWidth: number;
@@ -37,6 +39,12 @@ export type Locating = {
   found: boolean;
   /** Les surfaces sont en mètres carrés, et non en kilomètres carrés. */
   small: boolean;
+};
+
+/** Répartition de leurs nombres. */
+export type Gathered = Grading & {
+  /** Taille H3 de ceux que la carte montre. */
+  size: number;
 };
 
 /** Mêmes champs que `Cell`, au même endroit. */
@@ -73,13 +81,23 @@ export function formatWidth(size: number): string {
   return `${Number(value.toPrecision(2)).toLocaleString(getLocale())} ${unit}`;
 }
 
+/** Taille dont la largeur est la plus proche de celle-ci, en mètres. */
+function nearest(width: number): number {
+  const far = (size: number) => Math.abs(Math.log(widthOf(size) / width));
+  const sizes = Array.from({ length: SMALLEST + 1 }, (_, size) => size);
+  return sizes.reduce((best, size) => (far(size) < far(best) ? size : best));
+}
+
+/** Taille du moment. `scale` : échelle de la carte, en mètres par pixel. Même calcul que dans
+ *  src-tauri/src/h3.rs. */
+export function sizeAt({ size, pixels }: Grid, scale: number): number | null {
+  return pixels && scale ? nearest(pixels * scale) : size;
+}
+
 /** Taille la plus proche d'une largeur écrite, dans l'unité de `size` si elle n'en a pas. */
 export function sizeFor(value: number, written: string, size: number): number {
   const kilometers = /k/i.test(written) || (!/m/i.test(written) && widthOf(size) >= 1000);
-  const wanted = Math.log(Math.max(value, 1e-3) * (kilometers ? 1000 : 1));
-  const far = (size: number) => Math.abs(Math.log(widthOf(size)) - wanted);
-  const sizes = Array.from({ length: SMALLEST + 1 }, (_, size) => size);
-  return sizes.reduce((best, size) => (far(size) < far(best) ? size : best));
+  return nearest(Math.max(value, 1e-3) * (kilometers ? 1000 : 1));
 }
 
 /** Ce que donne un hexagone, en quelques mots : « population (somme) ». */
