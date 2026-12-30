@@ -377,18 +377,27 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Mesures**, en version finale, sur 441 734 ventes (30 Mo) : bilan en 0,15 s, lecture et mise en place en 0,4 s.
 - **Conséquences** : si les colonnes disparaissent du fichier, la couche garde sa place, un message le dit, et « Position des points » relit le fichier pour en choisir d'autres. Une position écrite dans une seule colonne (« 48.85, 2.35 ») n'est pas lue pour l'instant.
 
-## D033. Une couleur par entité, et les catégories (à valider par Diego, 2026-12-30)
+## D033. Une couleur par entité, et les catégories (revu avec Diego, à valider, 2026-12-30)
 - **Contexte** : toutes les entités d'une couche avaient le même aspect. M3 demande une couleur par entité, sans refaire la géométrie à chaque changement (D021 partageait les sommets, sans dire à qui ils sont).
+- **Première version refusée par Diego** : les huit valeurs les plus fréquentes avaient leur couleur, le reste allait dans « Autres », et le contour était un gris commun. Sur un champ aux valeurs nombreuses, presque tout était gris. Ce qui suit la remplace.
 - **Décision, dans le moteur** :
-  - Chaque sommet porte le rang de son entité. Deux tables font le reste : de l'entité à son rang de couleur, puis de ce rang à la couleur. Changer une couleur n'envoie que la seconde. Les prochains types (choroplèthe, H3) s'en serviront tels quels.
-  - Le contour garde une seule couleur pour toute la couche, réglable. S'il est assorti, il devient un gris neutre dès que la couche a plusieurs couleurs : la limite commune à deux entités n'est dessinée qu'une fois. Vu de loin, là où il ne serait plus qu'un voile, il prend la couleur de l'entité.
+  - Chaque sommet porte le rang de son entité. Deux tables font le reste : de l'entité à son rang de teinte, puis de ce rang à la teinte (fond et contour). Changer une couleur n'envoie que la seconde. Les prochains types (choroplèthe, H3) s'en serviront tels quels.
+  - Une limite commune reste dessinée une seule fois, mais connaît ses deux voisines : de chaque côté, la moitié du trait a le contour de l'entité qui s'y trouve. Au-delà de 2 px, un second dessin reprend les coins, où le bout rond d'un trait débordait sur le voisin.
+  - Vu de loin, là où il ne serait plus qu'un voile, le contour prend la couleur de l'entité.
 - **Décision, pour les catégories** :
-  - Les huit valeurs les plus fréquentes reçoivent une couleur ; le reste va dans « Autres », d'où l'on sort n'importe quelle valeur. Les entités sans valeur ont leur ligne. Au-delà de huit, l'œil ne distingue plus.
-  - Filtrer ne change ni les couleurs ni la légende, pour que deux cartes restent comparables. « Refaire » reprend les valeurs les plus fréquentes d'après les filtres.
+  - Une couleur pour **chaque** valeur, de la plus fréquente à la plus rare, quel que soit leur nombre. Il n'y a plus d'« Autres ». Les entités sans valeur ont leur ligne, grise. Des règles pour ne montrer que certaines valeurs viendront plus tard.
+  - Le contour de chaque catégorie est assorti à son fond, et peut se choisir. Une case, « Même contour pour toutes », le remplace par une couleur commune ; l'épaisseur l'est toujours.
+  - Un fichier qui gagne une valeur la voit s'ajouter à la fin de la légende. Les autres gardent leur couleur, même disparues du fichier.
+  - Filtrer ne change ni les couleurs ni la légende, pour que deux cartes restent comparables.
   - Cacher une catégorie la retire de la carte seulement, avec le même mécanisme qu'un filtre (D029) ; la table garde ses lignes.
-  - Rust range les entités d'après l'ensemble des valeurs choisies : changer un nom, un ordre, une couleur ou une palette ne recalcule rien.
+  - Un nom, un ordre, une couleur ou une palette changent sans rien recalculer. L'interface ne reçoit que les huit premières catégories avec la couche, et demande les autres à mesure qu'elle les montre.
   - Chaque type de représentation garde ses réglages quand on en change. Le projet les retient sans changer de version : ceux d'avant s'ouvrent comme avant.
-- **Palettes** : quatre, de huit couleurs, écrites pour Gisèle, et deux gris pour « Autres » et « Sans valeur ». Une seule source, `design/palettes.json`, lue par Rust et par l'interface. Écart CIEDE2000 minimal, daltonismes compris : 11,2 (Terroir), 10,9 (Marché), 10,8 (Lavis), 12,4 (Vitrail) ; avec les gris, 7,9 au moins.
-- **Mesures**, en version finale, sur 690 890 parcelles : une image en 7,8 ms, comme avant ; changer une couleur en 7 ms, toutes les classes en 10 ms ; lire et ranger un champ en 30 ms ; cacher une catégorie en 0,7 s, le temps de refaire le dessin.
-- **Vérification** : à l'intérieur de polygones de vraies couches, la couleur de l'image a été comparée à la valeur de l'entité. Aucune erreur.
-- **Limites** : cacher une catégorie d'une très grosse couche prend le temps d'un filtre. Sans contour, de fins traits clairs se voient entre polygones voisins, de loin ; c'était déjà le cas avec une seule couleur. À revoir en M3.4.
+- **Palettes** : quatre, de huit couleurs, écrites pour Gisèle, et un gris pour « Sans valeur ». Écart CIEDE2000 minimal, daltonismes compris : 11,2 (Terroir), 10,9 (Marché), 10,8 (Lavis), 12,4 (Vitrail). Une seule source, `design/palettes.json`, lue par Rust et par l'interface.
+- **Suite des palettes** : chacune se prolonge jusqu'à 1 024 couleurs, toutes différentes, dans `design/suites.json`. À chaque fois, la plus éloignée des précédentes (distance OKLab), sans quitter le voisinage des huit premières ni passer par le violet. Au-delà, elles recommencent.
+- **Retiré** : « Rétablir l'aspect d'origine », partout, à la demande de Diego. Annuler fait mieux.
+- **Mesures**, en version finale, sur 690 890 parcelles : une image en moins de 9 ms, comme avec une seule couleur ; changer une couleur en 8 ms, toutes les classes en 11 ms ; ranger 3 639 valeurs en 2 ms ; cacher une catégorie en 0,9 à 1,2 s, le temps de refaire le dessin. Un champ dont chaque valeur est unique, comme un identifiant, demande une seconde.
+- **Vérification** : à l'intérieur de polygones de vraies couches, la couleur de l'image a été comparée à la valeur de l'entité, avec 286, 3 639 et 690 890 catégories. Aucune erreur.
+- **Limites** :
+  - Avec beaucoup de catégories, les couleurs sont différentes mais se ressemblent : à 128, l'écart entre les deux plus proches est encore visible côte à côte, pas de mémoire. Un clic sur l'entité donne sa valeur.
+  - Cacher une catégorie d'une très grosse couche prend le temps d'un filtre.
+  - Sans contour, de fins traits clairs se voient entre polygones voisins, de loin ; c'était déjà le cas avec une seule couleur. À revoir en M3.4.

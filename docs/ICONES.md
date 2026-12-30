@@ -42,7 +42,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `nord` | Remettre le nord en haut (suit la rotation et l'inclinaison de la carte) | A |
 | `vue-2d` | Vue à plat | A |
 | `vue-3d` | Vue inclinée | A |
-| `fermer` | Fermer un panneau, remettre une catégorie dans « Autres » | A |
+| `fermer` | Fermer un panneau | A |
 | `agrandir` | Passer la table d'attributs du bas de la carte à une grande fenêtre | A |
 | `reduire` | Remettre la table d'attributs en bas de la carte | A |
 | `options` | Autres actions | A |
