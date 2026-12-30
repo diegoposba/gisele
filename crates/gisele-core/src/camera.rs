@@ -90,6 +90,37 @@ impl VisibleTile {
     }
 }
 
+/// Place à l'écran de beaucoup de lieux, pour une même vue.
+#[derive(Debug, Clone, Copy)]
+pub struct Sight {
+    center: [u32; 2],
+    fixed_size: f64,
+    matrix: [[f64; 4]; 4],
+    half: [f64; 2],
+}
+
+impl Sight {
+    /// `at` : voir [`Projection::to_fixed`]. `copy` : voir [`GroundView::copies`]. `None` : ce lieu
+    /// est derrière l'observateur.
+    pub fn place(&self, at: [u32; 2], copy: i32) -> Option<[f64; 2]> {
+        let unit = self.fixed_size / 32f64.exp2();
+        let from_center = |k: usize| (f64::from(at[k]) - f64::from(self.center[k])) * unit;
+        let ground = [
+            from_center(0) + f64::from(copy) * self.fixed_size,
+            from_center(1),
+        ];
+        let [right, down, _, origin] = &self.matrix;
+        let at = |k: usize| right[k] * ground[0] + down[k] * ground[1] + origin[k];
+        let distance = at(3);
+        (distance > 0.05).then(|| {
+            [
+                self.half[0] * (1.0 + at(0) / distance),
+                self.half[1] * (1.0 - at(1) / distance),
+            ]
+        })
+    }
+}
+
 /// Ce qu'il faut à la carte graphique pour placer des données autour du centre de la vue.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroundView {
@@ -109,7 +140,7 @@ pub struct GroundView {
     /// Hauteur à l'écran d'un carré du sol, au centre de la vue : 1 à plat.
     pub flatness: f64,
     /// Éloignement du bas de l'écran : rien de visible n'est plus près.
-    nearest: f64,
+    pub nearest: f64,
 }
 
 impl GroundView {
@@ -442,6 +473,16 @@ impl Camera {
         let first = xs.into_iter().fold(f64::INFINITY, f64::min).floor();
         let last = xs.into_iter().fold(f64::NEG_INFINITY, f64::max).ceil();
         first as i32..last as i32
+    }
+
+    pub fn sight(&self, view: Viewport) -> Sight {
+        let ground = self.ground_view(view);
+        Sight {
+            center: ground.center,
+            fixed_size: ground.fixed_size,
+            matrix: self.matrix(view).map(|column| column.map(f64::from)),
+            half: [view.width / 2.0, view.height / 2.0],
+        }
     }
 
     pub fn ground_view(&self, view: Viewport) -> GroundView {

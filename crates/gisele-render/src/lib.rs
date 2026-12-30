@@ -5,7 +5,10 @@
 
 mod blocks;
 mod heat;
+mod letters;
 mod mesh;
+mod names;
+mod naming;
 mod tiles;
 mod vector;
 mod veil;
@@ -17,12 +20,15 @@ use gisele_core::block::LocalBlock;
 use gisele_core::camera::{GroundView, VisibleTile};
 use gisele_core::style::srgb_to_linear;
 use gisele_core::tile::{TileId, TileImage};
+use names::NameLayer;
 use tiles::TileLayer;
 use vector::VectorLayers;
 use veil::Veil;
 
 pub use heat::Heat;
+pub use letters::{FAMILY, FontFamily, families, has_family};
 pub use mesh::LayerMesh;
+pub use naming::{LayerLabels, Name, NameKey, Namer, Naming, Request, Shapes, Symbols, Wording};
 pub use tiles::TileFilter;
 pub use vector::{Chosen, Classes, DrawnLayer, MARKED, Sizes, Tint};
 
@@ -117,6 +123,7 @@ pub struct Renderer {
     vectors: VectorLayers,
     veil: Veil,
     blocks: BlockLayer,
+    names: NameLayer,
     /// Tampon de profondeur, à la taille de la dernière image.
     depth: Option<wgpu::Texture>,
 }
@@ -135,6 +142,7 @@ impl Renderer {
             vectors: VectorLayers::new(device, target_format),
             veil: Veil::new(device, target_format),
             blocks: BlockLayer::new(device, target_format, &matrix),
+            names: NameLayer::new(device, target_format),
             matrix,
             depth: None,
         }
@@ -183,6 +191,24 @@ impl Renderer {
         self.vectors.remove(id);
     }
 
+    /// Montre des étiquettes à la place des précédentes. `fading` : en douceur, voir
+    /// [`Self::is_fading`].
+    pub fn show_names(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        naming: Naming,
+        fading: bool,
+    ) {
+        self.names.show(device, queue, naming, fading);
+    }
+
+    /// Vrai tant que des étiquettes paraissent ou disparaissent : la prochaine image sera
+    /// différente, même si rien d'autre ne change.
+    pub fn is_fading(&self) -> bool {
+        self.names.is_fading()
+    }
+
     /// Vue du tampon de profondeur, recréé si la taille de l'image a changé.
     fn depth_view(&mut self, device: &wgpu::Device, size: wgpu::Extent3d) -> wgpu::TextureView {
         if self.depth.as_ref().is_none_or(|d| d.size() != size) {
@@ -215,6 +241,7 @@ impl Renderer {
         let size = view.texture().size();
         self.vectors.prepare(device, queue, scene, size);
         self.blocks.prepare(device, queue, scene.blocks);
+        self.names.prepare(queue, scene);
         let depth = self.depth_view(device, size);
         let [r, g, b] = srgb_to_linear(scene.background);
         let background = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
@@ -255,6 +282,7 @@ impl Renderer {
             if step + 1 >= faded.len() {
                 self.vectors.draw(&mut pass, next..opacities.len());
                 self.blocks.draw(&mut pass);
+                self.names.draw(&mut pass);
             }
         }
         queue.submit([encoder.finish()]);

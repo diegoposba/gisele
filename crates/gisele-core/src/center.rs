@@ -12,9 +12,23 @@ use crate::layer::{Position, Shape, VectorData};
 /// Entités placées d'un coup.
 const BATCH: usize = 4096;
 
+/// Place d'une entité.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Seat {
+    pub at: Position,
+    /// Côté du carré qui a la surface de son plus grand polygone, trous compris. Zéro : c'est un point.
+    pub side: f64,
+}
+
 /// Centre de chaque entité : à l'intérieur de son plus grand polygone, ou sur le point le plus
 /// proche du milieu des siens. `None` si elle n'a ni l'un ni l'autre.
 pub fn centers(data: &VectorData, crs: Crs) -> Vec<Option<Position>> {
+    let seats = seats(data, crs).into_iter();
+    seats.map(|seat| seat.map(|seat| seat.at)).collect()
+}
+
+/// Les mêmes, avec la taille de chaque entité.
+pub fn seats(data: &VectorData, crs: Crs) -> Vec<Option<Seat>> {
     let degrees = crs.is_geographic();
     let ranks: Vec<usize> = (0..data.features).collect();
     let batches: Vec<_> = ranks.chunks(BATCH).collect();
@@ -25,20 +39,20 @@ pub fn centers(data: &VectorData, crs: Crs) -> Vec<Option<Position>> {
             .map(|batches| {
                 scope.spawn(move || {
                     let ranks = batches.iter().copied().flatten();
-                    ranks.map(|rank| center(data, degrees, *rank)).collect()
+                    ranks.map(|rank| seat(data, degrees, *rank)).collect()
                 })
             })
             .collect();
-        let centers = threads.into_iter().map(|thread| thread.join());
-        centers
-            .flat_map(|centers: thread::Result<Vec<_>>| {
-                centers.expect("un calcul ne s'arrête pas en route")
+        let seats = threads.into_iter().map(|thread| thread.join());
+        seats
+            .flat_map(|seats: thread::Result<Vec<_>>| {
+                seats.expect("un calcul ne s'arrête pas en route")
             })
             .collect()
     })
 }
 
-fn center(data: &VectorData, degrees: bool, rank: usize) -> Option<Position> {
+fn seat(data: &VectorData, degrees: bool, rank: usize) -> Option<Seat> {
     let polygons = &data.polygons[data.parts(Shape::Polygons, rank)];
     let largest = match polygons {
         // Le cas courant : rien à comparer.
@@ -51,8 +65,14 @@ fn center(data: &VectorData, degrees: bool, rank: usize) -> Option<Position> {
             largest.map(|(_, polygon)| polygon)
         }
     };
-    let inside = largest.and_then(|polygon| inside(polygon));
-    inside.or_else(|| middle(&data.points[data.parts(Shape::Points, rank)]))
+    let inside = largest.and_then(|polygon| {
+        let side = (moments(polygon.first()?).0.abs() / 2.0).sqrt();
+        inside(polygon).map(|at| Seat { at, side })
+    });
+    inside.or_else(|| {
+        let at = middle(&data.points[data.parts(Shape::Points, rank)])?;
+        Some(Seat { at, side: 0.0 })
+    })
 }
 
 /// De quoi comparer la surface de deux polygones. En degrés, ceux du nord paraissent trop grands.

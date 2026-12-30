@@ -7,17 +7,19 @@ use std::time::Duration;
 
 use gisele_core::block::LocalBlock;
 use gisele_core::camera::{Camera, MAX_PITCH, Viewport, VisibleTile, unique_ids};
-use gisele_core::center::centers;
+use gisele_core::center::{centers, seats};
 use gisele_core::circles::Circles;
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::density::Density;
+use gisele_core::labels::{Anchors, Face, LabelStyle, Side};
 use gisele_core::layer::VectorData;
 use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
-    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, Heat, LayerMesh, MARKED, Renderer,
-    Scene, Sizes, TileFilter, Tint, render_to_image,
+    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, FAMILY, Heat, LayerLabels, LayerMesh,
+    MARKED, Namer, Renderer, Request, Scene, Shapes, Sizes, Symbols, TileFilter, Tint, Wording,
+    render_to_image,
 };
 
 const NW: [u8; 3] = [200, 40, 40];
@@ -1505,4 +1507,117 @@ fn heat_stays_on_the_ground_in_3d() {
     assert!(wide > 40 && high * 10 < wide * 7, "{wide} sur {high}");
     let far = (0..120).map(|y| image.at(240, y)[0]).max().unwrap();
     assert!(far > 200, "au loin : {far}");
+}
+
+/// Un nom au milieu de l'image, bleu cerné de vert.
+fn named(text: &'static str) -> LayerLabels {
+    let mut data = VectorData {
+        points: vec![[0.0, 0.0]],
+        ..VectorData::default()
+    };
+    data.close_feature();
+    let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
+    let anchors = Anchors::new(&seats(&data, Crs::WGS_84), None, |_| true, &placer);
+    LayerLabels {
+        layer: 0,
+        style: LabelStyle {
+            font: FAMILY.into(),
+            face: Face {
+                weight: 700,
+                italic: false,
+                width: 5,
+            },
+            size: 40.0,
+            color: [0, 0, 255],
+            halo: [0, 255, 0],
+            halo_width: 4.0,
+            side: Side::Over,
+            fits: false,
+        },
+        anchors: Arc::new(anchors),
+        wording: Wording(Arc::new(|_| text.into())),
+        symbols: Symbols {
+            radius: 0.0,
+            shares: None,
+        },
+        shapes: Shapes {
+            data: Arc::new(data),
+            crs: Crs::WGS_84,
+        },
+    }
+}
+
+/// Rectangle des pixels qui ont une couleur : ouest, nord, est, sud.
+fn extent(image: &Image, has: impl Fn([u8; 3]) -> bool) -> Option<[u32; 4]> {
+    let all = (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y)));
+    let seen = all.filter(|(x, y)| has(image.at(*x, *y)));
+    seen.fold(None, |extent, (x, y)| {
+        let [w, n, e, s] = extent.unwrap_or([x, y, x, y]);
+        Some([w.min(x), n.min(y), e.max(x), s.max(y)])
+    })
+}
+
+/// Un nom reste droit et de la même taille, que la carte tourne ou s'incline.
+#[test]
+fn a_name_stands_upright_with_its_outline() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    gpu.background = [0; 3];
+    let mut namer = Namer::new();
+    let flat = above(0.0, 0.0, 6.0);
+    let cameras = [
+        flat,
+        Camera {
+            bearing: 1.0,
+            pitch: 0.9,
+            ..flat
+        },
+    ];
+    let [width, height] = LOGICAL;
+    let view = Viewport {
+        width,
+        height,
+        scale: 1.0,
+    };
+    let mut show = |gpu: &mut Gpu, camera: Camera, layers: Vec<LayerLabels>, fading: bool| {
+        let naming = namer.name(Request {
+            camera,
+            view,
+            layers,
+        });
+        let Gpu {
+            device,
+            queue,
+            renderer,
+            ..
+        } = gpu;
+        renderer.show_names(device, queue, naming, fading);
+        gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[])
+    };
+    let blue = |[r, g, b]: [u8; 3]| b > 200 && r < 60 && g < 60;
+    let green = |[r, g, b]: [u8; 3]| g > 200 && r < 60 && b < 60;
+    let extents = cameras.map(|camera| {
+        let image = show(&mut gpu, camera, vec![named("HHHH")], false);
+        assert!(!gpu.renderer.is_fading());
+        [extent(&image, blue), extent(&image, green)].map(Option::unwrap)
+    });
+    let [[ink, halo], turned] = extents;
+    assert!(ink[2] - ink[0] > 2 * (ink[3] - ink[1]), "couché : {ink:?}");
+    let middle = [(ink[0] + ink[2]) / 2, (ink[1] + ink[3]) / 2];
+    assert!(
+        middle[0].abs_diff(240) <= 1 && middle[1].abs_diff(160) <= 2,
+        "{middle:?}"
+    );
+    // Le contour déborde de quatre pixels, de chaque côté.
+    for side in 0..4 {
+        let beyond = ink[side].abs_diff(halo[side]);
+        assert!((3..=5).contains(&beyond), "{ink:?} dans {halo:?}");
+    }
+    let same = |a: [u32; 4], b: [u32; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1);
+    assert!(same(ink, turned[0]) && same(halo, turned[1]), "{turned:?}");
+
+    // Sans étiquettes, il n'en reste rien : aussitôt, ou en douceur.
+    let image = show(&mut gpu, flat, Vec::new(), false);
+    assert_eq!(extent(&image, |color| color != [0; 3]), None);
+    show(&mut gpu, flat, vec![named("H")], true);
+    assert!(gpu.renderer.is_fading());
 }

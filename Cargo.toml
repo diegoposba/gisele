@@ -20,6 +20,8 @@ earcut = "0.4.12"
 # Découpage du monde en hexagones H3, en Rust pur (BSD-3-Clause). 0.9.4 : dernière version compatible
 # avec Rust 1.93. Le découpage est une norme : une version plus récente donne les mêmes hexagones.
 h3o = "=0.9.4"
+# Mise en forme des textes de la carte, et polices du système. En Rust pur (MIT ou Apache-2.0).
+cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 csv = "1.4.0"
 geojson = { version = "1.0.0", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
@@ -65,6 +67,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.shapefile]
 opt-level = 3
+[profile.dev.package.cosmic-text]
+opt-level = 3
+
+[profile.dev.package.harfrust]
+opt-level = 3
+
 [profile.dev.package.wgpu]
 opt-level = 3
 [profile.dev.package.wgpu-core]
