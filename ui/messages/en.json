@@ -214,6 +214,7 @@
   "category_colors": "Fill and outline of “{name}”",
   "category_fill": "Fill",
   "category_match": "Match the fill",
+  "category_hatched": "Hatching",
   "category_same_outline": "Same outline for all",
   "palette_reverse": "Reverse",
   "palette_terroir": "Terroir",

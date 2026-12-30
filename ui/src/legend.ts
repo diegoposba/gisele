@@ -14,12 +14,14 @@ export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate';
 /** Réglages d'un type de représentation, sauf `simple`. */
 export type AnyLegend = Categories | Choropleth | Bivariate;
 
-/** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. */
+/** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. `hatched` :
+ *  des hachures, de la couleur du contour, sur l'intérieur des polygones. */
 export type Entry = {
   name?: string | null;
   color: Rgb;
   outline?: Rgb | null;
   hidden?: boolean;
+  hatched?: boolean;
 };
 
 /** Mêmes champs que `Legend`, dans src-tauri/src/legend.rs. */
@@ -120,8 +122,12 @@ export function readFields(id: number): Promise<{ name: string; numeric: boolean
   return invoke('layer_fields', { id });
 }
 
-export function setEntry(id: number, rank: number | null, { name, color, outline, hidden }: Entry) {
-  const entry = { name, color, outline, hidden: hidden ?? false };
+export function setEntry(
+  id: number,
+  rank: number | null,
+  { name, color, outline, hidden = false, hatched = false }: Entry,
+) {
+  const entry = { name, color, outline, hidden, hatched };
   void invoke('set_entry', { id, rank, entry });
 }
 

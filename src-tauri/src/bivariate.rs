@@ -561,12 +561,17 @@ impl Columns {
                     legend: before.legend.renewed(),
                 }
             }
-            None => Bivariate {
-                axes: measures.map(|measure| Axis::new(measure, Manner::default())),
-                side: MOST,
-                items: Vec::new(),
-                legend: Legend::new(first_grid(), layer.kind, &layer.style),
-            },
+            None => {
+                let mut legend = Legend::new(first_grid(), layer.kind, &layer.style);
+                // Neuf couleurs : un gris uni ressemblerait à l'une d'elles.
+                legend.empty.hatched = true;
+                Bivariate {
+                    axes: measures.map(|measure| Axis::new(measure, Manner::default())),
+                    side: MOST,
+                    items: Vec::new(),
+                    legend,
+                }
+            }
         };
         self.cross_with(bivariate, layer)
     }
@@ -726,6 +731,27 @@ mod tests {
         assert_eq!(painted(&list)[0], Some(2));
         rearrange(&columns, &mut list, 400, [Manner::default(); 2]);
         assert_eq!(known(&list).side, 3);
+    }
+
+    #[test]
+    fn features_without_a_value_are_hatched() {
+        let (columns, mut list) = (Columns::default(), squares());
+        cross(&columns, &mut list, "a", "b");
+        let hatched = |list: &LayerList| {
+            let classes = list.layers[0].crossed().unwrap();
+            let tints = classes.tints.iter().map(|tint| tint.hatched);
+            tints.collect::<Vec<_>>()
+        };
+        let only_last: Vec<_> = (0..10).map(|rank| rank == 9).collect();
+        assert_eq!(hatched(&list), only_last);
+        // Un choix qui reste quand un des champs change.
+        list.set_entry(LAYER, None, Entry::new([9; 3]));
+        assert_eq!(hatched(&list), [false; 10]);
+        cross(&columns, &mut list, "a", "a");
+        assert_eq!(
+            known(&list).legend.empty,
+            Entry::new(rgb(&palettes().empty))
+        );
     }
 
     #[test]
@@ -947,7 +973,7 @@ mod tests {
         );
         let written = serde_json::to_value(&list.layers[0]).unwrap();
         assert_eq!(written["look"], "bivariate");
-        let expected = r##"{"axes":[{"field":"a","method":"quantiles","half":true,"limits":[5.5],"title":null},{"field":"b","method":"equal","half":true,"limits":[5.0],"title":null}],"side":2,"items":[{"color":[252,243,221]},{"color":[234,138,24]},{"color":[63,137,177]},{"color":[57,38,32]}],"title":null,"palette":"ocre-et-ardoise","reversed":false,"empty":{"color":[214,210,200]},"sameOutline":false,"outline":[77,73,67]}"##;
+        let expected = r##"{"axes":[{"field":"a","method":"quantiles","half":true,"limits":[5.5],"title":null},{"field":"b","method":"equal","half":true,"limits":[5.0],"title":null}],"side":2,"items":[{"color":[252,243,221]},{"color":[234,138,24]},{"color":[63,137,177]},{"color":[57,38,32]}],"title":null,"palette":"ocre-et-ardoise","reversed":false,"empty":{"color":[214,210,200],"hatched":true},"sameOutline":false,"outline":[77,73,67]}"##;
         let expected: serde_json::Value = serde_json::from_str(expected).unwrap();
         assert_eq!(written["bivariate"], expected);
         let crossing = &written["crossing"];

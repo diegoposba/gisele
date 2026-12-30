@@ -48,6 +48,9 @@ pub struct Entry {
     pub outline: Option<[u8; 3]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Des hachures, de la couleur du contour, sur l'intérieur des polygones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hatched: bool,
 }
 
 impl Entry {
@@ -57,6 +60,7 @@ impl Entry {
             color,
             outline: None,
             hidden: false,
+            hatched: false,
         }
     }
 
@@ -112,11 +116,14 @@ impl Legend {
         }
     }
 
-    /// Celle d'un autre champ : seuls la palette et le contour restent.
+    /// Celle d'un autre champ : seuls la palette, le contour et les hachures restent.
     pub fn renewed(&self) -> Self {
         Self {
             title: None,
-            empty: Entry::new(rgb(&palettes().empty)),
+            empty: Entry {
+                hatched: self.empty.hatched,
+                ..Entry::new(rgb(&palettes().empty))
+            },
             ..self.clone()
         }
     }
@@ -140,6 +147,7 @@ impl Legend {
                 Some(own) => own,
                 None => shaded(entry.color),
             },
+            hatched: entry.hatched,
         }
     }
 }
