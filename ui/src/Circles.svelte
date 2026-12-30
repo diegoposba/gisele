@@ -2,6 +2,7 @@
   // Légende d'une taille : trois cercles emboîtés, posés sur la même base, ou trois traits, avec des
   // valeurs rondes. Aussi grands que sur la carte.
   import { writer } from './choropleth';
+  import { inkOn } from './color';
   import type { Layer } from './layers';
   import { outlineOf } from './legend';
   import { examples, markOf, neutral, signsOf, type Size, type Sizing } from './size';
@@ -25,6 +26,8 @@
   const sign = $derived(signsOf(sizing)[0]);
   const entry = $derived(colored ? neutral(size.items[sign], sign) : size.items[sign]);
   const css = (color: number[]) => `rgb(${color.join(' ')})`;
+  const ink = $derived(css(inkOn(entry.color)));
+  const id = $props.id();
   const shown = $derived.by(() => {
     const list = examples(sizing, mark);
     const signed = list.map(({ value }) => (sign ? -value : value));
@@ -44,13 +47,15 @@
 
 {#if mark === 'lines'}
   {#each shown as { text, wide }, i (i)}
-    {const edge = $derived(Math.min(2, Math.max(1, wide / 4)))}
+    <!-- Le filet d'un nombre négatif, aussi large que sur la carte. -->
+    {const core = $derived(Math.min(wide / 3, Math.max(1, Math.min(3, wide / 4))))}
+    {const edge = $derived((wide - core) / 2)}
     <span class="stroke" style:height="{Math.max(LINE + 3, wide + 4)}px">
       <span
         style:width="{LONG}px"
         style:height="{wide}px"
-        style:background={entry.hollow
-          ? `linear-gradient(${css(entry.color)} ${edge}px, transparent 0 calc(100% - ${edge}px), ${css(entry.color)} 0)`
+        style:background={entry.marked
+          ? `linear-gradient(${css(entry.color)} ${edge}px, ${ink} 0 ${edge + core}px, ${css(entry.color)} 0)`
           : css(entry.color)}
       ></span>
       {text}
@@ -59,16 +64,28 @@
 {:else}
   <span class="circles" style:height="{height}px" style:width="{right + 20}px">
     <svg width={right + 17} {height} aria-hidden="true">
+      {#if entry.marked}
+        <!-- Aussi serrées que sur la carte. -->
+        <pattern
+          id="{id}-stripes"
+          width="6"
+          height="6"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(45)"
+        >
+          <rect width="6" height="6" fill={css(entry.color)} />
+          <rect width="1.5" height="6" fill={ink} />
+        </pattern>
+      {/if}
       {#each shown as { wide }, i (i)}
-        {const least = $derived(entry.hollow ? 2 : 0)}
-        {const ring = $derived(Math.min(Math.max(size.scale.ringWidth, least), wide / 6))}
+        {const ring = $derived(Math.min(size.scale.ringWidth, wide / 6))}
         <circle
           cx={right / 2}
           cy={height - wide / 2}
           r={(wide - ring) / 2}
-          fill={entry.hollow ? 'none' : css(entry.color)}
+          fill={entry.marked ? `url(#${id}-stripes)` : css(entry.color)}
           fill-opacity={size.scale.opacity / 100}
-          stroke={css(entry.hollow ? entry.color : outlineOf(entry, size))}
+          stroke={css(outlineOf(entry, size))}
           stroke-width={ring}
         />
       {/each}

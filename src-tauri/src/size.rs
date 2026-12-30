@@ -17,7 +17,7 @@ use gisele_core::layer::{Position, VectorData};
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::Attributes;
-use gisele_render::{Classes, HOLLOW, Sizes};
+use gisele_render::{Classes, MARKED, Sizes};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::choropleth::{Measure, Numbers};
@@ -36,8 +36,8 @@ const EMPTY: [f32; 2] = [6.0, 1.0];
 /// Rang d'une entité sans valeur, après les nombres positifs et les négatifs.
 const WITHOUT: usize = 2;
 
-/// Couleurs des nombres négatifs : la première qui se distingue de celle de la couche.
-const BELOW: [[u8; 3]; 2] = [[0x35, 0x76, 0x85], [0x94, 0x42, 0x2d]];
+/// Couleurs de départ des nombres positifs et négatifs : bleu et rouge.
+const SIGNS: [[u8; 3]; 2] = [[0x35, 0x76, 0x85], [0x94, 0x42, 0x2d]];
 
 /// Réglages communs à toute la couche.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -167,18 +167,12 @@ pub fn brief<S: Serializer>(size: &Option<Size>, serializer: S) -> Result<S::Ok,
 impl Size {
     /// Première taille d'une couche. Un contour clair sépare les cercles qui se chevauchent.
     fn new(measure: Measure, layer: &LayerInfo) -> Self {
-        let own = layer.style.color;
-        let apart = |color: &&[u8; 3]| {
-            let gaps = color.iter().zip(own).map(|(a, b)| a.abs_diff(b));
-            gaps.max() > Some(40)
-        };
-        let below = BELOW.iter().find(apart).unwrap_or(&BELOW[1]);
         Self {
             measure,
             color: Look::Simple,
             scale: Scale::default(),
             ground: Ground::default(),
-            items: [own, *below].map(Entry::new),
+            items: [layer.style.color, SIGNS[1]].map(Entry::new),
             legend: Legend {
                 same_outline: true,
                 outline: layer.style.ring,
@@ -199,6 +193,18 @@ impl Size {
             legend: self.legend.renewed(),
             ..self.clone()
         }
+    }
+
+    /// Couleurs de départ : celle de la couche, `own`, ou bleu et rouge si des nombres sont négatifs.
+    /// Celles qu'on a choisies restent.
+    fn dyed(mut self, own: [u8; 3], goes_below: bool) -> Self {
+        let starts = [[own, SIGNS[1]], SIGNS];
+        if starts.contains(&self.items.each_ref().map(|entry| entry.color)) {
+            for (entry, color) in self.items.iter_mut().zip(starts[usize::from(goes_below)]) {
+                entry.color = color;
+            }
+        }
+        self
     }
 
     /// Écarte ce qui n'a pas de sens, dans un projet retouché.
@@ -373,7 +379,7 @@ impl Sizing {
     }
 
     /// Rang de chaque entité quand sa couleur vient d'ailleurs : 0 sans taille, sinon celui de sa
-    /// couleur, plus un. Les nombres négatifs sont vides.
+    /// couleur, plus un. Les nombres négatifs sont marqués.
     fn mixed(&self, colors: &Arc<Vec<u32>>) -> Arc<Vec<u32>> {
         let mut known = self.mixed.lock().unwrap();
         if let Some((from, of)) = &*known
@@ -384,7 +390,7 @@ impl Sizing {
         let ranks = self.of.iter().zip(&**colors);
         let ranks = ranks.map(|(sign, color)| match sign {
             0 => color + 1,
-            1 => (color + 1) | HOLLOW,
+            1 => (color + 1) | MARKED,
             _ => 0,
         });
         let of = Arc::new(ranks.collect());
@@ -588,7 +594,7 @@ impl LayerInfo {
             largest: size.scale.largest,
             widest: size.scale.widest,
             opacity: size.scale.opacity,
-            hollow: colors.is_some() && sizing.goes_below(),
+            marked: colors.is_some() && sizing.goes_below(),
         };
         Paint::Sized(classes, sizes)
     }
@@ -664,7 +670,7 @@ impl Columns {
         let sizing = self.sizing(layer, &size, layer.facts())?;
         match sizing.lost() {
             Some(_) => Err("content"),
-            None => Ok((size, sizing)),
+            None => Ok((size.dyed(layer.style.color, sizing.goes_below()), sizing)),
         }
     }
 }
@@ -802,7 +808,7 @@ mod tests {
         assert_eq!(*classes.of, [0, 1, 0, 2, 1]);
         let fills: Vec<_> = classes.tints.iter().map(|tint| tint.fill).collect();
         assert_eq!(fills.len(), 3);
-        assert!(fills[0] == list.layers[0].style.color && fills[0] != fills[1]);
+        assert_eq!(fills[..2], SIGNS);
         // Un contour clair pour tous, qui sépare les cercles.
         let ring = list.layers[0].style.ring;
         assert!(classes.tints.iter().all(|tint| tint.outline == ring));
@@ -903,11 +909,31 @@ mod tests {
     ];
 
     #[test]
+    fn negative_numbers_start_in_red_and_others_in_blue() {
+        let (columns, mut list) = (Columns::default(), placed(towns()));
+        let own = list.layers[0].style.color;
+        let colors = |list: &LayerList| known(list).items.each_ref().map(|entry| entry.color);
+        size(&columns, &mut list, "surface");
+        assert_eq!(colors(&list), [own, SIGNS[1]], "rien n'est négatif");
+
+        let mut list = typed(&ROWS);
+        size(&columns, &mut list, "solde");
+        assert_eq!(colors(&list), SIGNS);
+        let known = known(&list).clone();
+        let again = known.clone().dyed(own, false);
+        assert_eq!(again.items[0].color, own, "un autre champ, sans négatif");
+        // Une couleur choisie reste.
+        list.set_entry(LAYER, Look::Size, Some(0), Entry::new([9; 3]));
+        size(&columns, &mut list, "solde");
+        assert_eq!(colors(&list), [[9; 3], SIGNS[1]]);
+    }
+
+    #[test]
     fn sizes_take_the_colors_of_another_field() {
         let (columns, mut list) = (Columns::default(), typed(&ROWS));
         size(&columns, &mut list, "solde");
         let plain = painted(&list);
-        assert!(!plain.1.hollow, "une seconde couleur dit déjà le signe");
+        assert!(!plain.1.marked, "une seconde couleur dit déjà le signe");
         list.set_size_color(LAYER, Look::Categories);
         assert_eq!(painted(&list), plain, "le champ reste à choisir");
         color(&columns, &mut list, "type");
@@ -915,7 +941,7 @@ mod tests {
 
         // Une teinte pour les entités sans taille, puis « a », « b » et « Sans valeur ».
         let (classes, sizes) = painted(&list);
-        assert_eq!(*classes.of, [1, 2 | HOLLOW, 1, 0, 3 | HOLLOW]);
+        assert_eq!(*classes.of, [1, 2 | MARKED, 1, 0, 3 | MARKED]);
         let categories = list.layers[0].categories.clone().unwrap();
         let entries = [Some(0), Some(1), None].map(|rank| {
             let mut categories = categories.clone();
@@ -928,7 +954,7 @@ mod tests {
         let ring = list.layers[0].style.ring;
         assert!(classes.tints.iter().all(|tint| tint.outline == ring));
         // Rien n'est à ranger de nouveau : les cercles sont les mêmes.
-        assert!(sizes.hollow && Arc::ptr_eq(&sizes.circles, &plain.1.circles));
+        assert!(sizes.marked && Arc::ptr_eq(&sizes.circles, &plain.1.circles));
 
         // Changer de palette, ou de couleur, ne touche ni aux rangs ni aux cercles.
         list.set_palette(LAYER, Look::Categories, "vitrail".into(), false);
@@ -1002,7 +1028,7 @@ mod tests {
         // Du plus clair au plus foncé, et rien pour l'entité sans valeur.
         let of = &classes.of;
         assert!(of[3] < of[1] && of[1] < of[4] && of[4] < of[0] && of[2] == 0);
-        assert!(!sizes.hollow);
+        assert!(!sizes.marked);
         assert_eq!(classes.tints.len() as u32, of[0] + 2);
 
         // Un projet s'en souvient, et une couleur qui n'existe pas redevient unie.
@@ -1149,7 +1175,7 @@ mod tests {
         list.layers[0].style = LayerStyle::new([1, 2, 3]);
         size(&columns, &mut list, "solde");
         let text = serde_json::to_string(&list.layers[0]).unwrap();
-        let expected = r#""size":{"field":"solde","color":"simple","title":null,"scale":{"largest":60.0,"widest":12.0,"opacity":75,"ringWidth":1.0},"ground":{"shown":false,"color":[244,239,228],"opacity":85,"outline":[185,176,160],"outlineWidth":0.5},"items":[{"color":[1,2,3]},{"color":[53,118,133]}],"palette":"","reversed":false,"empty":{"color":EMPTY},"sameOutline":true,"outline":[252,249,240]},"sizing":{"found":true,"empty":true,"whole":true,"range":[-100.0,25.0]}"#;
+        let expected = r#""size":{"field":"solde","color":"simple","title":null,"scale":{"largest":60.0,"widest":12.0,"opacity":75,"ringWidth":1.0},"ground":{"shown":false,"color":[244,239,228],"opacity":85,"outline":[185,176,160],"outlineWidth":0.5},"items":[{"color":[53,118,133]},{"color":[148,66,45]}],"palette":"","reversed":false,"empty":{"color":EMPTY},"sameOutline":true,"outline":[252,249,240]},"sizing":{"found":true,"empty":true,"whole":true,"range":[-100.0,25.0]}"#;
         let empty = serde_json::to_string(&known(&list).legend.empty.color).unwrap();
         assert!(text.contains(&expected.replace("EMPTY", &empty)), "{text}");
     }

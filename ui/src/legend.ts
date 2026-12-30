@@ -16,15 +16,15 @@ export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate' | 'size'
 export type AnyLegend = Categories | Choropleth | Bivariate | Size;
 
 /** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. `hatched` :
- *  des hachures, de la couleur du contour, sur l'intérieur des polygones. `hollow` : il n'en reste
- *  que le bord. Rust ne connaît pas ce dernier. */
+ *  des hachures, de la couleur du contour, sur l'intérieur des polygones. `marked` : la
+ *  marque d'un nombre négatif. Rust ne connaît pas cette dernière. */
 export type Entry = {
   name?: string | null;
   color: Rgb;
   outline?: Rgb | null;
   hidden?: boolean;
   hatched?: boolean;
-  hollow?: boolean;
+  marked?: boolean;
 };
 
 /** Mêmes champs que `Legend`, dans src-tauri/src/legend.rs. */

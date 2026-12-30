@@ -41,9 +41,9 @@ const UNSEEN: f32 = 0.05;
 /// Valeur du pochoir là où l'entité choisie est découpée ; zéro ailleurs.
 const CUT: u32 = 1;
 
-/// Ajouté au rang de la teinte d'une entité qui a sa taille, il la vide : il ne reste que le bord de
-/// son cercle, ou de sa ligne. Le même que dans vector.wgsl.
-pub const HOLLOW: u32 = 1 << 31;
+/// Ajouté au rang de la teinte d'une entité qui a sa taille, il la marque : des hachures sur son
+/// cercle, ou un filet au milieu de sa ligne. Le même que dans vector.wgsl.
+pub const MARKED: u32 = 1 << 31;
 
 /// Couleurs d'une entité.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ pub struct Tint {
 /// Teinte de chaque entité d'une couche.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Classes {
-    /// Rang de la teinte de chaque entité, avec [`HOLLOW`] pour certaines.
+    /// Rang de la teinte de chaque entité, avec [`MARKED`] pour certaines.
     pub of: Arc<Vec<u32>>,
     pub tints: Arc<Vec<Tint>>,
 }
@@ -75,8 +75,8 @@ pub struct Sizes {
     pub widest: f32,
     /// Opacité des cercles, en pour cent.
     pub opacity: u8,
-    /// Des entités sont vides : voir [`HOLLOW`]. Le cœur des lignes a la couleur `ring` du style.
-    pub hollow: bool,
+    /// Des entités sont marquées : voir [`MARKED`].
+    pub marked: bool,
 }
 
 impl PartialEq for Sizes {
@@ -84,8 +84,8 @@ impl PartialEq for Sizes {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.circles, &other.circles)
             && Arc::ptr_eq(&self.widths, &other.widths)
-            && (self.largest, self.widest, self.opacity, self.hollow)
-                == (other.largest, other.widest, other.opacity, other.hollow)
+            && (self.largest, self.widest, self.opacity, self.marked)
+                == (other.largest, other.widest, other.opacity, other.marked)
     }
 }
 
@@ -174,7 +174,6 @@ impl Part {
 /// Réglages d'une couche dont les entités ont chacune leur taille : les lignes, puis les cercles.
 fn sized_paints(style: &LayerStyle, sizes: &Sizes) -> [Vec<u8>; 2] {
     let mut lines = Part::Line.paint(style, 1.0);
-    lines[4..7].copy_from_slice(&srgb_to_linear(style.ring));
     lines[8] = f64::from(sizes.widest);
     let mut circles = Part::Circle.paint(style, 1.0);
     circles[3] = f64::from(sizes.opacity) / 100.0;
@@ -227,8 +226,7 @@ impl GpuCircles {
     /// `wide` : place que prend le plus grand cercle sur la carte, en unités entières.
     fn seen(&self, sizes: &Sizes, wide: f64) -> [Range<u32>; 2] {
         let Circles { list, thinned, .. } = &*self.source;
-        // Un cercle vide ne cache rien.
-        let thinned = if hides(sizes.opacity) && !sizes.hollow {
+        let thinned = if hides(sizes.opacity) {
             thinned
         } else {
             &[][..]
@@ -721,7 +719,7 @@ pub struct VectorLayers {
     own: Pipelines,
     /// Quand chaque entité a sa taille : lignes, puis cercles.
     sized_line: wgpu::RenderPipeline,
-    /// Cœur des lignes vides, posé sur elles.
+    /// Filet des lignes marquées, posé sur elles.
     sized_core: wgpu::RenderPipeline,
     circle: wgpu::RenderPipeline,
     /// Découpe un polygone dans le pochoir, sans rien peindre.
@@ -1127,8 +1125,8 @@ impl VectorLayers {
                 Some(_) if !sized => &self.own,
                 _ => &self.plain,
             };
-            let hollow = layer.sizes.as_ref().is_some_and(|sizes| sizes.hollow);
-            let lines = match (sized, hollow) {
+            let marked = layer.sizes.as_ref().is_some_and(|sizes| sizes.marked);
+            let lines = match (sized, marked) {
                 (true, true) => &[&self.sized_line, &self.sized_core][..],
                 (true, false) => &[&self.sized_line],
                 _ => &[&pipelines.line],

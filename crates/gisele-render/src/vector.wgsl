@@ -56,10 +56,14 @@ const NEAR: f32 = 0.05;
 const NOWHERE: vec4<f32> = vec4<f32>(0.0, 0.0, 2.0, 1.0);
 // Part de la surface que couvrent les hachures.
 const HATCHED: f32 = 0.22;
-// Ajouté au rang d'une teinte, il vide l'entité : il ne reste que son bord. Le même que dans vector.rs.
-const HOLLOW: u32 = 0x80000000u;
-// Épaisseur de ce bord, en pixels.
-const HOLLOW_EDGE: f32 = 2.0;
+// Ajouté au rang d'une teinte, il marque l'entité : des hachures sur son cercle, ou un filet au
+// milieu de sa ligne. Le même que dans vector.rs.
+const MARKED: u32 = 0x80000000u;
+// Écart entre deux hachures d'un cercle, puis leur épaisseur, en pixels.
+const STRIPES: vec2<f32> = vec2<f32>(6.0, 1.5);
+// Couleur d'une marque : foncée sur une couleur claire, et l'inverse. Les mêmes que dans color.ts.
+const DARK_INK: vec3<f32> = vec3<f32>(0.0273, 0.0110, 0.0065);
+const LIGHT_INK: vec3<f32> = vec3<f32>(0.9734, 0.9473, 0.8714);
 
 // Soustraire des entiers est exact : la précision reste bonne à fort zoom, partout sur Terre.
 fn to_screen(p: vec2<u32>) -> vec4<f32> {
@@ -80,11 +84,17 @@ fn to_screen(p: vec2<u32>) -> vec4<f32> {
 // Teinte d'une entité. Le rang d'un sommet qui n'est le premier d'aucune forme n'a pas de sens, et
 // ce qu'il donne ne sert à rien.
 fn own_tint(feature: u32) -> Tint {
-    return tints[classes[min(feature, arrayLength(&classes) - 1u)] & ~HOLLOW];
+    return tints[classes[min(feature, arrayLength(&classes) - 1u)] & ~MARKED];
 }
 
-fn is_hollow(feature: u32) -> bool {
-    return classes[min(feature, arrayLength(&classes) - 1u)] >= HOLLOW;
+fn is_marked(feature: u32) -> bool {
+    return classes[min(feature, arrayLength(&classes) - 1u)] >= MARKED;
+}
+
+// Celle des deux encres qui se voit le mieux sur cette couleur.
+fn ink(color: vec3<f32>) -> vec3<f32> {
+    let light = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return select(LIGHT_INK, DARK_INK, light > 0.2);
 }
 
 fn own_color(feature: u32) -> vec4<f32> {
@@ -241,7 +251,8 @@ fn vs_sized_line(
     return out;
 }
 
-// Cœur d'une ligne vide, posé sur elle : il en laisse voir les deux bords.
+// Filet au milieu d'une ligne marquée, posé sur elle : à la différence de hachures, il suit ses
+// virages.
 @vertex
 fn vs_sized_core(
     @builtin(vertex_index) index: u32,
@@ -249,11 +260,11 @@ fn vs_sized_core(
 ) -> Stroke {
     let owner = sides[index / 3u].x;
     let whole = own_size(shares[min(owner, arrayLength(&shares) - 1u)]);
-    let size = whole - 2.0 * clamp(whole / 4.0, 1.0, HOLLOW_EDGE);
+    let size = min(whole / 3.0, clamp(whole / 4.0, 1.0, 3.0));
     let drawn = max(size, view.pixel);
     var out = stroke(index, first, drawn);
-    out.color = vec4<f32>(paint.ring.rgb, paint.color.a * size / drawn);
-    if size <= 0.0 || !is_hollow(owner) {
+    out.color = vec4<f32>(ink(own_tint(owner).fill.rgb), paint.color.a * size / drawn);
+    if size <= 0.0 || !is_marked(owner) {
         out.position = NOWHERE;
     }
     return out;
@@ -367,8 +378,8 @@ struct Circle {
     @location(1) @interpolate(flat) radius: vec2<f32>,
     @location(2) @interpolate(flat) color: vec4<f32>,
     @location(3) @interpolate(flat) ring: vec3<f32>,
-    // Opacité de l'intérieur : zéro s'il est vide.
-    @location(4) @interpolate(flat) inside: f32,
+    // Couleur de ses hachures, puis leur épaisseur : zéro s'il n'en a pas.
+    @location(4) @interpolate(flat) stripes: vec4<f32>,
 }
 
 // Cercle dont la surface suit une valeur. Son contour est compris dedans : il ne le grossit pas.
@@ -393,11 +404,8 @@ fn vs_circle(
     out.color.a *= (radius / drawn) * (radius / drawn);
     // Un petit cercle reste d'abord de sa couleur.
     out.radius = vec2<f32>(drawn, min(paint.ring_size, drawn / 3.0));
-    out.inside = 1.0;
-    if is_hollow(owner) {
-        out.ring = out.color.rgb;
-        out.radius.y = min(max(paint.ring_size, HOLLOW_EDGE), drawn / 3.0);
-        out.inside = 0.0;
+    if is_marked(owner) {
+        out.stripes = vec4<f32>(ink(out.color.rgb), min(STRIPES.y, drawn / 3.0));
     }
     let reach = drawn + view.pixel;
     out.offset = vec2<f32>(
@@ -416,9 +424,15 @@ fn vs_circle(
 @fragment
 fn fs_circle(in: Circle) -> @location(0) vec4<f32> {
     let distance = length(in.offset) - in.radius.x;
-    var color = vec4<f32>(in.color.rgb, in.inside);
-    if in.radius.y > 0.0 {
-        color = mix(vec4<f32>(in.ring, 1.0), color, coverage(distance + in.radius.y));
+    var color = in.color.rgb;
+    if in.stripes.a > 0.0 {
+        // De biais, comme celles des polygones. L'une passe par le centre : un petit cercle en a une.
+        let across = (in.offset.x - in.offset.y) / sqrt(2.0) / STRIPES.x;
+        let away = abs(across - round(across)) * STRIPES.x;
+        color = mix(color, in.stripes.rgb, coverage(away - in.stripes.a / 2.0));
     }
-    return vec4<f32>(color.rgb, color.a * in.color.a * coverage(distance));
+    if in.radius.y > 0.0 {
+        color = mix(in.ring, color, coverage(distance + in.radius.y));
+    }
+    return vec4<f32>(color, in.color.a * coverage(distance));
 }

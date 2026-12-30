@@ -47,12 +47,24 @@ export function toRgb({ hue, saturation, value }: Hsv): Rgb {
   return [part(5), part(3), part(1)];
 }
 
+/** Part de lumière d'un composant, de 0 à 1. */
+function toLinear(part: number): number {
+  const c = part / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
 /** Contour assorti à une couleur. Même calcul que `shaded`, dans crates/gisele-core/src/style.rs. */
 export function shaded(color: Rgb): Rgb {
-  const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
-  const [r, g, b] = color.map((part) => Math.round(toSrgb(toLinear(part / 255) * 0.35) * 255));
+  const [r, g, b] = color.map((part) => Math.round(toSrgb(toLinear(part) * 0.35) * 255));
   return [r, g, b];
+}
+
+/** Couleur d'une marque posée sur une autre : foncée si celle-ci est claire, et l'inverse. Même calcul
+ *  que `ink`, dans crates/gisele-render/src/vector.wgsl. */
+export function inkOn(color: Rgb): Rgb {
+  const [r, g, b] = color.map(toLinear);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? [46, 27, 19] : [252, 249, 240];
 }
 
 /** Les huit couleurs que Gisèle donne aux nouvelles couches. Elles viennent de design/tokens.css. */

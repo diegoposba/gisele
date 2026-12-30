@@ -75,9 +75,9 @@ export function signLines({ items }: Size, sizing: Sizing): Line[] {
 /** Pour montrer des tailles seules, quand la couleur dit autre chose. */
 const NEUTRAL: Rgb = [138, 130, 117];
 
-/** Aspect d'un signe de la légende, `rank`, sans sa couleur : les nombres négatifs sont vides. */
+/** Aspect d'un signe de la légende, `rank`, sans sa couleur : les nombres négatifs ont une marque. */
 export function neutral(entry: Entry, rank: number): Entry {
-  return { ...entry, color: NEUTRAL, outline: null, hollow: rank === 1 };
+  return { ...entry, color: NEUTRAL, outline: null, marked: rank === 1 };
 }
 
 const ROUND = [9, 8, 7, 6, 5, 4, 3, 2.5, 2, 1.5, 1];
