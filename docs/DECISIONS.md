@@ -377,7 +377,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Mesures**, en version finale, sur 441 734 ventes (30 Mo) : bilan en 0,15 s, lecture et mise en place en 0,4 s.
 - **Conséquences** : si les colonnes disparaissent du fichier, la couche garde sa place, un message le dit, et « Position des points » relit le fichier pour en choisir d'autres. Une position écrite dans une seule colonne (« 48.85, 2.35 ») n'est pas lue pour l'instant.
 
-## D033. Une couleur par entité, et les catégories (revu avec Diego, à valider, 2026-12-30)
+## D033. Une couleur par entité, et les catégories (validé par Diego, 2026-12-30)
 - **Contexte** : toutes les entités d'une couche avaient le même aspect. M3 demande une couleur par entité, sans refaire la géométrie à chaque changement (D021 partageait les sommets, sans dire à qui ils sont).
 - **Première version refusée par Diego** : les huit valeurs les plus fréquentes avaient leur couleur, le reste allait dans « Autres », et le contour était un gris commun. Sur un champ aux valeurs nombreuses, presque tout était gris. Ce qui suit la remplace.
 - **Décision, dans le moteur** :
