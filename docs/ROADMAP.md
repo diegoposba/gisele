@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.6 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 30 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#37](https://github.com/diegoposba/gisele/pull/37)), chaque branche étant gardée. M3.7, la heatmap, est validée, sur `feat/m3-7-heatmap`, et attend sa fusion. M3.8, les hexagones H3, sont codés sur `feat/m3-8-h3`, avec « Suivre le zoom », et attendent l'essai de Diego. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.7 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 30 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#38](https://github.com/diegoposba/gisele/pull/38)), chaque branche étant gardée. M3.8, les hexagones H3, sont codés sur `feat/m3-8-h3`, avec « Suivre le zoom », et attendent l'essai de Diego. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
