@@ -490,7 +490,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - De nombreux doublons au même endroit prennent la couleur la plus forte et pâlissent le reste de la carte : l'intensité est là pour cela.
   - Un très grand polygone fait une tache à son centre, pas sur toute sa forme. Selon la surface, une grande forêt peut donc l'emporter sur une ville.
 
-## D038. Hexagones H3 : entités regroupées par hexagone (à valider par Diego, 2026-12-30)
+## D038. Hexagones H3 : entités regroupées par hexagone (validé par Diego, 2026-12-30)
 - **Contexte** : compter des points ou des polygones dans des cases égales, sans créer de couche. Diego a choisi Jenks au départ, une taille fixe ou qui suit le zoom, et les polygones aussi.
 - **Bibliothèque** : `h3o` 0.9.4, écrite en Rust, BSD-3-Clause. Les versions suivantes ne se compilent pas avec Rust 1.93. Le découpage est une norme : une version plus récente donnera les mêmes hexagones, et les identifiants sont ceux des autres logiciels.
 - **Compter** : une entité compte une fois, à son point ou au centre de son polygone (D036). Son nombre est un, la valeur d'un champ, ou sa surface (D034). Une valeur vide n'entre ni dans la somme ni dans la moyenne ; un hexagone dont aucune entité n'a de valeur prend la couleur « Sans valeur ». Contrairement à la heatmap, les valeurs nulles et négatives comptent.
