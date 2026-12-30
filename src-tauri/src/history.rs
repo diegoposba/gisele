@@ -61,6 +61,8 @@ fn light(list: &LayerList) -> LayerList {
         sorting: None,
         grading: None,
         crossing: None,
+        sizing: None,
+        arranged: None,
         ..layer.clone()
     });
     LayerList {
@@ -153,6 +155,7 @@ fn dress(source: &LayerInfo, then: LayerInfo) -> LayerInfo {
         categories: then.categories,
         choropleth: then.choropleth,
         bivariate: then.bivariate,
+        size: then.size,
         // Les réglages affichés sont à relire.
         edition: source.edition + 1,
         ..source.clone()

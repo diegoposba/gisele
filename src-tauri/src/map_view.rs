@@ -10,11 +10,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::measure::{Recorder, now_ms};
-use crate::selection::highlight;
+use crate::selection::{highlight, highlight_sized};
+use crate::size::Own;
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
 use gisele_core::camera::{
     Camera, MAX_PITCH, TurnAnimation, View, Viewport, ZoomAnimation, unique_ids,
 };
+use gisele_core::circles::Circles;
 use gisele_core::layer::WorldBounds;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
@@ -139,6 +141,8 @@ pub enum Message {
         layer: u32,
         place: Option<[f64; 2]>,
         mesh: LayerMesh,
+        /// Sa propre taille, si les entités de sa couche ont chacune la leur.
+        own: Option<Own>,
         focus: Option<Focus>,
     },
     Unselect,
@@ -332,6 +336,8 @@ struct Selection {
     place: Option<[f64; 2]>,
     /// Centre de la vue, d'est en ouest, à la dernière image.
     center: f64,
+    /// `None` : elle a la taille que donne le style de sa couche.
+    own: Option<Own>,
 }
 
 /// État de la carte, modifié par les messages.
@@ -384,7 +390,12 @@ impl MapState {
     /// Couches à dessiner, de bas en haut.
     fn drawn_layers(&self) -> Vec<DrawnLayer> {
         let layers = self.layers.iter();
-        let seen = layers.filter(|layer| layer.is_seen());
+        // Des cercles rangés pour une autre projection attendent les bons.
+        let placed = |layer: &&MapLayer| {
+            let sizes = layer.drawn.sizes.as_ref();
+            sizes.is_none_or(|sizes| sizes.circles.projection == self.camera.projection)
+        };
+        let seen = layers.filter(|layer| layer.is_seen()).filter(placed);
         seen.map(|layer| layer.drawn.clone()).collect()
     }
 
@@ -393,11 +404,26 @@ impl MapState {
         let selection = self.selection.as_ref()?;
         let mut layers = self.layers.iter();
         let layer = layers.find(|layer| layer.drawn.id == selection.layer)?;
+        let style = &layer.drawn.style;
+        let (style, opacity) = match layer.drawn.sizes.as_ref().zip(selection.own) {
+            Some((sizes, own)) => highlight_sized(style, sizes, own),
+            None => (highlight(style), 100),
+        };
         Some(Chosen {
             layer: selection.layer,
             id: HIGHLIGHT,
-            style: highlight(&layer.drawn.style),
+            style,
+            opacity,
         })
+    }
+
+    /// Cercles de la couche dont une entité est choisie, reconnus à leur adresse.
+    fn chosen_circles(&self) -> Option<*const Circles> {
+        let selection = self.selection.as_ref()?;
+        let mut layers = self.layers.iter();
+        let layer = layers.find(|layer| layer.drawn.id == selection.layer)?;
+        let sizes = layer.drawn.sizes.as_ref()?;
+        Some(Arc::as_ptr(&sizes.circles))
     }
 
     /// Oublie l'entité choisie.
@@ -626,6 +652,7 @@ impl MapState {
                         id,
                         style,
                         classes: None,
+                        sizes: None,
                         opacity: 100,
                     },
                     bounds: mesh.bounds,
@@ -673,23 +700,27 @@ impl MapState {
             }
             Message::ArrangeLayers(placed) => {
                 let before = self.drawn_layers();
+                let circles = self.chosen_circles();
                 let rank = |id| placed.iter().position(|place| place.id == id);
                 self.layers.sort_by_key(|layer| rank(layer.drawn.id));
                 for layer in &mut self.layers {
                     if let Some(rank) = rank(layer.drawn.id) {
                         let place = placed[rank].clone();
                         layer.visible = place.visible;
-                        layer.drawn = DrawnLayer {
-                            id: place.id,
-                            style: place.style,
-                            classes: match place.paint {
-                                Paint::Plain => None,
-                                Paint::Classes(classes) => Some(classes),
-                                Paint::Awaited => layer.drawn.classes.take(),
-                            },
-                            opacity: place.opacity,
+                        layer.drawn.opacity = place.opacity;
+                        let (classes, sizes) = match place.paint {
+                            Paint::Plain => (None, None),
+                            Paint::Classes(classes) => (Some(classes), None),
+                            Paint::Sized(classes, sizes) => (Some(classes), Some(sizes)),
+                            Paint::Awaited => continue,
                         };
+                        layer.drawn.style = place.style;
+                        (layer.drawn.classes, layer.drawn.sizes) = (classes, sizes);
                     }
+                }
+                // Une entité choisie est dessinée d'après les cercles d'avant.
+                if self.chosen_circles() != circles {
+                    self.unselect(&mut upload);
                 }
                 self.dirty |= self.drawn_layers() != before;
             }
@@ -710,6 +741,7 @@ impl MapState {
                 layer,
                 place,
                 mesh,
+                own,
                 focus,
             } => {
                 if let Some((bounds, focus)) = mesh.bounds.zip(focus) {
@@ -719,6 +751,7 @@ impl MapState {
                     layer,
                     place,
                     center: self.camera.center[0],
+                    own,
                 });
                 upload(Upload::Layer(HIGHLIGHT, mesh));
             }
@@ -1257,6 +1290,7 @@ mod tests {
                 layer,
                 place: Some(place),
                 mesh: mesh(),
+                own: None,
                 focus: None,
             };
             map.apply(select, |_| {});
@@ -1358,6 +1392,7 @@ mod tests {
                 layer: 4,
                 place: None,
                 mesh: mesh(),
+                own: None,
                 focus: zoom.map(|zoom| Focus { area, zoom }),
             };
             map.apply(select, |_| {});

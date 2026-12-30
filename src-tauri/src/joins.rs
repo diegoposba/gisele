@@ -62,6 +62,8 @@ pub enum Late<'a> {
     Shading(&'a LayerInfo),
     /// La table ou la carte ne suit plus ses filtres.
     Sieve(&'a LayerInfo),
+    /// Ses cercles ne suivent plus ses tailles, ses filtres ou la projection.
+    Circles(&'a LayerInfo),
 }
 
 impl LayerList {
@@ -112,6 +114,11 @@ impl LayerList {
             let behind = || joined.iter().find(|layer| layer.is_behind());
             (unsorted.map(|layer| Late::Shading(layer)))
                 .or_else(|| behind().map(|layer| Late::Sieve(layer)))
+                .or_else(|| {
+                    let mut layers = joined.iter();
+                    let layer = layers.find(|layer| layer.is_unarranged());
+                    layer.map(|layer| Late::Circles(layer))
+                })
         })
     }
 
@@ -329,6 +336,7 @@ pub mod tests {
     use super::*;
     use crate::filters::tests::towns;
     use crate::history::History;
+    use crate::size::Arranged;
 
     /// Cinq entités, de trois communes : voir `towns`.
     const TOWN: u32 = 0;
@@ -389,6 +397,14 @@ pub mod tests {
                     let shading = columns.shading(layer, layer.facts()).unwrap().unwrap();
                     let rank = list.rank(layer.id).unwrap();
                     list.layers[rank].shaded_by(&shading);
+                    None
+                }
+                Some(Late::Circles(layer)) => {
+                    let sizing = layer.sizing.as_ref().unwrap();
+                    let projection = layer.index.projection;
+                    let arranged = Arranged::new(sizing, &layer.shown, projection).unwrap();
+                    let rank = list.rank(layer.id).unwrap();
+                    list.layers[rank].arranged_by(&arranged);
                     None
                 }
                 Some(Late::Sieve(layer)) => {

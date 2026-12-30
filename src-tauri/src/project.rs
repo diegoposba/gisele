@@ -22,6 +22,7 @@ use crate::joins::{Basis, Junction};
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
 use crate::legend::Look;
 use crate::map_view::Basemap;
+use crate::size::Size;
 
 pub const EXTENSION: &str = "gisele";
 /// Version du format. Elle n'augmente que si un Gisèle plus ancien se tromperait en lisant le
@@ -88,6 +89,8 @@ struct SavedLayer {
     choropleth: Option<Choropleth>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bivariate: Option<Bivariate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<Size>,
     /// Sa légende est repliée.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     folded: bool,
@@ -189,6 +192,7 @@ impl Project {
             categories: layer.categories.clone(),
             choropleth: layer.choropleth.clone(),
             bivariate: layer.bivariate.clone(),
+            size: layer.size.clone(),
             folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
@@ -295,6 +299,9 @@ impl Project {
                 grading: None,
                 bivariate: layer.bivariate.map(Bivariate::settled),
                 crossing: None,
+                size: layer.size.map(Size::settled),
+                sizing: None,
+                arranged: None,
                 open: !layer.folded,
                 kept: None,
                 shown: None,

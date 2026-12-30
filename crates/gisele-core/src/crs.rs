@@ -122,6 +122,12 @@ impl Crs {
         table_name(self.0).unwrap_or_default()
     }
 
+    /// Positions en degrés, et non en mètres.
+    pub fn is_geographic(self) -> bool {
+        let known = crs_definitions::from_code(table_code(self.0).0);
+        known.is_some_and(|known| known.wkt.starts_with("GEOGCS"))
+    }
+
     /// Degrés confondus avec le WGS 84 : l'écart est inférieur au mètre
     /// (4171 : RGF93, 4258 : ETRS89).
     fn is_wgs84(self) -> bool {

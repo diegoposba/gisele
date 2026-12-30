@@ -17,6 +17,7 @@ mod points;
 mod project;
 mod selection;
 mod session;
+mod size;
 mod table;
 
 use std::path::PathBuf;
@@ -39,6 +40,7 @@ use measure::{Memory, Recorder, Summary};
 use selection::{Hit, Picked};
 use serde::Serialize;
 use session::{ProjectInfo, SavePrompt, Session};
+use size::{Ground, Scale};
 use table::{Rows, Seen, Sort, Survey};
 use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent, Wry};
@@ -237,6 +239,24 @@ fn set_grid(
     app: AppHandle,
 ) -> Result<(), &'static str> {
     app.state::<Layers>().rearrange(&app, id, side, manners)
+}
+
+/// Donne à chaque entité d'une couche une taille d'après un nombre, ou un code d'erreur.
+#[tauri::command(async)]
+fn size_by(id: u32, measure: Measure, app: AppHandle) -> Result<(), &'static str> {
+    app.state::<Layers>().size_by(&app, id, measure)
+}
+
+/// `scale` : la plus grande taille et l'aspect des cercles. `ground` : les polygones dessous.
+#[tauri::command]
+fn set_scale(
+    id: u32,
+    scale: Scale,
+    ground: Ground,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_scale(&app, id, scale, ground);
 }
 
 /// `axis` : 0 pour le premier nombre, 1 pour le second.
@@ -857,6 +877,8 @@ fn main() {
             set_classes,
             set_limits,
             cross_by,
+            size_by,
+            set_scale,
             set_grid,
             set_axis_limits,
             set_axis_title,

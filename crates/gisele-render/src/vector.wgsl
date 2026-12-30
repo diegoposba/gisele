@@ -41,6 +41,8 @@ struct Paint {
 // Couches où chaque entité a ses couleurs : numéro de teinte de chaque entité, puis les teintes.
 @group(3) @binding(0) var<storage, read> classes: array<u32>;
 @group(3) @binding(1) var<storage, read> tints: array<Tint>;
+// Épaisseur de chaque entité, si elle dépend d'une valeur : voir `own_size`.
+@group(3) @binding(2) var<storage, read> shares: array<f32>;
 
 struct Tint {
     // Couleur, puis 1 si des hachures sont posées dessus.
@@ -84,6 +86,11 @@ fn own_color(feature: u32) -> vec4<f32> {
 fn own_outline(feature: u32) -> vec4<f32> {
     let tint = own_tint(feature);
     return mix(tint.outline, tint.fill, paint.faded);
+}
+
+// Taille en pixels : une part de la plus grande, ou une taille fixe si le nombre est négatif.
+fn own_size(share: f32) -> f32 {
+    return select(share * paint.size, -share, share < 0.0);
 }
 
 @vertex
@@ -142,6 +149,7 @@ struct Stroke {
     // Le long du trait et en travers, en pixels logiques.
     @location(0) offset: vec2<f32>,
     @location(1) @interpolate(flat) length: f32,
+    @location(4) @interpolate(flat) size: f32,
     @location(2) @interpolate(flat) color: vec4<f32>,
     // À droite du trait, si la couleur change d'un côté à l'autre.
     @location(3) @interpolate(flat) right: vec4<f32>,
@@ -149,11 +157,12 @@ struct Stroke {
 
 // Un triangle par trait, deux fois plus rapide à dessiner qu'un rectangle. Il contient celui du
 // trait, assez large pour des bouts ronds : ils font aussi les angles.
-fn stroke(index: u32, first: u32) -> Stroke {
+fn stroke(index: u32, first: u32, size: f32) -> Stroke {
     let ends = strokes[index / 3u];
     let corner = index % 3u;
     var out: Stroke;
     out.position = NOWHERE;
+    out.size = size;
     var a = to_screen(corners[first + (ends & 0xffffu)]);
     var b = to_screen(corners[first + (ends >> 16u)]);
     if a.w < NEAR && b.w < NEAR {
@@ -173,7 +182,7 @@ fn stroke(index: u32, first: u32) -> Stroke {
         direction = along / out.length;
     }
 
-    let reach = paint.size / 2.0 + view.pixel;
+    let reach = size / 2.0 + view.pixel;
     // Deux fois le rectangle dans chaque sens, depuis l'un de ses coins.
     out.offset = vec2<f32>(
         select(-reach, 2.0 * out.length + 3.0 * reach, corner == 1u),
@@ -191,7 +200,7 @@ fn vs_line(
     // Premier sommet du maillage.
     @builtin(instance_index) first: u32,
 ) -> Stroke {
-    var out = stroke(index, first);
+    var out = stroke(index, first, paint.size);
     out.color = paint.color;
     return out;
 }
@@ -201,8 +210,26 @@ fn vs_own_line(
     @builtin(vertex_index) index: u32,
     @builtin(instance_index) first: u32,
 ) -> Stroke {
-    var out = stroke(index, first);
+    var out = stroke(index, first, paint.size);
     out.color = own_color(sides[index / 3u].x);
+    return out;
+}
+
+// Un trait plus fin qu'un pixel est dessiné large d'un pixel, mais plus transparent.
+@vertex
+fn vs_sized_line(
+    @builtin(vertex_index) index: u32,
+    @builtin(instance_index) first: u32,
+) -> Stroke {
+    let owner = sides[index / 3u].x;
+    let size = own_size(shares[min(owner, arrayLength(&shares) - 1u)]);
+    let drawn = max(size, view.pixel);
+    var out = stroke(index, first, drawn);
+    out.color = own_color(owner);
+    out.color.a *= size / drawn;
+    if size == 0.0 {
+        out.position = NOWHERE;
+    }
     return out;
 }
 
@@ -212,7 +239,7 @@ fn vs_own_outline(
     @builtin(vertex_index) index: u32,
     @builtin(instance_index) first: u32,
 ) -> Stroke {
-    var out = stroke(index, first);
+    var out = stroke(index, first, paint.size);
     out.color = own_outline(sides[index / 3u].x);
     out.right = own_outline(sides[index / 3u].y);
     return out;
@@ -226,7 +253,7 @@ fn coverage(distance: f32) -> f32 {
 // Distance au bord d'un trait à bouts ronds.
 fn to_edge(in: Stroke) -> f32 {
     let nearest = clamp(in.offset.x, 0.0, in.length);
-    return length(in.offset - vec2<f32>(nearest, 0.0)) - paint.size / 2.0;
+    return length(in.offset - vec2<f32>(nearest, 0.0)) - in.size / 2.0;
 }
 
 @fragment
@@ -248,7 +275,7 @@ fn fs_outline(in: Stroke) -> @location(0) vec4<f32> {
 // lisses.
 @fragment
 fn fs_outline_body(in: Stroke) -> @location(0) vec4<f32> {
-    let across = abs(in.offset.y) - paint.size / 2.0 + view.pixel;
+    let across = abs(in.offset.y) - in.size / 2.0 + view.pixel;
     let ends = max(-in.offset.x, in.offset.x - in.length);
     return vec4<f32>(side_color(in), coverage(max(across, ends)));
 }
@@ -305,4 +332,59 @@ fn fs_point(in: Disc) -> @location(0) vec4<f32> {
     let distance = length(in.offset) - paint.size / 2.0;
     let color = mix(in.ring, in.color, coverage(distance));
     return vec4<f32>(color.rgb, color.a * coverage(distance - paint.ring_size));
+}
+
+struct Circle {
+    @builtin(position) position: vec4<f32>,
+    @location(0) offset: vec2<f32>,
+    // Rayon, puis épaisseur du contour.
+    @location(1) @interpolate(flat) radius: vec2<f32>,
+    @location(2) @interpolate(flat) color: vec4<f32>,
+    @location(3) @interpolate(flat) ring: vec3<f32>,
+}
+
+// Cercle dont la surface suit une valeur. Son contour est compris dedans : il ne le grossit pas.
+@vertex
+fn vs_circle(
+    @builtin(vertex_index) corner: u32,
+    @location(0) center: vec2<u32>,
+    @location(1) share: f32,
+    @location(2) owner: u32,
+) -> Circle {
+    var out: Circle;
+    out.position = NOWHERE;
+    let p = to_screen(center);
+    if p.w < NEAR {
+        return out;
+    }
+    let radius = own_size(share) / 2.0;
+    out.color = own_color(owner);
+    out.ring = own_tint(owner).outline.rgb;
+    // Plus petit qu'un pixel : il en occupe un, d'autant plus transparent que sa surface est petite.
+    let drawn = max(radius, view.pixel / 2.0);
+    out.color.a *= (radius / drawn) * (radius / drawn);
+    // Un petit cercle reste d'abord de sa couleur.
+    out.radius = vec2<f32>(drawn, min(paint.ring_size, drawn / 3.0));
+    let reach = drawn + view.pixel;
+    out.offset = vec2<f32>(
+        select(-reach, reach, (corner & 1u) == 1u),
+        select(-reach, reach, corner > 1u),
+    );
+    let place = p.xy / p.w;
+    // Hors de l'écran : inutile d'aller plus loin.
+    if any(abs(place) > 1.0 + reach / view.half_size) {
+        return out;
+    }
+    out.position = vec4<f32>(place + out.offset / view.half_size, 0.5, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_circle(in: Circle) -> @location(0) vec4<f32> {
+    let distance = length(in.offset) - in.radius.x;
+    var color = in.color.rgb;
+    if in.radius.y > 0.0 {
+        color = mix(in.ring, color, coverage(distance + in.radius.y));
+    }
+    return vec4<f32>(color, in.color.a * coverage(distance));
 }

@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use gisele_core::layer::GeometryKind;
 use gisele_core::style::{LayerStyle, shaded};
-use gisele_render::{Classes, Tint};
+use gisele_render::{Classes, Sizes, Tint};
 use serde::{Deserialize, Serialize};
 
 use crate::bivariate::Crossing;
@@ -14,6 +14,7 @@ use crate::categories::Sorting;
 use crate::choropleth::Grading;
 use crate::filters::{Columns, Facts, Hidden};
 use crate::layers::{LayerInfo, LayerList, LayerState};
+use crate::size::Sizing;
 
 /// Contour commun aux polygones, si on en demande un : il ne rappelle aucune des couleurs.
 pub const NEUTRAL: [u8; 3] = [0x4d, 0x49, 0x43];
@@ -28,6 +29,7 @@ pub enum Look {
     Categories,
     Choropleth,
     Bivariate,
+    Size,
 }
 
 impl Look {
@@ -83,7 +85,8 @@ pub struct Legend {
     /// Son titre. `None` : le nom du champ.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Voir `design/palettes.json`.
+    /// Voir `design/palettes.json`. Vide si les couleurs n'en viennent pas.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub palette: String,
     #[serde(default)]
     pub reversed: bool,
@@ -158,7 +161,9 @@ pub enum Paint {
     /// Celle de son style.
     Plain,
     Classes(Classes),
-    /// On les calcule : elle garde celles qu'elle a.
+    /// Chaque entité a aussi sa taille.
+    Sized(Classes, Sizes),
+    /// On les calcule : elle garde l'aspect qu'elle a.
     Awaited,
 }
 
@@ -167,6 +172,7 @@ pub enum Shading {
     Sorted(Arc<Sorting>),
     Graded(Arc<Grading>),
     Crossed(Arc<Crossing>),
+    Sized(Arc<Sizing>),
 }
 
 impl Shading {
@@ -176,6 +182,7 @@ impl Shading {
             Self::Sorted(sorting) => sorting.lost(),
             Self::Graded(grading) => grading.lost(),
             Self::Crossed(crossing) => crossing.lost(),
+            Self::Sized(sizing) => sizing.lost(),
         }
     }
 }
@@ -194,6 +201,8 @@ impl Columns {
             Some(Shading::Graded(Arc::new(self.grading(choropleth, facts)?)))
         } else if let Some(bivariate) = layer.shown_bivariate() {
             Some(Shading::Crossed(Arc::new(self.crossing(bivariate, facts)?)))
+        } else if let Some(size) = layer.shown_size() {
+            Some(Shading::Sized(Arc::new(self.sizing(layer, size, facts)?)))
         } else {
             None
         })
@@ -217,6 +226,7 @@ impl LayerInfo {
             Shading::Sorted(sorting) => self.sorted_by(sorting),
             Shading::Graded(grading) => self.graded_by(grading),
             Shading::Crossed(crossing) => self.crossed_by(crossing),
+            Shading::Sized(sizing) => self.sized_by(sizing),
         }
     }
 
@@ -226,7 +236,8 @@ impl LayerInfo {
         ready
             && (self.shown_categories().is_some() && !self.is_sorted()
                 || self.shown_choropleth().is_some() && !self.is_graded()
-                || self.shown_bivariate().is_some() && !self.is_crossed())
+                || self.shown_bivariate().is_some() && !self.is_crossed()
+                || self.shown_size().is_some() && !self.is_sized())
     }
 
     pub fn paint(&self) -> Paint {
@@ -236,6 +247,8 @@ impl LayerInfo {
             (self.is_graded(), self.graded())
         } else if self.shown_bivariate().is_some() {
             (self.is_crossed(), self.crossed())
+        } else if self.shown_size().is_some() {
+            return self.sized();
         } else {
             return Paint::Plain;
         };
@@ -282,6 +295,13 @@ impl LayerInfo {
                 self.look = Look::Simple;
             }
         }
+        let size = self.size.as_ref();
+        if size.is_some_and(|s| !s.measure.fields().all(&stays)) {
+            (self.size, self.sizing, self.arranged) = (None, None, None);
+            if self.look == Look::Size {
+                self.look = Look::Simple;
+            }
+        }
     }
 
     /// Légende du type choisi.
@@ -291,6 +311,7 @@ impl LayerInfo {
             Look::Categories => self.categories.as_mut().map(|c| &mut c.legend),
             Look::Choropleth => self.choropleth.as_mut().map(|c| &mut c.legend),
             Look::Bivariate => self.bivariate.as_mut().map(|b| &mut b.legend),
+            Look::Size => self.size.as_mut().map(|s| &mut s.legend),
         }
     }
 }
@@ -314,6 +335,7 @@ impl LayerList {
             Look::Categories => layer.categories.as_mut().and_then(|c| c.entry(rank)),
             Look::Choropleth => layer.choropleth.as_mut().and_then(|c| c.entry(rank)),
             Look::Bivariate => layer.bivariate.as_mut().and_then(|b| b.entry(rank)),
+            Look::Size => layer.size.as_mut().and_then(|s| s.entry(rank)),
         };
         if let Some(known) = known {
             *known = entry.settled();
@@ -332,7 +354,7 @@ impl LayerList {
         };
         let layer = &mut self.layers[rank];
         match layer.look {
-            Look::Simple => {}
+            Look::Simple | Look::Size => {}
             Look::Categories => {
                 if let Some(categories) = &mut layer.categories {
                     categories.set_palette(palette, reversed);
