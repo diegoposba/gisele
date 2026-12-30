@@ -149,6 +149,14 @@ pub fn features(kept: &Option<Arc<Kept>>) -> Option<&[u32]> {
     kept.as_ref().map(|kept| kept.features.as_slice())
 }
 
+/// Les mêmes entités, même si leurs filtres diffèrent.
+pub fn same_features(a: &Option<Arc<Kept>>, b: &Option<Arc<Kept>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.features == b.features,
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
 struct Known {
     attributes: Weak<Attributes>,
     name: String,

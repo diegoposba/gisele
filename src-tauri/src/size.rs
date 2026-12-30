@@ -21,7 +21,7 @@ use gisele_render::{Classes, MARKED, Sizes};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::choropleth::{Measure, Numbers};
-use crate::filters::{Columns, Facts, Kept, features};
+use crate::filters::{Columns, Facts, Kept, features, same_features};
 use crate::layers::{LayerInfo, LayerList, LayerState, guard};
 use crate::legend::{Colors, Entry, Legend, Look, Paint};
 
@@ -509,11 +509,8 @@ impl Arranged {
         kept: &Option<Arc<Kept>>,
         map: Projection,
     ) -> bool {
-        let same = match (&self.kept, kept) {
-            (Some(own), Some(kept)) => Arc::ptr_eq(own, kept) || own.features == kept.features,
-            (own, kept) => own.is_none() && kept.is_none(),
-        };
-        same && Arc::ptr_eq(&self.sizing, sizing)
+        same_features(&self.kept, kept)
+            && Arc::ptr_eq(&self.sizing, sizing)
             && self.veil == *veil
             && self.circles.projection == map
     }
@@ -562,14 +559,14 @@ impl LayerInfo {
     }
 
     /// Prend ces cercles s'ils sont encore d'actualité.
-    pub fn arranged_by(&mut self, arranged: &Arc<Arranged>) {
+    pub fn circled_by(&mut self, arranged: &Arc<Arranged>) {
         if self.is_arranged_by(arranged) {
             self.arranged = Some(arranged.clone());
         }
     }
 
     /// Ses cercles attendent de suivre ses tailles, ses couleurs, ses filtres ou la projection.
-    pub fn is_unarranged(&self) -> bool {
+    pub fn is_uncircled(&self) -> bool {
         let ready = self.state == LayerState::Ready && self.is_drawn();
         let known = ready && self.is_colored() && self.is_sized();
         let sizing = self.sizing.as_ref().filter(|s| known && s.lost().is_none());

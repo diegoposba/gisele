@@ -5,16 +5,18 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use gisele_core::layer::GeometryKind;
+use gisele_core::projection::Projection;
 use gisele_core::style::{LayerStyle, shaded};
-use gisele_render::{Classes, Sizes, Tint};
+use gisele_render::{Classes, Heat, Sizes, Tint};
 use serde::{Deserialize, Serialize};
 
 use crate::bivariate::Crossing;
 use crate::categories::Sorting;
 use crate::choropleth::Grading;
-use crate::filters::{Columns, Facts, Hidden};
+use crate::filters::{Columns, Facts, Hidden, Kept};
+use crate::heat::{Heatmap, Melted, Weighing};
 use crate::layers::{LayerInfo, LayerList, LayerState};
-use crate::size::Sizing;
+use crate::size::{Arranged, Sizing};
 
 /// Contour commun aux polygones, si on en demande un : il ne rappelle aucune des couleurs.
 pub const NEUTRAL: [u8; 3] = [0x4d, 0x49, 0x43];
@@ -30,6 +32,7 @@ pub enum Look {
     Choropleth,
     Bivariate,
     Size,
+    Heatmap,
 }
 
 impl Look {
@@ -191,6 +194,7 @@ pub enum Paint {
     Classes(Classes),
     /// Chaque entité a aussi sa taille.
     Sized(Classes, Sizes),
+    Heat(Heat),
     /// On les calcule : elle garde l'aspect qu'elle a.
     Awaited,
 }
@@ -201,6 +205,7 @@ pub enum Shading {
     Graded(Arc<Grading>),
     Crossed(Arc<Crossing>),
     Sized(Arc<Sizing>),
+    Weighed(Arc<Weighing>),
 }
 
 impl Shading {
@@ -211,6 +216,28 @@ impl Shading {
             Self::Graded(grading) => grading.lost(),
             Self::Crossed(crossing) => crossing.lost(),
             Self::Sized(sizing) => sizing.lost(),
+            Self::Weighed(weighing) => weighing.lost(),
+        }
+    }
+}
+
+/// Ce qu'une couche montre d'après ses entités gardées, une fois placées sur la carte. C'est long :
+/// tout se prépare à l'écart du fil principal.
+#[derive(Debug, Clone)]
+pub enum Arrangement {
+    Circles(Arc<Arranged>),
+    Density(Arc<Melted>),
+}
+
+impl Arrangement {
+    /// C'est celui de cette couche, si elle garde ces entités dans cette projection.
+    pub fn answers(&self, layer: &LayerInfo, kept: &Option<Arc<Kept>>, map: Projection) -> bool {
+        match self {
+            Self::Circles(arranged) => {
+                let sizing = layer.sizing.as_ref().filter(|_| layer.is_sized());
+                sizing.is_some_and(|sizing| arranged.answers(sizing, &layer.veil(), kept, map))
+            }
+            Self::Density(melted) => layer.is_weighed() && layer.melts_into(melted, kept, map),
         }
     }
 }
@@ -226,7 +253,8 @@ impl Columns {
         let sizes = sizes
             .transpose()?
             .map(|sizing| Shading::Sized(Arc::new(sizing)));
-        Ok(colors.into_iter().chain(sizes).collect())
+        let weights = self.weights(layer, facts)?;
+        Ok((colors.into_iter().chain(sizes).chain(weights)).collect())
     }
 
     /// Premier rangement que la couche attend.
@@ -234,11 +262,21 @@ impl Columns {
         if !layer.is_colored() {
             return self.coloring(layer, layer.facts());
         }
+        if layer.shown_heatmap().is_some() && !layer.is_weighed() {
+            return self.weights(layer, layer.facts());
+        }
         let size = layer.shown_size().filter(|_| !layer.is_sized());
         let sizing = size.map(|size| self.sizing(layer, size, layer.facts()));
         Ok(sizing
             .transpose()?
             .map(|sizing| Shading::Sized(Arc::new(sizing))))
+    }
+
+    fn weights(&self, layer: &LayerInfo, facts: Facts) -> Result<Option<Shading>, &'static str> {
+        let weighing = layer.shown_heatmap().map(|map| self.weighing(map, facts));
+        Ok(weighing
+            .transpose()?
+            .map(|weighing| Shading::Weighed(Arc::new(weighing))))
     }
 
     fn coloring(&self, layer: &LayerInfo, facts: Facts) -> Result<Option<Shading>, &'static str> {
@@ -296,13 +334,44 @@ impl LayerInfo {
             Shading::Graded(grading) => self.graded_by(grading),
             Shading::Crossed(crossing) => self.crossed_by(crossing),
             Shading::Sized(sizing) => self.sized_by(sizing),
+            Shading::Weighed(weighing) => self.weighed_by(weighing),
         }
+    }
+
+    /// Prépare ses cercles ou sa densité, pour ces entités et cette projection. `None` : elle n'en
+    /// montre pas, ou son champ manque.
+    pub fn arrange(
+        &self,
+        kept: &Option<Arc<Kept>>,
+        map: Projection,
+    ) -> Result<Option<Arrangement>, &'static str> {
+        if let Some(sizing) = self.sizing.as_ref().filter(|_| self.is_sized()) {
+            let arranged = Arranged::new(sizing, self.veil(), kept, map)?;
+            return Ok(Some(Arrangement::Circles(arranged)));
+        }
+        let melted = self.melt(kept, map).transpose()?;
+        Ok(melted.map(Arrangement::Density))
+    }
+
+    /// Prend ces cercles ou cette densité, s'ils sont encore d'actualité.
+    pub fn arranged_by(&mut self, arrangement: &Arrangement) {
+        match arrangement {
+            Arrangement::Circles(arranged) => self.circled_by(arranged),
+            Arrangement::Density(melted) => self.melted_by(melted),
+        }
+    }
+
+    /// Ses cercles ou sa densité sont à refaire.
+    pub fn is_unarranged(&self) -> bool {
+        self.is_uncircled() || self.is_unmelted()
     }
 
     /// Ses entités attendent d'être rangées.
     pub fn is_unshaded(&self) -> bool {
         let ready = self.state == LayerState::Ready && self.is_drawn();
-        ready && (!self.is_colored() || self.shown_size().is_some() && !self.is_sized())
+        let unsized_yet = self.shown_size().is_some() && !self.is_sized();
+        let unweighed = self.shown_heatmap().is_some() && !self.is_weighed();
+        ready && (!self.is_colored() || unsized_yet || unweighed)
     }
 
     /// Ses couleurs sont celles de ses réglages, ou elle n'en demande pas.
@@ -322,6 +391,9 @@ impl LayerInfo {
     pub fn paint(&self) -> Paint {
         if !self.is_colored() {
             return Paint::Awaited;
+        }
+        if let Some(map) = self.shown_heatmap() {
+            return self.heated(map);
         }
         match (self.shown_size(), self.colors()) {
             (Some(size), colors) => self.sized(size, colors),
@@ -365,6 +437,11 @@ impl LayerInfo {
             (self.size, self.sizing, self.arranged) = (None, None, None);
             self.leave(Look::Size);
         }
+        let field = self.heatmap.as_ref().and_then(|map| map.field.as_deref());
+        if field.is_some_and(|field| !stays(field)) {
+            (self.heatmap, self.weighing, self.melted) = (None, None, None);
+            self.leave(Look::Heatmap);
+        }
     }
 
     /// Ce type n'a plus de réglages : elle et ses tailles reprennent une seule couleur.
@@ -385,6 +462,7 @@ impl LayerInfo {
             Look::Choropleth => self.choropleth.as_mut().map(|c| &mut c.legend),
             Look::Bivariate => self.bivariate.as_mut().map(|b| &mut b.legend),
             Look::Size => self.size.as_mut().map(|s| &mut s.legend),
+            Look::Heatmap => self.heatmap.as_mut().map(|h| &mut h.legend),
         }
     }
 }
@@ -392,7 +470,12 @@ impl LayerInfo {
 impl LayerList {
     pub fn set_look(&mut self, id: u32, look: Look) {
         if let Some(rank) = self.rank(id) {
-            self.layers[rank].look = look;
+            let layer = &mut self.layers[rank];
+            layer.look = look;
+            // Elle n'a pas de champ à attendre.
+            if look == Look::Heatmap && layer.heatmap.is_none() {
+                layer.heatmap = Some(Heatmap::new(layer));
+            }
         }
     }
 
@@ -405,7 +488,7 @@ impl LayerList {
         };
         let layer = &mut self.layers[place];
         let known = match look {
-            Look::Simple => None,
+            Look::Simple | Look::Heatmap => None,
             Look::Categories => layer.categories.as_mut().and_then(|c| c.entry(rank)),
             Look::Choropleth => layer.choropleth.as_mut().and_then(|c| c.entry(rank)),
             Look::Bivariate => layer.bivariate.as_mut().and_then(|b| b.entry(rank)),
@@ -439,6 +522,11 @@ impl LayerList {
                     choropleth.set_palette(palette, reversed);
                 }
             }
+            Look::Heatmap => {
+                if let Some(map) = &mut layer.heatmap {
+                    (map.legend.palette, map.legend.reversed) = (palette, reversed);
+                }
+            }
             // Chacun de ses deux nombres s'inverse à part.
             Look::Bivariate => {
                 if let Some(bivariate) = &mut layer.bivariate {
@@ -465,6 +553,7 @@ impl LayerList {
 pub struct Palettes {
     pub categories: Vec<Palette>,
     ramps: Vec<Codes>,
+    heats: Vec<Palette>,
     grids: Vec<Palette>,
     pub empty: String,
 }
@@ -567,6 +656,28 @@ fn ramps() -> &'static [Ramp] {
     })
 }
 
+/// Première palette de densités.
+pub fn first_heat() -> &'static str {
+    &palettes().heats[0].id
+}
+
+/// Dégradé d'une densité : l'un des siens, ou celui d'une choroplèthe qui n'a qu'une teinte. Un nom
+/// inconnu donne le premier des siens.
+pub fn heat(palette: &str) -> &'static Ramp {
+    static HEATS: OnceLock<Vec<Ramp>> = OnceLock::new();
+    let own = HEATS.get_or_init(|| {
+        let heats = palettes().heats.iter().map(|palette| Ramp {
+            id: palette.id.clone(),
+            diverging: false,
+            colors: palette.colors.iter().map(|code| rgb(code)).collect(),
+        });
+        heats.collect()
+    });
+    let shared = ramps().iter().filter(|ramp| !ramp.diverging);
+    let mut all = own.iter().chain(shared);
+    all.find(|one| one.id == palette).unwrap_or(&own[0])
+}
+
 /// Un nom inconnu donne la première, comme pour les catégories.
 pub fn ramp(palette: &str) -> &'static Ramp {
     let all = ramps();
@@ -574,6 +685,14 @@ pub fn ramp(palette: &str) -> &'static Ramp {
 }
 
 impl Ramp {
+    pub fn colors(&self, reversed: bool) -> Vec<[u8; 3]> {
+        let mut colors = self.colors.clone();
+        if reversed {
+            colors.reverse();
+        }
+        colors
+    }
+
     /// Couleur à un endroit du dégradé, de 0 à 1.
     pub fn at(&self, place: f64, reversed: bool) -> [u8; 3] {
         let place = if reversed { 1.0 - place } else { place };

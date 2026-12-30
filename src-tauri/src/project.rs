@@ -18,6 +18,7 @@ use crate::categories::Categories;
 use crate::choropleth::Choropleth;
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
+use crate::heat::Heatmap;
 use crate::joins::{Basis, Junction};
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
 use crate::legend::Look;
@@ -91,6 +92,8 @@ struct SavedLayer {
     bivariate: Option<Bivariate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<Size>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heatmap: Option<Heatmap>,
     /// Sa légende est repliée.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     folded: bool,
@@ -193,6 +196,7 @@ impl Project {
             choropleth: layer.choropleth.clone(),
             bivariate: layer.bivariate.clone(),
             size: layer.size.clone(),
+            heatmap: layer.heatmap.clone(),
             folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
@@ -302,6 +306,9 @@ impl Project {
                 size: layer.size.map(Size::settled),
                 sizing: None,
                 arranged: None,
+                heatmap: layer.heatmap.map(Heatmap::settled),
+                weighing: None,
+                melted: None,
                 open: !layer.folded,
                 kept: None,
                 shown: None,

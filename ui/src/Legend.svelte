@@ -1,13 +1,14 @@
 <script lang="ts">
-  // Légende d'une couche : ses catégories, ses classes, son dégradé, sa grille ou ses tailles. Quand
-  // la couleur des tailles dit autre chose, une seconde légende la suit.
+  // Légende d'une couche : ses catégories, ses classes, son dégradé, sa grille, ses tailles ou sa
+  // densité. Quand la couleur des tailles dit autre chose, une seconde légende la suit.
   import { axisName, hasCells, setAxisTitle } from './bivariate';
   import { CategoryLines } from './categoryLines.svelte';
-  import { classLines, endTexts, measureName } from './choropleth';
+  import { classLines, endTexts, ends, measureName } from './choropleth';
   import Circles from './Circles.svelte';
   import Diamond from './Diamond.svelte';
   import EntrySwatch from './EntrySwatch.svelte';
   import GradientBand from './GradientBand.svelte';
+  import { heatColors } from './heatmap';
   import Icon from './Icon.svelte';
   import { openGroup, type Layer } from './layers';
   import {
@@ -44,13 +45,14 @@
   const choropleth = $derived('limits' in legend ? legend : null);
   const bivariate = $derived('axes' in legend ? legend : null);
   const size = $derived('scale' in legend ? legend : null);
+  const heatmap = $derived('spreading' in legend ? legend : null);
   /** Type de la légende qui suit. `simple` : aucune. */
   const colors = $derived(size ? sizeColors(layer) : 'simple');
   const { kind, outlines } = $derived(drawnAs(layer, legend));
   const count = $derived('count' in legend ? legend.count : 0);
   const few = $derived(count <= FEW + 1 ? FEW + 1 : FEW);
   const lines = $derived.by(() => {
-    if (bivariate) return [];
+    if (bivariate || heatmap) return [];
     if (size) return layer.sizing ? signLines(size, layer.sizing) : [];
     if (choropleth) return layer.grading ? classLines(choropleth, layer.grading) : [];
     return read.whole ? read.lines : read.lines.slice(0, few);
@@ -114,8 +116,16 @@
   {#if layer.open}
     {#if choropleth?.method === 'continuous' && layer.grading?.range}
       <button class="gradient" title={m.layer_style()} onclick={onstyle}>
-        <GradientBand {choropleth}>
+        <GradientBand colors={ends(choropleth)}>
           {#each endTexts(choropleth, layer.grading) as text, i (i)}<span>{text}</span>{/each}
+        </GradientBand>
+      </button>
+    {/if}
+    {#if heatmap}
+      <button class="gradient" title={m.layer_style()} onclick={onstyle}>
+        <GradientBand colors={heatColors(heatmap)}>
+          <span>{m.heatmap_low()}</span>
+          <span>{m.heatmap_high()}</span>
         </GradientBand>
       </button>
     {/if}

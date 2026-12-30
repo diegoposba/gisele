@@ -5,15 +5,16 @@ import { axisName, type Bivariate } from './bivariate';
 import type { Categories } from './categories';
 import { ends, measureName, type Choropleth } from './choropleth';
 import { shaded, type Rgb } from './color';
+import { heatColors, type Heatmap } from './heatmap';
 import type { Layer } from './layers';
 import { m } from './paraglide/messages.js';
 import { markOf, signsOf, type Size } from './size';
 
 /** Types de représentation. Mêmes noms que `Look`, dans src-tauri/src/legend.rs. */
-export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate' | 'size';
+export type Look = 'simple' | 'categories' | 'choropleth' | 'bivariate' | 'size' | 'heatmap';
 
 /** Réglages d'un type de représentation, sauf `simple`. */
-export type AnyLegend = Categories | Choropleth | Bivariate | Size;
+export type AnyLegend = Categories | Choropleth | Bivariate | Size | Heatmap;
 
 /** Aspect d'une ligne. `name` : écrit à la main. `outline` : absent s'il suit la couleur. `hatched` :
  *  des hachures, de la couleur du contour, sur l'intérieur des polygones. `marked` : la
@@ -59,7 +60,9 @@ export function looksFor(kind: Layer['kind']): { text: string; look?: Look }[] {
       ? [{ text: m.look_bivariate(), look: 'bivariate' as const }]
       : []),
     { text: m.look_size(), look: 'size' },
-    ...(kind === 'points' ? [{ text: m.look_heatmap() }, { text: m.look_h3() }] : []),
+    ...(kind === 'points'
+      ? [{ text: m.look_heatmap(), look: 'heatmap' as const }, { text: m.look_h3() }]
+      : []),
   ];
 }
 
@@ -70,11 +73,12 @@ export function legendOf(layer: Layer, look = layer.look): AnyLegend | null {
 }
 
 /** Ce que Rust a trouvé en rangeant les entités. `null` : il les range encore. */
-function foundIn({ sorting, grading, crossing, sizing }: Layer, look: Look) {
+function foundIn({ sorting, grading, crossing, sizing, weighing }: Layer, look: Look) {
   if (look === 'categories') return sorting;
   if (look === 'choropleth') return grading;
   if (look === 'bivariate') return crossing;
-  return look === 'size' ? sizing : null;
+  if (look === 'size') return sizing;
+  return look === 'heatmap' ? weighing : null;
 }
 
 /** Légende que la couche montre. `null` aussi si son champ n'existe plus. */
@@ -100,13 +104,16 @@ export function drawnAs(layer: Layer, legend: LegendStyle) {
 /** Son titre, tant que l'utilisateur n'en écrit pas un autre. */
 export function usualTitle(legend: AnyLegend): string {
   if ('axes' in legend) return legend.axes.map(axisName).join(' × ');
+  if ('spreading' in legend) return legend.field ?? m.heatmap_title();
   return 'first' in legend ? legend.field : measureName(legend);
 }
 
 /** La ligne « Sans valeur ». Aucune si toutes les entités en ont une. */
 export function emptyLine(layer: Layer, look = layer.look): Line | null {
   const legend = legendOf(layer, look);
-  if (!legend || !foundIn(layer, look)?.empty) return null;
+  const found = foundIn(layer, look);
+  // Une densité ne montre pas ce qui ne compte pas.
+  if (!legend || !found || !('empty' in found) || !found.empty) return null;
   return { rank: null, entry: legend.empty, usual: m.category_empty() };
 }
 
@@ -122,9 +129,9 @@ export function paintOf(layer: Layer): string {
   // Un disque se partage mieux en parts qu'en bandes.
   const shape = layer.kind === 'points' ? 'conic-gradient(' : 'linear-gradient(';
   const css = (color: Rgb) => `rgb(${color.join(' ')})`;
-  if (legend && 'limits' in legend && legend.method === 'continuous') {
-    return `${shape}${ends(legend).map(css).join(', ')})`;
-  }
+  const gradient = (all: Rgb[]) => `${shape}${all.map(css).join(', ')})`;
+  if (legend && 'spreading' in legend) return gradient(heatColors(legend));
+  if (legend && 'limits' in legend && legend.method === 'continuous') return gradient(ends(legend));
   const entries =
     legend && 'scale' in legend
       ? signsOf(layer.sizing).map((rank) => legend.items[rank])

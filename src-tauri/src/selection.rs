@@ -91,6 +91,10 @@ impl LayerList {
             let (true, Some(crs)) = (placed.is_seen() && ready, Crs::from_code(layer.crs)) else {
                 continue;
             };
+            // Une densité remplace ses points : il n'y a rien à toucher.
+            if matches!(&placed.paint, Paint::Heat(heat) if !heat.dots) {
+                continue;
+            }
             let placer = Placer::new(crs, camera.projection);
             let sized = match &placed.paint {
                 Paint::Sized(_, sizes) => Some(Sized {

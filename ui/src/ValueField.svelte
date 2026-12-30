@@ -64,7 +64,7 @@
 <style>
   /* Chiffres à largeur fixe : un caractère vaut un `ch`. */
   input {
-    width: var(--valeur-largeur, calc(var(--longueur) * 1ch));
+    width: max(var(--valeur-largeur, 0px), calc(var(--longueur) * 1ch));
     margin-bottom: -1px;
     padding: 0;
     border: 0 solid transparent;

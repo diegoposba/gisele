@@ -7,6 +7,7 @@ mod choropleth;
 mod csv;
 mod filters;
 mod groups;
+mod heat;
 mod history;
 mod joins;
 mod layers;
@@ -32,6 +33,7 @@ use gisele_core::crs::Crs;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule};
+use heat::Spreading;
 use joins::{Fields, Junction, Trial};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use legend::{Entry, Look};
@@ -263,6 +265,23 @@ fn set_scale(
 #[tauri::command]
 fn set_size_color(id: u32, look: Look, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_size_color(&app, id, look);
+}
+
+/// `field` : ce que compte chaque point d'une densité. `None` : un.
+#[tauri::command]
+fn set_heat_field(
+    id: u32,
+    field: Option<String>,
+    app: AppHandle,
+    layers: tauri::State<'_, Layers>,
+) {
+    layers.set_heat_field(&app, id, field);
+}
+
+/// Rayon et intensité d'une densité, et si ses points se voient.
+#[tauri::command]
+fn set_spreading(id: u32, spreading: Spreading, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_spreading(&app, id, spreading);
 }
 
 /// `axis` : 0 pour le premier nombre, 1 pour le second.
@@ -890,6 +909,8 @@ fn main() {
             size_by,
             set_scale,
             set_size_color,
+            set_heat_field,
+            set_spreading,
             set_grid,
             set_axis_limits,
             set_axis_title,

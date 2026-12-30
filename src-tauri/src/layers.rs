@@ -29,9 +29,10 @@ use crate::categories::{self, Categories, Sorting};
 use crate::choropleth::{self, Choropleth, Grading, Measure, Plan};
 use crate::filters::{self, Columns, Facts, Kept, Lost, Refusal, Sieve, behind};
 use crate::groups::LayerGroup;
+use crate::heat::{self, Heatmap, Melted, Spreading, Weighing};
 use crate::history::{History, Reach, Series};
 use crate::joins::{Basis, Join, Junction, Late};
-use crate::legend::{Entry, Look};
+use crate::legend::{Arrangement, Entry, Look};
 use crate::map_view::{Basemap, MapView, Message};
 use crate::size::{self, Arranged, Ground, Scale, Size, Sizing};
 use crate::{project, session};
@@ -144,6 +145,14 @@ pub struct LayerInfo {
     /// Cercles de ses entités, placés sur la carte.
     #[serde(skip)]
     pub arranged: Option<Arc<Arranged>>,
+    #[serde(serialize_with = "heat::brief")]
+    pub heatmap: Option<Heatmap>,
+    /// Ce que compte chacune de ses entités. `None` : pas encore calculé.
+    #[serde(serialize_with = "filters::write")]
+    pub weighing: Option<Arc<Weighing>>,
+    /// Densité de ses points sur la carte.
+    #[serde(skip)]
+    pub melted: Option<Arc<Melted>>,
     /// Sa légende est dépliée.
     pub open: bool,
     /// Entités de la table. `None` : toutes.
@@ -271,6 +280,7 @@ impl LayerInfo {
     fn unshade(&mut self) {
         (self.sorting, self.grading, self.crossing) = (None, None, None);
         (self.sizing, self.arranged) = (None, None);
+        (self.weighing, self.melted) = (None, None);
     }
 
     /// Oublie ce que son fichier a donné. La carte doit alors la retirer.
@@ -647,11 +657,25 @@ impl Layers {
                 let layer = &mut list.layers[rank];
                 (layer.look, layer.size) = (Look::Size, Some(size));
                 layer.sized_by(&sizing);
-                layer.arranged_by(&arranged);
+                layer.circled_by(&arranged);
             }
         });
         follow(app.clone());
         Ok(())
+    }
+
+    /// `field` : ce que compte chaque point d'une densité. `None` : un.
+    pub fn set_heat_field(&self, app: &AppHandle, id: u32, field: Option<String>) {
+        self.act(app, None, |list| list.set_heat_field(id, field));
+        follow(app.clone());
+    }
+
+    /// Change le rayon ou l'intensité d'une densité, ou montre ses points.
+    pub fn set_spreading(&self, app: &AppHandle, id: u32, spreading: Spreading) {
+        let series = Some(Series::Style(id));
+        self.act(app, series, |list| list.set_spreading(id, spreading));
+        // Des mètres au lieu de pixels : les taches ne se comptent plus de la même façon.
+        follow(app.clone());
     }
 
     /// Donne aux tailles d'une couche les couleurs d'un autre type.
@@ -1025,16 +1049,13 @@ fn reproject(job: &Job, projection: Projection) -> Result<(), (String, &'static 
         let mesh = prepare(&model.data, filters::features(&shown), crs, projection);
         meshes.push((Vec::new(), mesh.map_err(|code| (model.name.clone(), code))?));
     }
-    // Les cercles aussi, pour que tout arrive ensemble.
-    let mut circles: Vec<Arc<Arranged>> = Vec::new();
+    // Les cercles et les densités aussi, pour que tout arrive ensemble.
+    let mut arranged: Vec<Arrangement> = Vec::new();
     for layer in job.layers.list().layers {
-        let Some(sizing) = layer.sizing.as_ref().filter(|_| layer.is_sized()) else {
-            continue;
-        };
-        let (veil, shown) = (layer.veil(), layer.drawable());
-        if !(circles.iter()).any(|known| known.answers(sizing, &veil, &shown, projection)) {
-            let arranged = Arranged::new(sizing, veil, &shown, projection);
-            circles.push(arranged.map_err(|code| (layer.name.clone(), code))?);
+        let shown = layer.drawable();
+        if !(arranged.iter()).any(|known| known.answers(&layer, &shown, projection)) {
+            let own = layer.arrange(&shown, projection);
+            arranged.extend(own.map_err(|code| (layer.name.clone(), code))?);
         }
     }
     job.change(|list| {
@@ -1043,7 +1064,7 @@ fn reproject(job: &Job, projection: Projection) -> Result<(), (String, &'static 
             if let Some(rank) = models.iter().position(|model| same(model, layer)) {
                 meshes[rank].0.push(layer.id);
                 layer.drawn_from(&meshes[rank].1, layer.drawable());
-                circles.iter().for_each(|known| layer.arranged_by(known));
+                arranged.iter().for_each(|known| layer.arranged_by(known));
             }
         }
         list.projection = projection;
@@ -1073,7 +1094,7 @@ fn follow(app: AppHandle) {
                     shade(job, layer);
                     continue;
                 }
-                Some(Late::Circles(layer)) => {
+                Some(Late::Arrangement(layer)) => {
                     arrange(job, layer);
                     continue;
                 }
@@ -1146,20 +1167,17 @@ fn shade(job: &Job, model: &LayerInfo) {
     });
 }
 
-/// Range et place les cercles d'une couche.
+/// Prépare les cercles ou la densité d'une couche.
 fn arrange(job: &Job, model: &LayerInfo) {
-    let Some(sizing) = &model.sizing else {
-        return;
-    };
-    let projection = model.index.projection;
-    let arranged = Arranged::new(sizing, model.veil(), &model.shown, projection);
+    let arranged = model.arrange(&model.shown, model.index.projection);
     if let Err(code) = arranged {
         job.report(model.name.clone(), code);
     }
     job.change(|list| {
         for layer in &mut list.layers {
             match &arranged {
-                Ok(arranged) => layer.arranged_by(arranged),
+                Ok(Some(arranged)) => layer.arranged_by(arranged),
+                Ok(None) => {}
                 Err(_) if layer.is_unarranged() => layer.look = Look::Simple,
                 Err(_) => {}
             }
@@ -1292,6 +1310,9 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             size: None,
             sizing: None,
             arranged: None,
+            heatmap: None,
+            weighing: None,
+            melted: None,
             open: true,
             kept: None,
             shown: None,
@@ -1517,9 +1538,7 @@ fn fill(job: &Job, source: &Source, again: bool) -> Result<(), &'static str> {
         )?;
         let mut model = next.clone();
         refresh(&mut model);
-        let sizing = model.sizing.as_ref();
-        let arranged = sizing.map(|s| Arranged::new(s, model.veil(), &shown, job.projection));
-        let arranged = arranged.transpose()?;
+        let arranged = model.arrange(&shown, job.projection)?;
         job.change(|list| {
             let mut layers: Vec<_> = (list.layers.iter_mut())
                 .filter(|l| concerned(l) && content.crs(l) == code)
@@ -1645,6 +1664,9 @@ pub mod tests {
             size: None,
             sizing: None,
             arranged: None,
+            heatmap: None,
+            weighing: None,
+            melted: None,
             open: true,
             kept: None,
             shown: None,
@@ -1822,7 +1844,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);
