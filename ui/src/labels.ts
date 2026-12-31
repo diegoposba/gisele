@@ -36,15 +36,24 @@ export type Labels = Face & {
   fits: boolean;
 };
 
-/** `own` : livrée avec Gisèle. */
-export type Font = { name: string; own: boolean; faces: Face[] };
+/** Mêmes champs que `Font`, dans src-tauri/src/labels.rs. */
+export type Font = {
+  name: string;
+  /** Livrée avec Gisèle. */
+  own: boolean;
+  /** Faite de symboles : on n'y lirait pas son nom. */
+  symbols: boolean;
+  /** Nom PostScript de son style le plus courant. */
+  usual: string;
+  faces: Face[];
+};
 
 /** Bornes des réglages, en pixels. Les mêmes que dans crates/gisele-core/src/labels.rs. */
 export const SIZE = [6, 72];
 export const HALO = [0, 5];
 
 const START: Omit<Labels, 'field'> = {
-  shown: true,
+  shown: false,
   font: 'Bricolage Grotesque',
   weight: 500,
   italic: false,
@@ -61,7 +70,7 @@ export function setLabels(id: number, labels: Labels) {
   void invoke('set_labels', { id, labels });
 }
 
-/** Premières étiquettes d'une couche. Rien si elle n'a aucun champ. */
+/** Étiquettes proposées pour une couche, encore cachées. Rien si elle n'a aucun champ. */
 export async function firstLabels(id: number): Promise<Labels | null> {
   const fields = await readFields(id);
   const texts = fields.filter(({ numeric }) => !numeric);
@@ -79,8 +88,18 @@ let fonts: Promise<Font[]> | undefined;
 
 /** Polices de Gisèle, puis de l'ordinateur. Lues une seule fois. */
 export function readFonts(): Promise<Font[]> {
-  return (fonts ??= invoke('fonts'));
+  return (fonts ??= invoke<Font[]>('fonts').then((all) => {
+    // Certaines ne se trouvent pas par leur nom de famille. Rien ne se charge avant de servir.
+    for (const { name, own, symbols, usual } of all) {
+      if (!own && !symbols) document.fonts.add(new FontFace(spare(name), `local(${quote(usual)})`));
+    }
+    return all;
+  }));
 }
+
+const quote = (name: string) => `'${name.replace(/['\\]/g, '\\$&')}'`;
+/** Nom d'une police dans la page, si son nom de famille n'y est pas connu. */
+const spare = (name: string) => `${name} (Gisèle)`;
 
 const WEIGHTS: Record<number, () => string> = {
   100: m.weight_thin,
@@ -128,8 +147,21 @@ export function nearestFace(faces: Face[], { weight, italic, width }: Face): Fac
   return faces.reduce((best, next) => (gap(next) < gap(best) ? next : best));
 }
 
-export function faceCss(font: string, { weight, italic }: Face): string {
-  return `font: ${italic ? 'italic ' : ''}${weight} 1em '${font.replaceAll("'", "\\'")}'`;
+/** De 1, très étroit, à 9, très large, en pour cent. */
+const STRETCH = [50, 62.5, 75, 87.5, 100, 112.5, 125, 150, 200];
+
+/** Pour écrire un texte dans ce style. Une police que la page ne trouve pas laisse la sienne. */
+export function faceCss(font: string, { weight, italic, width }: Face): string {
+  const slant = italic ? 'italic ' : '';
+  const stretch = STRETCH[width - 1] ?? 100;
+  const names = `${quote(font)}, ${quote(spare(font))}, var(--police-texte)`;
+  return `font: ${slant}${weight} 1em/20px ${names}; font-stretch: ${stretch}%`;
+}
+
+/** Pour écrire le nom d'une police avec elle, dans son style le plus courant. */
+export function fontCss({ name, symbols, faces }: Font): string | undefined {
+  if (symbols) return undefined;
+  return faceCss(name, nearestFace(faces, { weight: 400, italic: false, width: 5 }));
 }
 
 /** Ce que la couche a à nommer, selon ce qu'elle contient. */

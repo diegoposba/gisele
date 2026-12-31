@@ -8,6 +8,7 @@
     faceCss,
     faceName,
     firstLabels,
+    fontCss,
     HALO,
     nearestFace,
     placementsFor,
@@ -27,12 +28,18 @@
 
   let { layer }: { layer: Layer } = $props();
 
+  const edition = $derived(layer.edition);
+  const bare = $derived(layer.labels === null);
   // Attendre la réponse de Rust ferait reculer les curseurs : elle ne compte que si autre chose les
   // change, l'annulation par exemple.
-  let labels = $derived.by(() => {
-    void layer.edition;
+  let chosen = $derived.by(() => {
+    void edition;
     return untrack(() => layer.labels);
   });
+  /** Ce que l'on aura en cochant la case, tant que la couche n'a jamais eu d'étiquettes. */
+  let first = $state.raw<Labels | null>(null);
+  const labels = $derived(chosen ?? first);
+  const shown = $derived(labels?.shown ?? false);
   let fonts = $state.raw<Font[]>([]);
   let error = $state<string | null>(null);
   /** Couleur dont le choix est déplié. */
@@ -51,21 +58,20 @@
     readFonts().then((all) => (fonts = all), fail);
   });
 
-  function set(change: Partial<Labels>) {
-    labels = { ...labels!, ...change };
-    setLabels(layer.id, labels);
-  }
+  $effect(() => {
+    // Les champs changent avec le fichier, et avec les tableaux reliés.
+    void edition;
+    if (!bare) return;
+    const { id } = untrack(() => layer);
+    firstLabels(id).then((labels) => {
+      first = labels;
+      if (!labels) error = m.labels_no_field();
+    }, fail);
+  });
 
-  async function show(input: HTMLInputElement) {
-    if (labels) return set({ shown: input.checked });
-    try {
-      labels = await firstLabels(layer.id);
-      if (labels) setLabels(layer.id, labels);
-      else error = m.labels_no_field();
-    } catch (code) {
-      fail(code);
-    }
-    input.checked = labels !== null;
+  function set(change: Partial<Labels>) {
+    chosen = { ...labels!, ...change };
+    setLabels(layer.id, chosen);
   }
 
   async function fields(): Promise<Group[]> {
@@ -84,10 +90,11 @@
     const group = (own: boolean) => ({
       items: fonts
         .filter((font) => font.own === own)
-        .map(({ name, faces }) => ({
-          text: name,
-          checked: name === labels!.font,
-          run: () => set({ font: name, ...nearestFace(faces, labels!) }),
+        .map((each) => ({
+          text: each.name,
+          css: fontCss(each),
+          checked: each === font,
+          run: () => set({ font: each.name, ...nearestFace(each.faces, labels!) }),
         })),
     });
     return [group(true), group(false)].filter(({ items }) => items.length > 0);
@@ -114,7 +121,7 @@
     label={m.style_color()}
     {section}
     color={value}
-    open={open === key}
+    open={shown && open === key}
     ontoggle={() => toggle(key)}
     oncolor={(picked) => set({ [key]: picked })}
   />
@@ -123,89 +130,95 @@
 <section class="first" aria-label={m.style_labels()}>
   <label>
     <input
-      disabled={layer.kind === 'lines'}
+      disabled={!labels || layer.kind === 'lines'}
       type="checkbox"
-      checked={labels?.shown ?? false}
-      onchange={({ currentTarget }) => show(currentTarget)}
+      checked={shown}
+      onchange={({ currentTarget }) => set({ shown: currentTarget.checked })}
     />
     {m.labels_show()}
   </label>
   {#if layer.kind === 'lines'}<p class="detail">{m.soon()}</p>{/if}
-  {#if labels?.shown}
-    <MenuField label={m.category_field()} read={fields} onerror={fail}>
-      <span title={labels.field}>{labels.field}</span>
-    </MenuField>
+  {#if labels}
+    <fieldset disabled={!shown}>
+      <MenuField label={m.category_field()} read={fields} onerror={fail}>
+        <span title={labels.field}>{labels.field}</span>
+      </MenuField>
+    </fieldset>
   {/if}
-  {#if error || (labels?.shown && layer.lettering?.found === false)}
+  {#if error || (shown && layer.lettering?.found === false)}
     <p class="error">{error ?? m.category_lost()}</p>
   {/if}
 </section>
-{#if labels?.shown}
-  <section aria-label={m.labels_text()}>
-    <h3>{m.labels_text()}</h3>
-    <MenuField label={m.labels_font()} read={families}>
-      <span title={labels.font}>
-        {missing ? m.labels_font_missing({ name: labels.font }) : labels.font}
-      </span>
-    </MenuField>
-    <MenuField label={m.labels_face()} read={styles}>
-      <span style={font && face ? faceCss(font.name, face) : undefined}>
-        {face && faceName(face)}
-      </span>
-    </MenuField>
-    <RangeField
-      label={m.style_size()}
-      value={labels.size}
-      min={SIZE[0]}
-      max={SIZE[1]}
-      log
-      text={formatSize(labels.size)}
-      onvalue={(size) => set({ size })}
-    />
-    {@render color('color', m.labels_text(), labels.color)}
-  </section>
-  <section aria-label={m.style_outline()}>
-    <h3>{m.style_outline()}</h3>
-    {@render color('halo', m.style_outline(), labels.halo)}
-    <RangeField
-      label={m.style_width()}
-      value={labels.haloWidth}
-      min={HALO[0]}
-      max={HALO[1]}
-      step={0.5}
-      text={formatSize(labels.haloWidth)}
-      onvalue={(haloWidth) => set({ haloWidth })}
-    />
-  </section>
-  <section aria-label={m.labels_placement()}>
-    <h3>{m.labels_placement()}</h3>
-    {#if placements.points}
-      <MenuField
-        label={m.labels_side()}
-        read={() => [
-          {
-            items: sides().map(({ side, text }) => ({
-              text,
-              checked: side === labels!.side,
-              run: () => set({ side }),
-            })),
-          },
-        ]}
-      >
-        <span>{sides().find(({ side }) => side === labels!.side)?.text}</span>
+{#if labels}
+  <fieldset disabled={!shown}>
+    <section aria-label={m.labels_text()}>
+      <h3>{m.labels_text()}</h3>
+      <MenuField label={m.labels_font()} read={families}>
+        <span title={labels.font} style={font && fontCss(font)}>
+          {missing ? m.labels_font_missing({ name: labels.font }) : labels.font}
+        </span>
       </MenuField>
+      <MenuField label={m.labels_face()} read={styles}>
+        <span style={font && face ? faceCss(font.name, face) : undefined}>
+          {face && faceName(face)}
+        </span>
+      </MenuField>
+      <RangeField
+        label={m.style_size()}
+        value={labels.size}
+        min={SIZE[0]}
+        max={SIZE[1]}
+        log
+        text={formatSize(labels.size)}
+        onvalue={(size) => set({ size })}
+      />
+      {@render color('color', m.labels_text(), labels.color)}
+    </section>
+    <section aria-label={m.style_outline()}>
+      <h3>{m.style_outline()}</h3>
+      {@render color('halo', m.style_outline(), labels.halo)}
+      <RangeField
+        label={m.style_width()}
+        value={labels.haloWidth}
+        min={HALO[0]}
+        max={HALO[1]}
+        step={0.5}
+        text={formatSize(labels.haloWidth)}
+        onvalue={(haloWidth) => set({ haloWidth })}
+      />
+    </section>
+    {#if placements.points || placements.polygons}
+      <section aria-label={m.labels_placement()}>
+        <h3>{m.labels_placement()}</h3>
+        {#if placements.points}
+          <MenuField
+            label={m.labels_side()}
+            read={() => [
+              {
+                items: sides().map(({ side, text }) => ({
+                  text,
+                  checked: side === labels!.side,
+                  run: () => set({ side }),
+                })),
+              },
+            ]}
+          >
+            <span>{sides().find(({ side }) => side === labels!.side)?.text}</span>
+          </MenuField>
+        {/if}
+        {#if placements.polygons}
+          <label>
+            <input
+              type="checkbox"
+              checked={labels.fits}
+              onchange={({ currentTarget }) => set({ fits: currentTarget.checked })}
+            />
+            {m.labels_fits()}
+          </label>
+        {/if}
+      </section>
     {/if}
-    {#if placements.polygons}
-      <label>
-        <input
-          type="checkbox"
-          checked={labels.fits}
-          onchange={({ currentTarget }) => set({ fits: currentTarget.checked })}
-        />
-        {m.labels_fits()}
-      </label>
-    {/if}
-  </section>
+  </fieldset>
 {/if}
 
 <style>
@@ -240,6 +253,22 @@
   .first {
     padding-top: 0;
     border: 0;
+  }
+
+  /* Grisés, les réglages montrent ce que la case permet de changer. */
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  fieldset:disabled {
+    opacity: 0.45;
+  }
+
+  fieldset:disabled :global(*) {
+    pointer-events: none;
   }
 
   label {

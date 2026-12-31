@@ -62,6 +62,11 @@ pub struct FontFamily {
     pub name: String,
     /// Livrée avec Gisèle.
     pub own: bool,
+    /// Faite de symboles, comme Wingdings : on ne lirait pas son nom écrit avec elle.
+    pub symbols: bool,
+    /// Nom PostScript de son style le plus courant : le système ne range pas toujours une police sous
+    /// le même nom de famille que nous.
+    pub usual: String,
     pub faces: Vec<Face>,
 }
 
@@ -77,19 +82,23 @@ fn face_of(info: &FaceInfo, weight: u16) -> Face {
     }
 }
 
-/// Graisses usuelles que permet une police qui les règle d'elle-même. Aucune, si elle n'en a qu'une.
-fn weights(fonts: &Database, id: ID) -> Vec<u16> {
+/// Graisses usuelles que permet une police qui les règle d'elle-même, aucune si elle n'en a qu'une.
+/// Puis si elle est faite de symboles.
+fn look_inside(fonts: &Database, id: ID) -> (Vec<u16>, bool) {
     use cosmic_text::skrifa::{FontRef, MetadataProvider, Tag};
-    let range = fonts.with_face_data(id, |data, index| {
+    let read = fonts.with_face_data(id, |data, index| {
         let font = FontRef::from_index(data, index).ok()?;
-        let axis = font.axes().get_by_tag(Tag::new(b"wght"))?;
-        Some(axis.min_value()..=axis.max_value())
+        let axis = font.axes().get_by_tag(Tag::new(b"wght"));
+        let range = axis.map(|axis| axis.min_value()..=axis.max_value());
+        Some((range, font.charmap().is_symbol()))
     });
-    let range = range.flatten();
+    let (range, symbols) = read.flatten().unwrap_or_default();
     let known = (1..=9).map(|step| step * 100);
-    known
-        .filter(|weight| (range.as_ref()).is_some_and(|range| range.contains(&f32::from(*weight))))
-        .collect()
+    let known = known.filter(|weight| {
+        let weight = f32::from(*weight);
+        range.as_ref().is_some_and(|range| range.contains(&weight))
+    });
+    (known.collect(), symbols)
 }
 
 /// Polices que l'on peut choisir : celles de Gisèle, puis les autres dans l'ordre alphabétique.
@@ -98,6 +107,7 @@ pub fn families() -> &'static [FontFamily] {
     FAMILIES.get_or_init(|| {
         let fonts = fonts();
         let mut families: Vec<FontFamily> = Vec::new();
+        let mut usual = Vec::new();
         for info in fonts.faces() {
             // Les polices dont le nom commence par un point ou un @ servent au système.
             let Some(name) = family_name(info).filter(|name| !name.starts_with(['.', '@'])) else {
@@ -108,11 +118,23 @@ pub fn families() -> &'static [FontFamily] {
                 families.push(FontFamily {
                     name: name.to_owned(),
                     own: matches!(info.source, Source::Binary(_)),
+                    symbols: false,
+                    usual: String::new(),
                     faces: Vec::new(),
                 });
+                usual.push(u16::MAX);
                 families.len() - 1
             });
-            let mut own = weights(fonts, info.id);
+            // Ce qui la sépare d'un style droit, normal et de largeur habituelle.
+            let gap = info.weight.0.abs_diff(400)
+                + 1000 * u16::from(info.style != Style::Normal)
+                + 100 * info.stretch.to_number().abs_diff(5);
+            if gap < usual[rank] {
+                usual[rank] = gap;
+                families[rank].usual.clone_from(&info.post_script_name);
+            }
+            let (mut own, symbols) = look_inside(fonts, info.id);
+            families[rank].symbols |= symbols;
             if own.is_empty() {
                 own.push(info.weight.0);
             }
