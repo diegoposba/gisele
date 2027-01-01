@@ -17,7 +17,7 @@ export type Face = {
   width: number;
 };
 
-/** Par rapport à son point. `free` : là où il y a de la place. */
+/** Par rapport à son point. `free`, au départ : là où il y a de la place. */
 export type Side = 'free' | 'right' | 'left' | 'above' | 'below' | 'over';
 
 /** Mêmes champs que `Labels`, dans src-tauri/src/labels.rs. */

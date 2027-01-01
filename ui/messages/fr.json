@@ -505,7 +505,7 @@
   "labels_face": "Style",
   "labels_placement": "Placement",
   "labels_side": "Position",
-  "labels_side_free": "Là où il y a la place",
+  "labels_side_free": "Par défaut",
   "labels_side_right": "À droite",
   "labels_side_left": "À gauche",
   "labels_side_above": "Au-dessus",
