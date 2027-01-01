@@ -478,6 +478,11 @@ impl LayerInfo {
         if self.labels.as_ref().is_some_and(|l| !stays(&l.field)) {
             (self.labels, self.lettering, self.anchored) = (None, None, None);
         }
+        if let Some(labels) = &mut self.labels
+            && labels.priority.as_ref().is_some_and(|p| !stays(&p.field))
+        {
+            labels.priority = None;
+        }
     }
 
     /// Ce type n'a plus de réglages : elle et ses tailles reprennent une seule couleur.

@@ -477,7 +477,10 @@ impl MapState {
     fn wanted_names(&self) -> Request {
         let shown = self.layers.iter().filter(|layer| layer.is_seen());
         // Des lieux placés pour une autre projection attendent les bons.
-        let placed = |labels: &&LayerLabels| labels.anchors.projection == self.camera.projection;
+        let placed = |labels: &&LayerLabels| {
+            labels.anchors.projection == self.camera.projection
+                && labels.style.shows_at(self.camera.zoom)
+        };
         let labels = shown.filter_map(|layer| layer.labels.as_ref());
         Request {
             camera: self.camera,
@@ -1175,9 +1178,9 @@ fn next_frame(
 mod tests {
     use super::*;
     use gisele_core::crs::{Crs, Placer};
-    use gisele_core::labels::Anchors;
+    use gisele_core::labels::{Anchors, Choice};
     use gisele_core::layer::VectorData;
-    use gisele_render::{Classes, Shapes, Symbols, Wording};
+    use gisele_render::{Classes, Shapes, Span, Symbols, Wording};
 
     fn mesh(data: &VectorData, projection: Projection) -> LayerMesh {
         LayerMesh::new(data, None, &Placer::new(Crs::WGS_84, projection)).unwrap()
@@ -1354,11 +1357,11 @@ mod tests {
             Caption::Shown(LayerLabels {
                 layer: 7,
                 style: serde_json::from_str(settings).unwrap(),
-                anchors: Arc::new(Anchors::new(&seats, None, |_| true, &placer)),
+                anchors: Arc::new(Anchors::new(&data, &seats, &Choice::ALL, &placer)),
                 wording: Wording(Arc::new(|_| "Bourges".into())),
                 symbols: Symbols {
-                    radius: 3.0,
-                    shares: None,
+                    points: Span::All(6.0),
+                    lines: Span::All(2.0),
                 },
                 shapes: Shapes {
                     data: Arc::new(data.clone()),
@@ -1387,6 +1390,13 @@ mod tests {
         assert_eq!(arrange(&mut map, true, Caption::None), 0);
         // Des lieux placés dans une autre projection n'iraient pas sur cette carte.
         assert_eq!(arrange(&mut map, true, labels(Projection::Lambert93)), 0);
+
+        // En dehors des zooms choisis, aucune étiquette.
+        let Caption::Shown(mut far) = mercator.clone() else {
+            unreachable!()
+        };
+        far.style.zooms = [map.camera.zoom as f32 + 1.0, 20.0];
+        assert_eq!(arrange(&mut map, true, Caption::Shown(far)), 0);
 
         // Le fil à part répond à la dernière vue demandée.
         arrange(&mut map, true, mercator);

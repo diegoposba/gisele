@@ -1314,7 +1314,9 @@ fn letter(job: &Job, model: &LayerInfo) {
         }
     };
     let lost = lettering.lost().map(|own| (own.to_owned(), "label_column"));
-    warn(job, &model.name, lost.into_iter().collect());
+    let priority = lettering.lost_priority();
+    let priority = priority.map(|own| (own.to_owned(), "priority_column"));
+    warn(job, &model.name, lost.into_iter().chain(priority).collect());
     if let Some(labels) = model.shown_labels() {
         job.layers.check_font(job, &labels.style.font);
     }

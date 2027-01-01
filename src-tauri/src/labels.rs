@@ -7,10 +7,10 @@ use std::sync::{Arc, Weak};
 
 use gisele_core::center::{Seat, seats};
 use gisele_core::crs::{Crs, Placer};
-use gisele_core::labels::{Anchors, Face, LabelStyle};
+use gisele_core::labels::{Anchors, Choice, Face, LabelStyle};
 use gisele_core::layer::VectorData;
 use gisele_io::{Attributes, ColumnValues, Value};
-use gisele_render::{LayerLabels, Shapes, Symbols, Wording, families};
+use gisele_render::{LayerLabels, Shapes, Span, Symbols, Wording, families};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::filters::{Columns, Facts, Kept, features, same_features};
@@ -24,8 +24,18 @@ pub struct Labels {
     shown: bool,
     /// Champ dont vient le texte.
     pub field: String,
+    /// Ce qui fait passer une étiquette avant une autre. `None` : la taille de l'entité.
+    #[serde(default)]
+    pub priority: Option<Priority>,
     #[serde(flatten)]
     pub style: LabelStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Priority {
+    pub field: String,
+    /// Les plus petites valeurs d'abord.
+    ascending: bool,
 }
 
 impl Labels {
@@ -112,6 +122,9 @@ pub struct Lettering {
     field: String,
     /// `None` : le champ n'existe pas, ou plus.
     texts: Option<(Arc<ColumnValues>, Wording)>,
+    priority: Option<Priority>,
+    /// Place de chaque entité d'après ce champ. `None` : il n'y en a pas, ou il n'existe plus.
+    order: Option<Vec<u32>>,
     seats: Arc<Vec<Option<Seat>>>,
 }
 
@@ -120,9 +133,13 @@ impl Serialize for Lettering {
         #[derive(Serialize)]
         struct Brief {
             found: bool,
+            ordered: bool,
         }
-        let found = self.texts.is_some();
-        Brief { found }.serialize(serializer)
+        let brief = Brief {
+            found: self.texts.is_some(),
+            ordered: self.lost_priority().is_none(),
+        };
+        brief.serialize(serializer)
     }
 }
 
@@ -132,14 +149,23 @@ impl Lettering {
         self.texts.is_none().then_some(&self.field)
     }
 
+    /// Champ de priorité qui n'existe pas, ou plus.
+    pub fn lost_priority(&self) -> Option<&str> {
+        let priority = self.priority.as_ref().filter(|_| self.order.is_none());
+        priority.map(|priority| &*priority.field)
+    }
+
+    /// Ses textes sont ceux de ce champ.
+    fn reads(&self, labels: &Labels, facts: Facts) -> bool {
+        self.attributes.as_ptr() == Arc::as_ptr(facts.attributes) && self.field == labels.field
+    }
+
     fn places(&self, facts: Facts) -> bool {
         self.data.as_ptr() == Arc::as_ptr(facts.data) && self.crs == facts.crs
     }
 
     fn answers(&self, labels: &Labels, facts: Facts) -> bool {
-        self.attributes.as_ptr() == Arc::as_ptr(facts.attributes)
-            && self.places(facts)
-            && self.field == labels.field
+        self.reads(labels, facts) && self.places(facts) && self.priority == labels.priority
     }
 }
 
@@ -216,12 +242,21 @@ impl LayerInfo {
         let crs = Crs::from_code(lettering.crs).ok_or("content")?;
         let placer = Placer::new(crs, self.index.projection);
         let veil = self.veil();
-        let named = |rank: u32| {
-            let hidden = veil.as_ref().is_some_and(|veil| veil.covers(rank as usize));
-            !hidden && says(values.value(rank as usize))
+        let choice = Choice {
+            kept: features(&self.shown),
+            text: &|owner| {
+                let owner = owner as usize;
+                let hidden = veil.as_ref().is_some_and(|veil| veil.covers(owner));
+                let named = !hidden && says(values.value(owner));
+                named.then(|| values.code(owner) as u32)
+            },
+            order: &|owner| {
+                let order = lettering.order.as_ref();
+                order.map_or(0, |order| order[owner as usize])
+            },
         };
-        let kept = features(&self.shown);
-        let anchors = guard(|| Ok(Anchors::new(&lettering.seats, kept, named, &placer)))?;
+        let (data, seats) = (&self.data, &lettering.seats);
+        let anchors = guard(|| Ok(Anchors::new(data, seats, &choice, &placer)))?;
         Ok(Some(Arc::new(Anchored {
             lettering: lettering.clone(),
             kept: self.shown.clone(),
@@ -261,20 +296,21 @@ impl LayerInfo {
             Paint::Hexagons(cells) => !cells.shown,
             _ => false,
         };
-        let radius = if replaced {
+        let diameter = if replaced {
             0.0
         } else {
-            style.point_size / 2.0 + style.ring_width
+            style.point_size + 2.0 * style.ring_width
+        };
+        let (points, lines) = match self.symbol_shares(paint) {
+            Some(shares) => shares,
+            None => (Span::All(diameter), Span::All(style.line_width)),
         };
         Caption::Shown(LayerLabels {
             layer: self.id,
             style: labels.style.clone(),
             anchors: anchored.anchors.clone(),
             wording: wording.clone(),
-            symbols: Symbols {
-                radius,
-                shares: self.circle_shares(paint),
-            },
+            symbols: Symbols { points, lines },
             shapes: Shapes {
                 data: self.data.clone(),
                 crs,
@@ -314,13 +350,30 @@ impl Columns {
             return Ok(None);
         };
         let facts = layer.facts();
-        let values = self.get(facts.attributes, facts.data.features, &labels.field)?;
-        let words = self.words.lock().unwrap().clone();
-        let texts = values.map(|values| {
-            let own = values.clone();
-            let write = move |owner: u32| words.write(own.value(owner as usize));
-            (values, Wording(Arc::new(write)))
-        });
+        // Changer la priorité ne change pas les textes.
+        let before = layer
+            .lettering
+            .as_ref()
+            .filter(|own| own.reads(labels, facts));
+        let texts = match before {
+            Some(before) => before.texts.clone(),
+            None => {
+                let values = self.get(facts.attributes, facts.data.features, &labels.field)?;
+                let words = self.words.lock().unwrap().clone();
+                values.map(|values| {
+                    let own = values.clone();
+                    let write = move |owner: u32| words.write(own.value(owner as usize));
+                    (values, Wording(Arc::new(write)))
+                })
+            }
+        };
+        let order = match &labels.priority {
+            Some(Priority { field, ascending }) => {
+                let values = self.get(facts.attributes, facts.data.features, field)?;
+                values.map(|values| values.places(!ascending))
+            }
+            None => None,
+        };
         // Un autre champ ne déplace rien.
         let before = layer.lettering.as_ref().filter(|own| own.places(facts));
         let seats = match before {
@@ -336,6 +389,8 @@ impl Columns {
             crs: facts.crs,
             field: labels.field.clone(),
             texts,
+            priority: labels.priority.clone(),
+            order,
             seats,
         }))
     }
@@ -345,6 +400,7 @@ impl Columns {
 mod tests {
     use std::time::Instant;
 
+    use gisele_core::labels::Side;
     use gisele_io::{Rule, Value};
 
     use super::*;
@@ -462,14 +518,68 @@ mod tests {
         assert_eq!(texts(&list), ["A", "B", "C"]);
 
         // À côté du point, contour compris ; contre son lieu quand il ne se voit plus.
-        assert_eq!(shown(&list).symbols.radius, 6.0);
+        assert_eq!(shown(&list).symbols.points, Span::All(12.0));
         list.set_look(LAYER, Look::Heatmap);
         follow(&columns, &mut list);
-        assert_eq!(shown(&list).symbols.radius, 0.0);
+        assert_eq!(shown(&list).symbols.points, Span::All(0.0));
         let mut spreading = Spreading::default();
         spreading.show();
         list.set_spreading(LAYER, spreading);
-        assert_eq!(shown(&list).symbols.radius, 6.0);
+        assert_eq!(shown(&list).symbols.points, Span::All(12.0));
+    }
+
+    #[test]
+    fn a_field_decides_who_goes_first() {
+        let columns = Columns::default();
+        let values = [
+            ("\"A\"", "2"),
+            ("\"B\"", "null"),
+            ("\"C\"", "10"),
+            ("\"D\"", "2"),
+        ];
+        let mut list = points(&values);
+        list.set_labels(LAYER, labels("nom"));
+        follow(&columns, &mut list);
+        // Des points : l'ordre du fichier.
+        assert_eq!(texts(&list), ["A", "B", "C", "D"]);
+        let wording = shown(&list).wording;
+        let mut first = |field: &str, ascending: bool| {
+            let mut labels = labels("nom");
+            labels.priority = Some(Priority {
+                field: field.into(),
+                ascending,
+            });
+            list.set_labels(LAYER, labels);
+            assert!(follow(&columns, &mut list) > 0);
+            (texts(&list), shown(&list).wording == wording)
+        };
+        // Sans valeur, on passe toujours en dernier. Les textes restent les mêmes.
+        let order = |names: [&str; 4]| (names.map(String::from).to_vec(), true);
+        assert_eq!(first("pop", false), order(["C", "A", "D", "B"]));
+        assert_eq!(first("pop", true), order(["A", "D", "C", "B"]));
+        assert_eq!(first("nom", false), order(["D", "C", "B", "A"]));
+        // Un champ perdu : l'ordre habituel.
+        assert_eq!(first("absent", false), order(["A", "B", "C", "D"]));
+        let lettering = list.layers[0].lettering.as_ref().unwrap();
+        assert_eq!(
+            (lettering.lost(), lettering.lost_priority()),
+            (None, Some("absent"))
+        );
+        let brief = serde_json::to_string(&lettering).unwrap();
+        assert_eq!(brief, r#"{"found":true,"ordered":false}"#);
+        list.layers[0].forget_fields(|field| field != "absent");
+        let labels = list.layers[0].labels.as_ref().unwrap();
+        assert_eq!((&*labels.field, &labels.priority), ("nom", &None));
+    }
+
+    #[test]
+    fn a_project_from_the_first_version_still_opens() {
+        // Sans les réglages des lignes, la priorité ni les zooms.
+        let labels = labels("nom");
+        assert_eq!(labels.priority, None);
+        let style = &labels.style;
+        assert!(style.curved && !style.repeated);
+        assert_eq!((style.line_side, style.zooms), (Side::Over, [0.0, 20.0]));
     }
 
     #[test]

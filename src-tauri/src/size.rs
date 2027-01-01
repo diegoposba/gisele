@@ -17,7 +17,7 @@ use gisele_core::layer::{Position, VectorData};
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::Attributes;
-use gisele_render::{Classes, MARKED, Sizes};
+use gisele_render::{Classes, MARKED, Sizes, Span};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::choropleth::{Measure, Numbers};
@@ -618,13 +618,16 @@ impl LayerInfo {
         Paint::Sized(classes, sizes)
     }
 
-    /// Taille de ses cercles, et diamètre du plus grand, si elle en montre.
-    pub fn circle_shares(&self, paint: &Paint) -> Option<(Arc<Vec<Share>>, f32)> {
+    /// Diamètre de ses cercles, puis épaisseur de ses lignes, si elles suivent une valeur.
+    pub fn symbol_shares(&self, paint: &Paint) -> Option<(Span, Span)> {
         let Paint::Sized(_, sizes) = paint else {
             return None;
         };
         let arranged = self.arranged.as_ref()?;
-        Some((arranged.shares.clone(), sizes.largest))
+        Some((
+            Span::Each(arranged.shares.clone(), sizes.largest),
+            Span::Each(arranged.widths.clone(), sizes.widest),
+        ))
     }
 
     /// Aspect de ce qui n'a pas sa propre taille ou sa propre couleur.
