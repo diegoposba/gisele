@@ -513,7 +513,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - D'un bout à l'autre du monde, la surface des hexagones varie du simple au double.
   - En Lambert 93, une couche mondiale se déforme loin de la France, comme toute autre couche.
 
-## D039. Étiquettes : le texte d'un champ sur la carte (premier temps, à valider par Diego, 2026-12-31)
+## D039. Étiquettes : le texte d'un champ sur la carte (points et polygones validés par Diego ; lignes, priorité et zooms à valider, 2027-01-01)
 - **Contexte** : écrire un champ sur la carte, quelle que soit la représentation. Diego a choisi l'onglet à part, l'aspect de départ, et la place du texte : là où il y a de la place autour d'un point, et le droit de dépasser d'un polygone.
 - **Bibliothèque** : `cosmic-text` 0.19, écrite en Rust, MIT ou Apache-2.0. Elle met le texte en forme, accents et écritures non latines compris, et cherche les polices de l'ordinateur. Le dessin et le placement sont ceux de Gisèle.
   - Elle amène `ttf-parser`, que son auteur ne maintient plus (RUSTSEC-2026-0192). Ce n'est pas une faille, et ce code n'a rien d'`unsafe`, mais `cargo deny` le refuse : à trancher avec Diego avant la demande de fusion.
@@ -524,14 +524,23 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une police variable fait ses lettres avec des formes qui se recouvrent. Leurs bords cachés ne comptent pas pour la distance, mais comptent pour savoir où est l'intérieur : les oublier mettait un trait en travers de certains « a ».
   - Un texte sombre est épaissi de 0,12 px, sans quoi il paraît plus maigre qu'un texte clair.
 - **Placement** (`naming.rs`) : les noms sont choisis à part, dix fois par seconde au plus ; entre-temps ils suivent la carte à chaque image.
-  - La couche du dessus passe d'abord, puis les plus grands polygones, puis l'ordre du fichier pour les points.
+  - La couche du dessus passe d'abord. Dans une couche, les plus grands polygones, les plus longues lignes, puis l'ordre du fichier pour les points ; ou un champ choisi, dans le même ordre que la table. Il peut contenir du texte : l'importance d'une route est souvent un chiffre écrit comme un texte. Sans valeur, une entité passe en dernier.
   - Un texte ne recouvre jamais un autre texte, et évite les points nommés quand il le peut. Il garde son côté tant qu'il le peut, et ceux qui se lisent déjà passent avant les nouveaux quand on se déplace : rien ne clignote. Un nom paraît ou disparaît en 150 ms.
   - La zone étudiée dépasse l'écran de 160 px : un nom est déjà là quand son lieu entre dans l'image.
+- **Lignes** (`strands.rs`, `along.rs`) :
+  - Les tronçons qui se touchent et portent le même texte ne font qu'une ligne. Sans cela, une rue coupée à chaque carrefour n'aurait presque jamais la place de son nom. Là où trois se rejoignent, rien n'est réuni : on ne sait pas lesquels se suivent.
+  - Le nom va au milieu de la ligne s'il se voit, sinon au milieu de ce que l'on en voit. Il cherche d'abord autour un passage presque droit, puis un passage où il se lit encore. S'il n'y en a pas, ou si la ligne est trop courte à l'écran, il attend que l'on zoome.
+  - Sous le texte, la ligne est adoucie : sans cela, les lettres danseraient sur les méandres d'une rivière.
+  - Répété, le nom se met au milieu, puis aux quarts, aux huitièmes, à 250 px les uns des autres au moins : en zoomant, d'autres s'ajoutent sans que les premiers bougent.
+  - Le même nom n'est pas écrit sur deux lignes à moins de 200 px : les deux chaussées d'un boulevard n'en ont qu'un.
+  - Les lettres sont reposées sur la ligne à chaque image : le nom la suit quand la carte tourne ou s'incline, et se lit toujours de gauche à droite.
+- **Zooms** : ceux où les étiquettes se montrent, de 0 à 20, comparés au zoom écrit en bas de la fenêtre.
 - **Texte** : tel qu'il est dans le fichier, sur une ligne, coupé à 120 signes. Une valeur vide n'a pas d'étiquette. Les nombres, « oui » et « non » s'écrivent dans la langue de l'interface, comme dans la table.
 - **Accord avec le reste** : une entité filtrée, ou d'une classe cachée, n'a pas d'étiquette. Une couche cachée non plus. L'opacité de la couche ne change pas ses étiquettes. À côté d'un point dessiné en cercle proportionnel, le texte part du bord du cercle ; sous une heatmap ou des hexagones, où le point ne se voit plus, il se met contre son lieu.
-- **3D** : les textes restent droits et de la même taille, par-dessus tout le reste.
+- **3D** : les textes restent droits et de la même taille, par-dessus tout le reste. Ceux des lignes suivent la ligne telle qu'on la voit.
 - **Vérification** : aucun texte n'en recouvre un autre, avec 900 points serrés sur une carte inclinée et tournée ; chaque lettre des polices livrées est contrôlée, sans trait parasite ; un nom garde la même taille et la même place quand la carte tourne et s'incline.
 - **Mesures** sur 690 890 parcelles, à part du dessin : préparation d'environ 1 s à la première fois, dont 0,8 s pour lire le champ dans le fichier ; choix des noms en 20 à 35 ms en se déplaçant, 55 à 80 ms en zoomant avec tout le département à l'écran, 0,15 s la première fois.
+- **Mesures** sur les 86 401 tronçons de route de la BD TOPO autour de Rouen : 47 707 portent un nom, réunis en 19 100 rues en 0,03 s. Choix des noms en 1 à 6 ms en se déplaçant ou en zoomant dans la ville, 9 à 14 ms avec toute la couche à l'écran.
 - **Limites** :
-  - Les lignes n'ont pas encore d'étiquette : c'est le second temps, avec le champ de priorité et les zooms.
+  - Deux tronçons ne sont réunis que si leurs bouts ont exactement les mêmes coordonnées.
   - Un polygone a une seule étiquette, au centre de son plus grand morceau, même si ce centre est hors de l'écran.

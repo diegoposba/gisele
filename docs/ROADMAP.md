@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.8 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 30 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#39](https://github.com/diegoposba/gisele/pull/39)), chaque branche étant gardée. En cours : M3.9, les étiquettes, sur `feat/m3-9-etiquettes`. Leur premier temps, les points et les polygones, attend l'essai de Diego ; restent les lignes, l'ordre de priorité et les zooms. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.8 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 30 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#39](https://github.com/diegoposba/gisele/pull/39)), chaque branche étant gardée. En cours : M3.9, les étiquettes, sur `feat/m3-9-etiquettes`. Les points et les polygones sont validés par Diego ; les lignes, l'ordre de priorité et les zooms attendent son essai. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -64,8 +64,8 @@ Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 déc
 - [x] **M3.7** Heatmap, sur les points et au centre des polygones : rayon en pixels ou en mètres, intensité, entités comptées pour un, selon un champ ou selon leur surface (D037). *Test : symbologie, « Heatmap », sur une grosse couche de points, puis de polygones ; zoomer, se déplacer et passer en 3D ; passer le rayon en mètres ; compter selon un champ, puis selon la surface des polygones ; filtrer ; afficher les points et cliquer dessus ; Annuler et le projet suivent.*
 - [x] **M3.8** H3 : points et polygones regroupés par hexagones, de taille fixe ou qui suit le zoom, colorés selon leur nombre, un champ ou une surface (D038)
 - [~] **M3.9** Étiquettes : le texte d'un champ sur la carte, sans que deux textes se recouvrent (D039)
-  - [ ] Premier temps : l'onglet « Étiquettes » de la symbologie, pour les points et les polygones. *Test : symbologie, « Étiquettes », « Afficher les étiquettes » ; le champ des noms est déjà choisi ; zoomer, tourner, passer en 3D : rien ne clignote ni ne se recouvre ; changer de police, de style, de contour ; filtrer ; Annuler et le projet suivent.*
-  - [ ] Second temps : textes qui suivent les lignes, champ de priorité, zooms d'affichage.
+  - [x] Premier temps : l'onglet « Étiquettes » de la symbologie, pour les points et les polygones. *Test : symbologie, « Étiquettes », « Afficher les étiquettes » ; le champ des noms est déjà choisi ; zoomer, tourner, passer en 3D : rien ne clignote ni ne se recouvre ; changer de police, de style, de contour ; filtrer ; Annuler et le projet suivent.*
+  - [ ] Second temps : textes qui suivent les lignes, champ de priorité, zooms d'affichage. *Test : une couche de routes ou de rivières ; le nom suit la courbe et ne s'écrit qu'une fois ; tourner et incliner la carte ; le mettre au-dessus, droit, répété ; choisir une priorité et son ordre ; limiter les zooms.*
 - [ ] **M3.10** WMTS et WMS (dont GeoServer), catalogue Géoplateforme
 - [ ] **M3.11** WFS (dont GeoServer)
 - [ ] **M3.12** Export SVG, sans fond de carte
