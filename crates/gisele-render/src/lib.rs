@@ -3,6 +3,7 @@
 //! Il dessine dans n'importe quelle texture wgpu : la fenêtre de l'application
 //! ou une image en mémoire (tests, export). Il ne connaît pas Tauri.
 
+mod along;
 mod blocks;
 mod heat;
 mod letters;
@@ -28,7 +29,9 @@ use veil::Veil;
 pub use heat::Heat;
 pub use letters::{FAMILY, FontFamily, families, has_family};
 pub use mesh::LayerMesh;
-pub use naming::{LayerLabels, Name, NameKey, Namer, Naming, Request, Shapes, Symbols, Wording};
+pub use naming::{
+    LayerLabels, Name, NameKey, Namer, Naming, Request, Shapes, Span, Symbols, Wording,
+};
 pub use tiles::TileFilter;
 pub use vector::{Chosen, Classes, DrawnLayer, MARKED, Sizes, Tint};
 

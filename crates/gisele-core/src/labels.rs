@@ -1,18 +1,24 @@
 //! Étiquettes : leur aspect, et les lieux où les poser.
 
+use std::cmp::Reverse;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+use crate::camera::MAX_ZOOM;
 use crate::center::Seat;
 use crate::crs::Placer;
 use crate::layer::{Position, Shape, VectorData};
 use crate::pick::share;
 use crate::projection::Projection;
+use crate::strands::{Measure, Strands};
 
 /// Bornes des réglages, en pixels logiques. Les mêmes que dans `ui/src/labels.ts`.
 const SIZE: RangeInclusive<f32> = 6.0..=72.0;
 const HALO: RangeInclusive<f32> = 0.0..=5.0;
+const ZOOM: RangeInclusive<f32> = 0.0..=MAX_ZOOM as f32;
+/// L'interface écrit le zoom avec une décimale : à un demi-dixième près, c'est le même.
+const ZOOM_STEP: f64 = 0.05;
 
 /// Entités placées d'un coup.
 const BATCH: usize = 4096;
@@ -67,6 +73,30 @@ pub struct LabelStyle {
     /// Pour les polygones : seulement si le texte y tient en entier.
     #[serde(default)]
     pub fits: bool,
+    /// Pour les lignes : dessus, au-dessus ou en dessous.
+    #[serde(rename = "lineSide", default = "on_the_line")]
+    pub line_side: Side,
+    /// Le texte suit la courbe de la ligne, au lieu de rester droit.
+    #[serde(default = "yes")]
+    pub curved: bool,
+    /// Il se répète le long de la ligne.
+    #[serde(default)]
+    pub repeated: bool,
+    /// Zooms auxquels le texte se montre, bornes comprises.
+    #[serde(default = "every_zoom")]
+    pub zooms: [f32; 2],
+}
+
+fn on_the_line() -> Side {
+    Side::Over
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn every_zoom() -> [f32; 2] {
+    [*ZOOM.start(), *ZOOM.end()]
 }
 
 impl LabelStyle {
@@ -80,7 +110,18 @@ impl LabelStyle {
         self.halo_width = within(self.halo_width, HALO);
         self.face.weight = self.face.weight.clamp(1, 1000);
         self.face.width = self.face.width.clamp(1, 9);
+        if !matches!(self.line_side, Side::Above | Side::Below) {
+            self.line_side = Side::Over;
+        }
+        let [from, to] = self.zooms.map(|zoom| within(zoom, ZOOM));
+        self.zooms = [from, to.max(from)];
         self
+    }
+
+    /// Vrai si le texte se montre à ce zoom.
+    pub fn shows_at(&self, zoom: f64) -> bool {
+        let [from, to] = self.zooms.map(f64::from);
+        (from - ZOOM_STEP..=to + ZOOM_STEP).contains(&zoom)
     }
 }
 
@@ -91,8 +132,11 @@ pub struct Anchor {
     pub at: [u32; 2],
     /// Rang de l'entité.
     pub owner: u32,
-    /// Côté du carré de même surface, en unités entières. Zéro : c'est un point.
-    pub side: f32,
+    /// Côté du carré de même surface, ou longueur de la ligne, en unités entières. Zéro : c'est un
+    /// point.
+    pub size: f32,
+    /// Rang de la ligne dans [`Anchors::strands`].
+    pub strand: Option<u32>,
 }
 
 /// Lieux à nommer d'une couche, les plus importants d'abord.
@@ -100,20 +144,40 @@ pub struct Anchor {
 pub struct Anchors {
     pub projection: Projection,
     pub list: Vec<Anchor>,
+    pub strands: Strands,
+}
+
+/// Entités à nommer.
+pub struct Choice<'a> {
+    /// Rangs de celles à montrer, si ce n'est pas toute la couche.
+    pub kept: Option<&'a [u32]>,
+    /// Rang du texte d'une entité, le même pour deux textes pareils. `None` : elle n'en a pas.
+    pub text: &'a dyn Fn(u32) -> Option<u32>,
+    /// Son importance : les plus petits nombres passent d'abord.
+    pub order: &'a dyn Fn(u32) -> u32,
+}
+
+impl Choice<'_> {
+    /// Toute la couche, sans ordre particulier, chaque entité avec son propre texte.
+    pub const ALL: Choice<'static> = Choice {
+        kept: None,
+        text: &|owner| Some(owner),
+        order: &|_| 0,
+    };
 }
 
 impl Anchors {
-    /// `seats` : place de chaque entité de la couche. `kept` : rangs de celles à montrer, si ce n'est
-    /// pas toute la couche. `named` : l'entité a un texte à écrire.
+    /// `seats` : place de chaque entité de la couche. Une entité sans place est peut-être une ligne.
     pub fn new(
+        data: &VectorData,
         seats: &[Option<Seat>],
-        kept: Option<&[u32]>,
-        named: impl Fn(u32) -> bool,
+        choice: &Choice,
         placer: &Placer,
     ) -> Self {
+        let Choice { kept, text, order } = *choice;
         let seen = |rank: u32| {
             let seat = (*seats.get(rank as usize)?)?;
-            named(rank).then_some((rank, seat))
+            text(rank).map(|_| (rank, seat))
         };
         let seen: Vec<(u32, Seat)> = match kept {
             Some(kept) => kept.iter().copied().filter_map(seen).collect(),
@@ -142,14 +206,63 @@ impl Anchors {
             Some(Anchor {
                 at: projection.to_fixed(at),
                 owner: *owner,
-                side: (side * unit) as f32,
+                size: (side * unit) as f32,
+                strand: None,
             })
         });
         let mut list: Vec<Anchor> = anchors.collect();
-        // Les plus grands polygones d'abord ; les points gardent l'ordre du fichier.
-        list.sort_by(|a, b| b.side.total_cmp(&a.side));
-        Self { projection, list }
+        let (strands, lines) = lines(data, seats, choice, placer);
+        list.extend(lines);
+        // Les plus grands polygones et les plus longues lignes d'abord ; les points gardent l'ordre
+        // du fichier.
+        list.sort_by_cached_key(|anchor| (order(anchor.owner), Reverse(anchor.size.to_bits())));
+        Self {
+            projection,
+            list,
+            strands,
+        }
     }
+}
+
+/// Lignes des entités qui n'ont pas d'autre place.
+fn lines(
+    data: &VectorData,
+    seats: &[Option<Seat>],
+    Choice { kept, text, order }: &Choice,
+    placer: &Placer,
+) -> (Strands, Vec<Anchor>) {
+    let owner = |line: usize| data.owner(Shape::Lines, line).map(|owner| owner as u32);
+    let own = |line: usize| {
+        let owner = owner(line)?;
+        let seated = seats.get(owner as usize).is_some_and(Option::is_some);
+        text(owner)
+            .filter(|_| !seated)
+            .map(|text| (line as u32, text))
+    };
+    let named: Vec<(u32, u32)> = match kept {
+        Some(kept) => {
+            let lines = kept
+                .iter()
+                .map(|owner| data.parts(Shape::Lines, *owner as usize));
+            lines.flatten().filter_map(own).collect()
+        }
+        None => (0..data.lines.len()).filter_map(own).collect(),
+    };
+    let (strands, measures) = Strands::new(data, &named, placer);
+    let anchors = (0..)
+        .zip(measures)
+        .filter_map(|(rank, Measure { middle, length })| {
+            let owners = strands.lines(rank).filter_map(|line| owner(line as usize));
+            Some(Anchor {
+                at: middle,
+                // La plus importante de celles qu'elle réunit.
+                owner: owners.min_by_key(|owner| (order(*owner), *owner))?,
+                size: length as f32,
+                strand: Some(rank),
+            })
+        });
+    let anchors = anchors.collect();
+    (strands, anchors)
 }
 
 /// Polygones d'une entité, dans le monde de la carte.
@@ -228,14 +341,57 @@ mod tests {
         let seats = seats(&data, Crs::WGS_84);
         assert_eq!(seats[3], None);
         let owners = |anchors: &Anchors| anchors.list.iter().map(|s| s.owner).collect::<Vec<_>>();
-        let anchors = Anchors::new(&seats, None, |_| true, &placer);
+        let anchors = Anchors::new(&data, &seats, &Choice::ALL, &placer);
         assert_eq!(owners(&anchors), [1, 2, 0]);
         // Son côté sur la carte, d'est en ouest : 0,4 degré de longitude.
-        let side = f64::from(anchors.list[0].side) / 32f64.exp2() * 360.0;
+        let side = f64::from(anchors.list[0].size) / 32f64.exp2() * 360.0;
         assert!((side - 0.4).abs() < 1e-6, "{side}");
         // Ni une entité filtrée, ni une entité sans texte.
-        let kept = Anchors::new(&seats, Some(&[0, 1]), |rank| rank != 1, &placer);
+        let choice = Choice {
+            kept: Some(&[0, 1]),
+            text: &|rank| (rank != 1).then_some(rank),
+            ..Choice::ALL
+        };
+        let kept = Anchors::new(&data, &seats, &choice, &placer);
         assert_eq!(owners(&kept), [0]);
+        // Un ordre choisi passe avant la taille.
+        let choice = Choice {
+            order: &|rank| u32::from(rank == 1),
+            ..Choice::ALL
+        };
+        let ordered = Anchors::new(&data, &seats, &choice, &placer);
+        assert_eq!(owners(&ordered), [2, 0, 1]);
+    }
+
+    #[test]
+    fn a_line_is_named_once_for_all_its_pieces() {
+        let mut data = VectorData::default();
+        for [from, to] in [[0.0, 1.0], [5.0, 9.0], [1.0, 3.0]] {
+            data.lines.push(vec![[from, 46.0], [to, 46.0]]);
+            data.close_feature();
+        }
+        let placer = Placer::new(Crs::WGS_84, Projection::default());
+        let seats = seats(&data, Crs::WGS_84);
+        let same = Choice {
+            text: &|_| Some(0),
+            order: &|rank| 3 - rank,
+            ..Choice::ALL
+        };
+        let found = |choice: &Choice| {
+            let anchors = Anchors::new(&data, &seats, choice, &placer);
+            let list = anchors.list.iter();
+            let list = list.map(|a| (a.owner, a.strand.unwrap()));
+            list.map(|(owner, strand)| (owner, anchors.strands.lines(strand).count()))
+                .collect::<Vec<_>>()
+        };
+        // La plus longue d'abord.
+        assert_eq!(found(&Choice::ALL), [(1, 1), (2, 1), (0, 1)]);
+        assert_eq!(found(&same), [(2, 2), (1, 1)]);
+        let kept = Choice {
+            kept: Some(&[0, 1]),
+            ..same
+        };
+        assert_eq!(found(&kept), [(1, 1), (0, 1)]);
     }
 
     #[test]
@@ -266,8 +422,14 @@ mod tests {
             halo_width: 90.0,
             side: Side::Free,
             fits: false,
+            line_side: Side::Left,
+            curved: true,
+            repeated: false,
+            zooms: [12.0, 3.0],
         };
         let settled = style.settled();
+        assert_eq!((settled.line_side, settled.zooms), (Side::Over, [12.0; 2]));
+        assert!(settled.shows_at(12.04) && !settled.shows_at(11.9) && !settled.shows_at(12.1));
         assert_eq!((settled.size, settled.halo_width), (6.0, 5.0));
         assert_eq!((settled.face.weight, settled.face.width), (1, 9));
     }

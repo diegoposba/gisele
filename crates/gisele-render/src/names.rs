@@ -4,15 +4,23 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use crate::letters::{AtlasPatch, REACH_SHARE, WIDEST_HALO};
-use crate::naming::{Name, NameKey, Naming};
+use gisele_core::labels::LabelStyle;
+
+use crate::along::{Manner, Stance};
+use crate::letters::{AtlasPatch, Letter, REACH_SHARE, WIDEST_HALO};
+use crate::naming::{BASELINE, Name, NameKey, Naming};
 use crate::{DEPTH_FORMAT, Scene, instance_buffer};
 
 /// Durée du fondu d'une étiquette qui paraît ou disparaît.
 const FADE: Duration = Duration::from_millis(150);
 /// Nombres de 4 octets par lettre.
-const LETTER: usize = 15;
+const LETTER: usize = 19;
 const UNIFORMS: u64 = 112;
+/// D'un texte droit, à son lieu.
+const UPRIGHT: Stance = Stance {
+    at: [0.0; 2],
+    turn: [1.0, 0.0],
+};
 
 /// Étiquette à l'écran.
 struct Shown {
@@ -20,6 +28,50 @@ struct Shown {
     /// Début du fondu, compté en durées de fondu depuis `built`. Négatif s'il était en cours.
     start: f32,
     leaving: bool,
+    /// Sur une ligne, le texte la parcourt depuis sa fin. Il se retourne quand la carte tourne.
+    reversed: bool,
+}
+
+/// Lettres telles que la carte graphique les lit.
+#[derive(Default)]
+struct Sheet(Vec<u32>);
+
+impl Sheet {
+    /// `corner` : coin haut gauche de son image. `stance` : autour de quoi elle tourne, en pixels
+    /// depuis son lieu.
+    fn push(
+        &mut self,
+        shown: &Shown,
+        style: &LabelStyle,
+        letter: &Letter,
+        corner: [f32; 2],
+        stance: Stance,
+    ) {
+        let [color, halo] = [style.color, style.halo]
+            .map(|[red, green, blue]| u32::from_le_bytes([red, green, blue, 255]));
+        let halo_width = style.halo_width.min(WIDEST_HALO * style.size);
+        let way = if shown.leaving { -1.0f32 } else { 1.0 };
+        let letters = &mut self.0;
+        letters.extend(shown.name.at);
+        letters.push(shown.name.copy.cast_unsigned());
+        letters.extend([shown.start, way].map(f32::to_bits));
+        letters.extend(corner.map(f32::to_bits));
+        letters.extend(letter.size.map(|side| (side * style.size).to_bits()));
+        let [left, top, width, height] = letter.image.map(u32::from);
+        letters.extend([left | top << 16, width | height << 16]);
+        letters.extend([color, halo]);
+        letters.extend([style.size, halo_width].map(f32::to_bits));
+        letters.extend(stance.at.map(f32::to_bits));
+        letters.extend(stance.turn.map(f32::to_bits));
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    fn count(&self) -> u32 {
+        (self.0.len() / LETTER) as u32
+    }
 }
 
 struct Atlas {
@@ -36,7 +88,11 @@ pub struct NameLayer {
     uniforms: wgpu::Buffer,
     atlas: Option<Atlas>,
     shown: Vec<Shown>,
+    styles: HashMap<u32, LabelStyle>,
+    /// D'abord les lettres qui ne changent pas, `still`, puis celles qui suivent des lignes,
+    /// replacées à chaque image.
     letters: wgpu::Buffer,
+    still: u32,
     count: u32,
     /// Moment où les étiquettes ont été reçues.
     built: Instant,
@@ -115,6 +171,7 @@ impl NameLayer {
                             5 => Unorm8x4,
                             6 => Unorm8x4,
                             7 => Float32x2,
+                            8 => Float32x4,
                         ],
                     })],
                 },
@@ -163,7 +220,9 @@ impl NameLayer {
             }),
             atlas: None,
             shown: Vec::new(),
+            styles: HashMap::new(),
             letters: instance_buffer(device, 4096),
+            still: 0,
             count: 0,
             built: Instant::now(),
             changing: false,
@@ -199,10 +258,12 @@ impl NameLayer {
             .map(|name| {
                 let seen = before.get(&name.key()).copied().unwrap_or_default();
                 let start = if fading { -seen } else { -1.0 };
+                let reversed = name.track.as_ref().is_some_and(|track| track.reversed);
                 Shown {
                     name,
                     start,
                     leaving: false,
+                    reversed,
                 }
             })
             .collect();
@@ -228,36 +289,78 @@ impl NameLayer {
         self.shown.extend(leaving);
         self.changing = (self.shown.iter()).any(|shown| shown.leaving || shown.start > -1.0);
         self.built = Instant::now();
-        let styles: HashMap<_, _> = naming.styles.into_iter().collect();
-        let mut letters: Vec<u32> = Vec::new();
+        self.styles = naming.styles.into_iter().collect();
+        let mut sheet = Sheet::default();
+        let mut moving = 0;
         for shown in &self.shown {
-            let Some(style) = styles.get(&shown.name.layer) else {
+            let Some(style) = self.styles.get(&shown.name.layer) else {
                 continue;
             };
-            let [color, halo] = [style.color, style.halo]
-                .map(|[red, green, blue]| u32::from_le_bytes([red, green, blue, 255]));
-            let halo_width = style.halo_width.min(WIDEST_HALO * style.size);
-            let way = if shown.leaving { -1.0f32 } else { 1.0 };
-            for (letter, at) in &shown.name.line.letters {
+            let letters = &shown.name.line.letters;
+            if shown.name.track.is_some() {
+                moving += letters.len() * LETTER * 4;
+                continue;
+            }
+            for (letter, at) in letters {
                 let corner = |k: usize| shown.name.start[k] + (at[k] + letter.from[k]) * style.size;
-                letters.extend(shown.name.at);
-                letters.push(shown.name.copy.cast_unsigned());
-                letters.extend([shown.start, way].map(f32::to_bits));
-                letters.extend([corner(0), corner(1)].map(f32::to_bits));
-                letters.extend(letter.size.map(|side| (side * style.size).to_bits()));
-                let [left, top, width, height] = letter.image.map(u32::from);
-                letters.extend([left | top << 16, width | height << 16]);
-                letters.extend([color, halo]);
-                letters.extend([style.size, halo_width].map(f32::to_bits));
+                sheet.push(shown, style, letter, [corner(0), corner(1)], UPRIGHT);
             }
         }
-        self.count = (letters.len() / LETTER) as u32;
-        let bytes: Vec<u8> = letters.iter().flat_map(|v| v.to_le_bytes()).collect();
-        if bytes.len() as u64 > self.letters.size() {
-            self.letters = instance_buffer(device, (bytes.len() as u64).next_power_of_two());
+        self.still = sheet.count();
+        self.count = self.still;
+        let bytes = sheet.bytes();
+        let size = (bytes.len() + moving) as u64;
+        if size > self.letters.size() {
+            self.letters = instance_buffer(device, size.next_power_of_two());
         }
         if !bytes.is_empty() {
             queue.write_buffer(&self.letters, 0, &bytes);
+        }
+    }
+
+    /// Pose les textes qui suivent des lignes, telles qu'elles sont à l'écran.
+    fn follow(&mut self, queue: &wgpu::Queue, scene: &Scene) {
+        let sight = scene.ground.sight(&scene.matrix);
+        let mut sheet = Sheet::default();
+        for shown in &mut self.shown {
+            let Some((track, style)) =
+                (shown.name.track.clone()).zip(self.styles.get(&shown.name.layer))
+            else {
+                continue;
+            };
+            let name = &shown.name;
+            let manner = Manner {
+                size: style.size,
+                shift: track.shift,
+                curved: style.curved,
+            };
+            let points = track.screen(&sight, name.copy);
+            let center = sight.place(name.at, name.copy);
+            let Some((points, center)) = points.zip(center) else {
+                continue;
+            };
+            let Some(laid) = track.lay(&points, &name.line, manner, Some(shown.reversed)) else {
+                continue;
+            };
+            shown.reversed = laid.reversed;
+            for ((letter, at), stance) in shown.name.line.letters.iter().zip(&laid.stances) {
+                // Elle tourne autour du milieu de son dessin, à mi-hauteur du texte.
+                let corner = [
+                    -letter.size[0] / 2.0 * style.size,
+                    (BASELINE + at[1] + letter.from[1]) * style.size,
+                ];
+                let away = [0, 1].map(|k| stance.at[k] - center[k] as f32);
+                let stance = Stance {
+                    at: away,
+                    ..*stance
+                };
+                sheet.push(shown, style, letter, corner, stance);
+            }
+        }
+        self.count = self.still + sheet.count();
+        if sheet.count() > 0 {
+            let start = u64::from(self.still) * LETTER as u64 * 4;
+            queue.write_buffer(&self.letters, start, &sheet.bytes());
         }
     }
 
@@ -335,7 +438,8 @@ impl NameLayer {
         );
     }
 
-    pub fn prepare(&self, queue: &wgpu::Queue, scene: &Scene) {
+    pub fn prepare(&mut self, queue: &wgpu::Queue, scene: &Scene) {
+        self.follow(queue, scene);
         let Some(atlas) = self.atlas.as_ref().filter(|_| self.count > 0) else {
             return;
         };

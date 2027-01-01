@@ -11,15 +11,15 @@ use gisele_core::center::{centers, seats};
 use gisele_core::circles::Circles;
 use gisele_core::crs::{Crs, Placer};
 use gisele_core::density::Density;
-use gisele_core::labels::{Anchors, Face, LabelStyle, Side};
+use gisele_core::labels::{Anchors, Choice, Face, LabelStyle, Side};
 use gisele_core::layer::VectorData;
 use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
 use gisele_core::style::{LayerStyle, srgb_to_linear};
 use gisele_core::tile::{TileId, TileImage, TileShapes};
 use gisele_render::{
     BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, FAMILY, Heat, LayerLabels, LayerMesh,
-    MARKED, Namer, Renderer, Request, Scene, Shapes, Sizes, Symbols, TileFilter, Tint, Wording,
-    render_to_image,
+    MARKED, Namer, Renderer, Request, Scene, Shapes, Sizes, Span, Symbols, TileFilter, Tint,
+    Wording, render_to_image,
 };
 
 const NW: [u8; 3] = [200, 40, 40];
@@ -1511,13 +1511,17 @@ fn heat_stays_on_the_ground_in_3d() {
 
 /// Un nom au milieu de l'image, bleu cerné de vert.
 fn named(text: &'static str) -> LayerLabels {
-    let mut data = VectorData {
+    let data = VectorData {
         points: vec![[0.0, 0.0]],
         ..VectorData::default()
     };
+    named_on(data, text)
+}
+
+fn named_on(mut data: VectorData, text: &'static str) -> LayerLabels {
     data.close_feature();
     let placer = Placer::new(Crs::WGS_84, Projection::WebMercator);
-    let anchors = Anchors::new(&seats(&data, Crs::WGS_84), None, |_| true, &placer);
+    let anchors = Anchors::new(&data, &seats(&data, Crs::WGS_84), &Choice::ALL, &placer);
     LayerLabels {
         layer: 0,
         style: LabelStyle {
@@ -1533,12 +1537,16 @@ fn named(text: &'static str) -> LayerLabels {
             halo_width: 4.0,
             side: Side::Over,
             fits: false,
+            line_side: Side::Over,
+            curved: true,
+            repeated: false,
+            zooms: [0.0, 20.0],
         },
         anchors: Arc::new(anchors),
         wording: Wording(Arc::new(|_| text.into())),
         symbols: Symbols {
-            radius: 0.0,
-            shares: None,
+            points: Span::All(0.0),
+            lines: Span::All(2.0),
         },
         shapes: Shapes {
             data: Arc::new(data),
@@ -1620,4 +1628,53 @@ fn a_name_stands_upright_with_its_outline() {
     assert_eq!(extent(&image, |color| color != [0; 3]), None);
     show(&mut gpu, flat, vec![named("H")], true);
     assert!(gpu.renderer.is_fading());
+}
+
+/// Le long d'une ligne, un nom se couche avec elle, et la suit entre deux choix.
+#[test]
+fn a_name_lies_along_its_line() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    gpu.background = [0; 3];
+    let line = VectorData {
+        lines: vec![vec![[0.0, -8.0], [0.0, 8.0]]],
+        ..VectorData::default()
+    };
+    let [width, height] = LOGICAL;
+    let request = Request {
+        camera: above(0.0, 0.0, 6.0),
+        view: Viewport {
+            width,
+            height,
+            scale: 1.0,
+        },
+        layers: vec![named_on(line, "HHHH")],
+    };
+    let naming = Namer::new().name(request.clone());
+    assert_eq!(naming.names.len(), 1);
+    gpu.renderer
+        .show_names(&gpu.device, &gpu.queue, naming, false);
+    let blue = |[r, g, b]: [u8; 3]| b > 200 && r < 60 && g < 60;
+    let mut ink = |camera: Camera| {
+        let image = gpu.draw_from(&camera, SIZE, LOGICAL, &[], &[]);
+        extent(&image, blue).unwrap()
+    };
+    let sizes = |[w, n, e, s]: [u32; 4]| [e - w, s - n];
+    let upright = ink(request.camera);
+    let [across, down] = sizes(upright);
+    assert!(down > 2 * across, "debout : {upright:?}");
+    let middle = [0, 1].map(|k| (upright[k] + upright[k + 2]) / 2);
+    assert!(
+        middle[0].abs_diff(240) <= 1 && middle[1].abs_diff(160) <= 1,
+        "{middle:?}"
+    );
+    // La carte tourne d'un quart de tour : il se couche, sans qu'on ait refait de choix.
+    let turned = ink(Camera {
+        bearing: PI / 2.0,
+        ..request.camera
+    });
+    let [length, tall] = sizes(turned);
+    assert!(
+        length.abs_diff(down) <= 1 && tall.abs_diff(across) <= 1,
+        "{turned:?}"
+    );
 }

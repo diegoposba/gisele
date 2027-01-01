@@ -14,6 +14,7 @@ pub mod layer;
 pub mod pick;
 pub mod projection;
 pub mod seen;
+pub mod strands;
 pub mod style;
 pub mod tile;
 mod wkt;

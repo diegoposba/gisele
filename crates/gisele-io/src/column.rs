@@ -334,6 +334,23 @@ impl ColumnValues {
         order
     }
 
+    /// Place de la valeur de chaque entité dans ce même ordre : la même pour des valeurs égales.
+    pub fn places(&self, descending: bool) -> Vec<u32> {
+        let ranks = self.sorted();
+        let filled = ranks.partition_point(|rank| !self.is_last(*rank));
+        let mut places = vec![0; self.distinct.len()];
+        for (place, code) in ranks.iter().enumerate() {
+            let place = match place < filled {
+                true if descending => filled - 1 - place,
+                true => place,
+                false => filled,
+            };
+            places[*code as usize] = place as u32;
+        }
+        let codes = self.codes.iter();
+        codes.map(|code| places[*code as usize]).collect()
+    }
+
     fn is_last(&self, code: u32) -> bool {
         match &self.distinct[code as usize] {
             Value::Empty => true,
@@ -565,6 +582,8 @@ pub(crate) mod tests {
         let numbers = column(true, &values);
         assert_eq!(numbers.order(false), [2, 4, 1, 0, 3]);
         assert_eq!(numbers.order(true), [1, 4, 2, 0, 3]);
+        assert_eq!(numbers.places(false), [3, 2, 0, 3, 1]);
+        assert_eq!(numbers.places(true), [3, 0, 2, 3, 1]);
         let summary = numbers.summary(None, "", 0..9);
         assert_eq!(summary.range, Some([7.0, 9_223_372_036_854_775_807.0]));
         // Les mêmes dans une colonne de textes : ce sont des textes.

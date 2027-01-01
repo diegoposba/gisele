@@ -33,7 +33,7 @@ struct Letter {
     @location(1) copy: i32,
     // Début du fondu, puis son sens : 1 pour paraître, -1 pour disparaître.
     @location(2) fade: vec2<f32>,
-    // Coin haut gauche depuis ce lieu, puis taille, en pixels logiques.
+    // Coin haut gauche depuis `stance`, puis taille, en pixels logiques.
     @location(3) frame: vec4<f32>,
     // Les mêmes dans l'image des lettres.
     @location(4) image: vec4<u32>,
@@ -41,6 +41,8 @@ struct Letter {
     @location(6) halo: vec4<f32>,
     // Taille du texte et épaisseur de son contour, en pixels logiques.
     @location(7) size: vec2<f32>,
+    // Ce autour de quoi elle tourne, depuis son lieu, puis le cosinus et le sinus de son angle.
+    @location(8) stance: vec4<f32>,
 }
 
 struct Corner {
@@ -83,7 +85,10 @@ fn corner(letter: Letter, index: u32, color: vec4<f32>, halo: f32) -> Corner {
     // Derrière l'observateur, ou effacé : hors de l'écran.
     out.position = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     if place.w > 0.05 && strength > 0.0 {
-        let offset = letter.frame.xy + part * letter.frame.zw;
+        let flat = letter.frame.xy + part * letter.frame.zw;
+        let turn = letter.stance.zw;
+        let turned = vec2<f32>(flat.x * turn.x - flat.y * turn.y, flat.x * turn.y + flat.y * turn.x);
+        let offset = letter.stance.xy + turned;
         let shift = vec2<f32>(offset.x, -offset.y) / sheet.half_size;
         out.position = vec4<f32>(place.xy / place.w + shift, 0.0, 1.0);
     }
