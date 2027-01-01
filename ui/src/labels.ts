@@ -50,8 +50,6 @@ export type Font = {
   own: boolean;
   /** Faite de symboles : on n'y lirait pas son nom. */
   symbols: boolean;
-  /** Nom PostScript de son style le plus courant. */
-  usual: string;
   faces: Face[];
 };
 
@@ -100,18 +98,10 @@ let fonts: Promise<Font[]> | undefined;
 
 /** Polices de Gisèle, puis de l'ordinateur. Lues une seule fois. */
 export function readFonts(): Promise<Font[]> {
-  return (fonts ??= invoke<Font[]>('fonts').then((all) => {
-    // Certaines ne se trouvent pas par leur nom de famille. Rien ne se charge avant de servir.
-    for (const { name, own, symbols, usual } of all) {
-      if (!own && !symbols) document.fonts.add(new FontFace(spare(name), `local(${quote(usual)})`));
-    }
-    return all;
-  }));
+  return (fonts ??= invoke('fonts'));
 }
 
 const quote = (name: string) => `'${name.replace(/['\\]/g, '\\$&')}'`;
-/** Nom d'une police dans la page, si son nom de famille n'y est pas connu. */
-const spare = (name: string) => `${name} (Gisèle)`;
 
 const WEIGHTS: Record<number, () => string> = {
   100: m.weight_thin,
@@ -166,7 +156,7 @@ const STRETCH = [50, 62.5, 75, 87.5, 100, 112.5, 125, 150, 200];
 export function faceCss(font: string, { weight, italic, width }: Face): string {
   const slant = italic ? 'italic ' : '';
   const stretch = STRETCH[width - 1] ?? 100;
-  const names = `${quote(font)}, ${quote(spare(font))}, var(--police-texte)`;
+  const names = `${quote(font)}, var(--police-texte)`;
   return `font: ${slant}${weight} 1em/20px ${names}; font-stretch: ${stretch}%`;
 }
 

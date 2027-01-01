@@ -46,8 +46,6 @@ pub struct Font {
     own: bool,
     /// Faite de symboles : son nom ne s'écrit pas avec elle.
     symbols: bool,
-    /// Autre nom, pour que l'interface la retrouve : voir `FontFamily::usual`.
-    usual: &'static str,
     faces: &'static [Face],
 }
 
@@ -57,7 +55,6 @@ pub fn fonts() -> Vec<Font> {
         name: &family.name,
         own: family.own,
         symbols: family.symbols,
-        usual: &family.usual,
         faces: &family.faces,
     });
     families.collect()

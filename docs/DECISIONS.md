@@ -515,11 +515,15 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 
 ## D039. Étiquettes : le texte d'un champ sur la carte (validé par Diego, 2027-01-02)
 - **Contexte** : écrire un champ sur la carte, quelle que soit la représentation. Diego a choisi l'onglet à part, l'aspect de départ, et la place du texte : là où il y a de la place autour d'un point, et le droit de dépasser d'un polygone.
-- **Bibliothèque** : `cosmic-text` 0.19, écrite en Rust, MIT ou Apache-2.0. Elle met le texte en forme, accents et écritures non latines compris, et cherche les polices de l'ordinateur. Le dessin et le placement sont ceux de Gisèle.
-  - Elle amène `ttf-parser`, que son auteur ne maintient plus (RUSTSEC-2026-0192). Ce n'est pas une faille, et ce code n'a rien d'`unsafe`, mais `cargo deny` le refuse : à trancher avec Diego avant la demande de fusion. Il vient de `fontdb` 0.23 ; `fontdb` 0.24 s'en passe, et la version suivante de `cosmic-text`, pas encore publiée le 2 janvier 2027, l'utilise déjà.
+- **Bibliothèques**, une par étape, toutes dans `crates/gisele-render/src/letters.rs` et sous licence MIT ou Apache-2.0. Le dessin et le placement sur la carte sont ceux de Gisèle.
+  - `fontique` 0.13 (projet `parley`) trouve les polices de l'ordinateur et celles de secours. La 0.14 demande Rust 1.96.
+  - `harfrust` 0.15 place les lettres : accents, ligatures, arabe. Il partage avec fontations (`read-fonts`) la police ouverte, qui sert aussi à lire le dessin des lettres.
+  - `unicode-bidi` et `unicode-script` disent le sens de chaque mot et son écriture.
+  - **Pourquoi pas `cosmic-text`**, utilisé d'abord : il amène `ttf-parser`, que son auteur ne maintient plus (RUSTSEC-2026-0192), et `cargo deny` le refuse. Diego a préféré des briques séparées, plus actives et plus faciles à remplacer. À refaire par nous : découper un texte par sens, écriture et police, soit une centaine de lignes.
+  - **Comparaison** : mêmes textes, à l'espacement près autour des espaces et des tirets, mieux respecté. Arabe, hindi, thaï, chinois et coréen identiques. Même vitesse en se déplaçant et en zoomant ; premières étiquettes en 45 ms au lieu de 220, car on n'ouvre plus que la police demandée. La liste des polices demande 0,5 s au lieu de 0,2 s, à l'écart, une seule fois. Douze dépendances de moins.
 - **Polices** : Bricolage Grotesque en sept graisses, Young Serif et B612 Mono sont livrées avec Gisèle (licence OFL). Celles de l'ordinateur suivent dans la liste. Un projet ne retient que le nom : si la police manque, Bricolage la remplace, un message le dit une fois, et le choix d'origine reste dans le projet.
   - La liste écrit chaque nom avec sa police. Seules les lignes visibles sont dessinées : avec 270 polices, elle s'ouvre en 0,15 s la première fois, puis en 0,03 s, au lieu de bloquer 0,8 s.
-  - Windows ne range pas toujours une police sous le même nom de famille que nous : la page la cherche alors par son nom PostScript. Quelques-unes, comme Sitka, restent écrites dans la police de l'interface ; elles s'affichent bien sur la carte.
+  - Les noms sont ceux que donne le système, donc ceux que connaît aussi la page. Les polices qui n'ont pas nos lettres sont écrites dans la police de l'interface.
 - **Lettres** (`letters.rs`) : chacune est dessinée une fois, comme une carte des distances à son contour. Elle reste nette à toutes les tailles, et son contour ne coûte rien.
   - Une police variable fait ses lettres avec des formes qui se recouvrent. Leurs bords cachés ne comptent pas pour la distance, mais comptent pour savoir où est l'intérieur : les oublier mettait un trait en travers de certains « a ».
   - Un texte sombre est épaissi de 0,12 px, sans quoi il paraît plus maigre qu'un texte clair.

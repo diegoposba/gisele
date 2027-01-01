@@ -5,14 +5,20 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::num::NonZero;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread;
 
-use cosmic_text::fontdb::{Database, FaceInfo, ID, Source};
-use cosmic_text::{
-    Attrs, AttrsList, CacheKey, CacheKeyFlags, Command, Family, FontSystem, Hinting, LayoutLine,
-    ShapeLine, Shaping, Stretch, Style, SwashCache, Weight, Wrap,
+use fontique::{
+    Blob, Collection, CollectionOptions, FallbackKey, FamilyId, FamilyInfo, FontInfo, FontStyle,
+    FontWeight, FontWidth, GenericFamily, SourceCache,
 };
 use gisele_core::labels::Face;
+use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathElement};
+use harfrust::{Buffer, Direction, Font, GlyphId, Script, ShapeOptions, ShaperFont, Tag};
+use unicode_bidi::BidiInfo;
+use unicode_script::{Script as Writing, UnicodeScript};
 
 /// Police des étiquettes à leur départ, et de celles dont la police manque.
 pub const FAMILY: &str = "Bricolage Grotesque";
@@ -43,17 +49,54 @@ const SIDES: [u32; 2] = [2048, 4096];
 /// Un texte plus long se coupe : il traverserait l'écran.
 const LONGEST: usize = 120;
 
-/// Polices connues : celles de Gisèle, puis celles du système. Les chercher prend un moment.
-fn fonts() -> &'static Database {
-    static FONTS: OnceLock<Database> = OnceLock::new();
-    FONTS.get_or_init(|| {
-        let mut fonts = Database::new();
+/// Polices connues : celles de Gisèle, puis celles du système.
+struct Shelf {
+    fonts: Collection,
+    /// Familles livrées avec Gisèle.
+    own: Vec<FamilyId>,
+}
+
+/// Les chercher prend un moment, la première fois.
+fn shelf() -> MutexGuard<'static, Shelf> {
+    static SHELF: OnceLock<Mutex<Shelf>> = OnceLock::new();
+    let shelf = SHELF.get_or_init(|| {
+        let mut fonts = Collection::new(CollectionOptions::default());
+        let mut own = Vec::new();
         for data in OWN {
-            fonts.load_font_source(Source::Binary(Arc::new(data)));
+            for (family, _) in fonts.register_fonts(Blob::new(Arc::new(data)), None) {
+                if !own.contains(&family) {
+                    own.push(family);
+                }
+            }
         }
-        fonts.load_system_fonts();
-        fonts
-    })
+        Mutex::new(Shelf { fonts, own })
+    });
+    shelf.lock().unwrap()
+}
+
+/// Largeurs des polices, de la plus étroite à la plus large : celles de [`Face::width`], de 1 à 9.
+const WIDTHS: [FontWidth; 9] = [
+    FontWidth::ULTRA_CONDENSED,
+    FontWidth::EXTRA_CONDENSED,
+    FontWidth::CONDENSED,
+    FontWidth::SEMI_CONDENSED,
+    FontWidth::NORMAL,
+    FontWidth::SEMI_EXPANDED,
+    FontWidth::EXPANDED,
+    FontWidth::EXTRA_EXPANDED,
+    FontWidth::ULTRA_EXPANDED,
+];
+
+fn width_of(face: Face) -> FontWidth {
+    WIDTHS[usize::from(face.width).clamp(1, 9) - 1]
+}
+
+fn style_of(face: Face) -> FontStyle {
+    if face.italic {
+        FontStyle::Italic
+    } else {
+        FontStyle::Normal
+    }
 }
 
 /// Police que l'on peut choisir, et ses styles.
@@ -64,88 +107,109 @@ pub struct FontFamily {
     pub own: bool,
     /// Faite de symboles, comme Wingdings : on ne lirait pas son nom écrit avec elle.
     pub symbols: bool,
-    /// Nom PostScript de son style le plus courant : le système ne range pas toujours une police sous
-    /// le même nom de famille que nous.
-    pub usual: String,
     pub faces: Vec<Face>,
 }
 
-fn family_name(face: &FaceInfo) -> Option<&str> {
-    face.families.first().map(|(name, _)| name.as_str())
-}
-
-fn face_of(info: &FaceInfo, weight: u16) -> Face {
+fn face_of(font: &FontInfo, weight: f32) -> Face {
+    let away = |width: &FontWidth| (width.ratio() - font.width().ratio()).abs();
+    let nearest = WIDTHS.iter().map(away).enumerate();
+    let nearest = nearest.min_by(|a, b| a.1.total_cmp(&b.1));
     Face {
-        weight,
-        italic: info.style != Style::Normal,
-        width: info.stretch.to_number(),
+        weight: weight.round() as u16,
+        italic: font.style() != FontStyle::Normal,
+        width: nearest.map_or(5, |(rank, _)| rank as u16 + 1),
     }
 }
 
-/// Graisses usuelles que permet une police qui les règle d'elle-même, aucune si elle n'en a qu'une.
-/// Puis si elle est faite de symboles.
-fn look_inside(fonts: &Database, id: ID) -> (Vec<u16>, bool) {
-    use cosmic_text::skrifa::{FontRef, MetadataProvider, Tag};
-    let read = fonts.with_face_data(id, |data, index| {
-        let font = FontRef::from_index(data, index).ok()?;
-        let axis = font.axes().get_by_tag(Tag::new(b"wght"));
-        let range = axis.map(|axis| axis.min_value()..=axis.max_value());
-        Some((range, font.charmap().is_symbol()))
+/// Ses styles. Une police qui règle elle-même sa graisse les a toutes : on n'en propose que les
+/// usuelles.
+fn faces_of(font: &FontInfo) -> Vec<Face> {
+    let axis = font
+        .axes()
+        .iter()
+        .find(|axis| axis.tag == Tag::new(b"wght"));
+    let known = (1..=9).map(|step| f32::from(step * 100_u16));
+    let mut weights: Vec<f32> = axis.map_or_else(Vec::new, |axis| {
+        known
+            .filter(|w| (axis.min..=axis.max).contains(w))
+            .collect()
     });
-    let (range, symbols) = read.flatten().unwrap_or_default();
-    let known = (1..=9).map(|step| step * 100);
-    let known = known.filter(|weight| {
-        let weight = f32::from(*weight);
-        range.as_ref().is_some_and(|range| range.contains(&weight))
-    });
-    (known.collect(), symbols)
+    if weights.is_empty() {
+        weights.push(font.weight().value());
+    }
+    weights
+        .into_iter()
+        .map(|weight| face_of(font, weight))
+        .collect()
+}
+
+fn open(font: &FontInfo, sources: &mut SourceCache) -> Option<Font> {
+    let (data, _) = font.load(Some(sources))?.into_raw_parts();
+    Font::new(data, font.index())
+}
+
+fn describe(family: &FamilyInfo, own: bool, sources: &mut SourceCache) -> FontFamily {
+    let mut faces: Vec<Face> = family.fonts().iter().flat_map(faces_of).collect();
+    // Les droites d'abord, puis les italiques, de la plus fine à la plus grasse.
+    faces.sort_by_key(|face| (face.width.abs_diff(5), face.italic, face.weight));
+    faces.dedup();
+    let usual = family.default_font().and_then(|font| open(font, sources));
+    FontFamily {
+        name: family.name().to_owned(),
+        own,
+        symbols: usual.is_some_and(|font| font.charmap().unicode_is_symbol()),
+        faces,
+    }
 }
 
 /// Polices que l'on peut choisir : celles de Gisèle, puis les autres dans l'ordre alphabétique.
 pub fn families() -> &'static [FontFamily] {
     static FAMILIES: OnceLock<Vec<FontFamily>> = OnceLock::new();
     FAMILIES.get_or_init(|| {
-        let fonts = fonts();
-        let mut families: Vec<FontFamily> = Vec::new();
-        let mut usual = Vec::new();
-        for info in fonts.faces() {
-            // Les polices dont le nom commence par un point ou un @ servent au système.
-            let Some(name) = family_name(info).filter(|name| !name.starts_with(['.', '@'])) else {
-                continue;
+        let mut sources = SourceCache::default();
+        let (mut families, names) = {
+            // Juste le temps de lire les noms : les étiquettes attendent aussi cette étagère.
+            let Shelf { fonts, own } = &mut *shelf();
+            let own: Vec<FamilyInfo> = own.iter().filter_map(|id| fonts.family(*id)).collect();
+            let own = own
+                .iter()
+                .map(|family| describe(family, true, &mut sources));
+            let own: Vec<FontFamily> = own.collect();
+            // Une police livrée avec Gisèle peut aussi être installée. Celles dont le nom commence par
+            // un point ou un @ servent au système.
+            let wanted = |name: &&str| {
+                !name.starts_with(['.', '@']) && !own.iter().any(|family| family.name == *name)
             };
-            let rank = families.iter().position(|family| family.name == name);
-            let rank = rank.unwrap_or_else(|| {
-                families.push(FontFamily {
-                    name: name.to_owned(),
-                    own: matches!(info.source, Source::Binary(_)),
-                    symbols: false,
-                    usual: String::new(),
-                    faces: Vec::new(),
-                });
-                usual.push(u16::MAX);
-                families.len() - 1
+            // Une famille peut avoir un nom par langue : on passe par son numéro.
+            let ids: Vec<FamilyId> = fonts.family_ids().collect();
+            let names = ids.into_iter().filter_map(|id| {
+                let name = fonts.family_name(id).filter(wanted)?;
+                Some(name.to_owned())
             });
-            // Ce qui la sépare d'un style droit, normal et de largeur habituelle.
-            let gap = info.weight.0.abs_diff(400)
-                + 1000 * u16::from(info.style != Style::Normal)
-                + 100 * info.stretch.to_number().abs_diff(5);
-            if gap < usual[rank] {
-                usual[rank] = gap;
-                families[rank].usual.clone_from(&info.post_script_name);
+            let names: Vec<String> = names.collect();
+            (own, names)
+        };
+        // Le système met quelques millisecondes à décrire chacune.
+        let cores = thread::available_parallelism()
+            .map_or(1, NonZero::get)
+            .min(8);
+        let describe_all = |names: &[String]| -> Vec<FontFamily> {
+            let mut fonts = Collection::new(CollectionOptions::default());
+            let mut sources = SourceCache::default();
+            let known = names.iter().filter_map(|name| fonts.family_by_name(name));
+            known
+                .map(|family| describe(&family, false, &mut sources))
+                .collect()
+        };
+        thread::scope(|scope| {
+            let parts = names.chunks(names.len().div_ceil(cores).max(1));
+            let threads: Vec<_> = parts
+                .map(|names| scope.spawn(move || describe_all(names)))
+                .collect();
+            for thread in threads {
+                families.extend(thread.join().unwrap_or_default());
             }
-            let (mut own, symbols) = look_inside(fonts, info.id);
-            families[rank].symbols |= symbols;
-            if own.is_empty() {
-                own.push(info.weight.0);
-            }
-            let faces = own.into_iter().map(|weight| face_of(info, weight));
-            families[rank].faces.extend(faces);
-        }
-        for family in &mut families {
-            // Les droites d'abord, puis les italiques, de la plus fine à la plus grasse.
-            (family.faces).sort_by_key(|face| (face.width.abs_diff(5), face.italic, face.weight));
-            family.faces.dedup();
-        }
+        });
         families.sort_by_cached_key(|family| (!family.own, family.name.to_lowercase()));
         // Celle du départ en premier.
         families.sort_by_key(|family| family.name != FAMILY);
@@ -155,9 +219,7 @@ pub fn families() -> &'static [FontFamily] {
 
 /// Vrai si cette police est là.
 pub fn has_family(name: &str) -> bool {
-    fonts()
-        .faces()
-        .any(|face| face.families.iter().any(|(known, _)| known == name))
+    shelf().fonts.family_id(name).is_some()
 }
 
 /// Lettre dans l'atlas.
@@ -188,8 +250,6 @@ pub struct AtlasPatch {
     pub top: u32,
     pub rows: Vec<u8>,
 }
-
-type LetterKey = (ID, u16, Weight, CacheKeyFlags);
 
 /// Range les lettres par étages, de gauche à droite.
 struct Atlas {
@@ -252,22 +312,50 @@ impl Atlas {
     }
 }
 
+/// Police ouverte, dans un de ses styles.
+struct Open {
+    font: Font,
+    /// Taille de son dessin, dans ses propres unités.
+    em: f32,
+}
+
+/// Rang d'une police dans [`Letters::open`].
+type Rank = usize;
+
+/// Morceau d'un texte écrit dans une seule police et une seule écriture.
+struct Piece {
+    place: Range<usize>,
+    font: Rank,
+    writing: Writing,
+}
+
 /// Met les textes en forme et dessine leurs lettres.
 pub struct Letters {
-    fonts: FontSystem,
-    outlines: SwashCache,
-    known: HashMap<LetterKey, Option<Letter>>,
+    fonts: Collection,
+    sources: SourceCache,
+    open: Vec<Open>,
+    /// Police demandée, dans ce style.
+    chosen: HashMap<(String, Face), Rank>,
+    /// Police d'un style donné qui a ce signe, quand la sienne ne l'a pas. `None` : aucune.
+    spare: HashMap<(Face, char), Option<Rank>>,
+    /// Le rang de chaque police ouverte, d'après son fichier, sa place dedans et ses réglages.
+    ranks: HashMap<(u64, u32, Vec<u32>), Rank>,
+    buffer: Buffer,
+    known: HashMap<(Rank, u32), Option<Letter>>,
     atlas: Atlas,
 }
 
 impl Letters {
     /// Cherche les polices du système : cela prend un moment, la première fois.
     pub fn new() -> Self {
-        // La langue ne sert qu'à choisir entre les écritures d'Asie qui se partagent leurs signes.
-        let fonts = FontSystem::new_with_locale_and_db("fr".to_owned(), fonts().clone());
         Self {
-            fonts,
-            outlines: SwashCache::new(),
+            fonts: shelf().fonts.clone(),
+            sources: SourceCache::default(),
+            open: Vec::new(),
+            chosen: HashMap::new(),
+            spare: HashMap::new(),
+            ranks: HashMap::new(),
+            buffer: Buffer::new(),
             known: HashMap::new(),
             atlas: Atlas::new(SIDES[0]),
         }
@@ -278,46 +366,215 @@ impl Letters {
         self.atlas.patch()
     }
 
-    fn shape(&mut self, text: &str, family: &str, face: Face) -> Vec<LayoutLine> {
-        let family = if has_family(family) { family } else { FAMILY };
-        let attributes = Attrs::new()
-            .family(Family::Name(family))
-            .weight(Weight(face.weight))
-            .stretch(stretch(face.width))
-            .style(if face.italic {
-                Style::Italic
-            } else {
-                Style::Normal
+    /// Ouvre la police d'une famille qui ressemble le plus à ce style.
+    fn find(&mut self, family: FamilyId, face: Face) -> Option<Rank> {
+        let family = self.fonts.family(family)?;
+        let (width, style) = (width_of(face), style_of(face));
+        let weight = FontWeight::new(f32::from(face.weight));
+        let own = family.match_font(width, style, weight, false)?;
+        // Une police variable se règle : sa graisse, sa largeur et son inclinaison.
+        let settings = own.synthesis(width, style, weight);
+        let settings = settings.variation_settings();
+        let key = (
+            own.source().id().to_u64(),
+            own.index(),
+            settings.iter().map(|(_, value)| value.to_bits()).collect(),
+        );
+        if let Some(rank) = self.ranks.get(&key) {
+            return Some(*rank);
+        }
+        let font = open(own, &mut self.sources)?;
+        let font = font.instance_builder().variations(settings).build();
+        let em = f32::from(font.units_per_em().max(1));
+        self.open.push(Open { font, em });
+        self.ranks.insert(key, self.open.len() - 1);
+        Some(self.open.len() - 1)
+    }
+
+    /// Police demandée, ou celle de Gisèle si elle manque.
+    fn choose(&mut self, family: &str, face: Face) -> Option<Rank> {
+        let key = (family.to_owned(), face);
+        if let Some(rank) = self.chosen.get(&key) {
+            return Some(*rank);
+        }
+        let names = [family, FAMILY].into_iter();
+        let ids: Vec<FamilyId> = names
+            .filter_map(|name| self.fonts.family_id(name))
+            .collect();
+        let rank = ids.into_iter().find_map(|id| self.find(id, face))?;
+        self.chosen.insert(key, rank);
+        Some(rank)
+    }
+
+    fn has(&self, font: Rank, sign: char) -> bool {
+        self.open[font].font.charmap().map_unicode(sign).is_some()
+    }
+
+    /// Police de secours pour un signe : celle que le système conseille pour son écriture, sinon
+    /// n'importe laquelle qui l'a.
+    fn rescue(&mut self, sign: char, face: Face) -> Option<Rank> {
+        if let Some(known) = self.spare.get(&(face, sign)) {
+            return *known;
+        }
+        let writing = fontique::Script::from_bytes(
+            sign.script()
+                .short_name()
+                .as_bytes()
+                .try_into()
+                .unwrap_or(*b"Zyyy"),
+        );
+        let advised = self
+            .fonts
+            .fallback_families(FallbackKey::new(writing, None));
+        let mut ids: Vec<FamilyId> = advised.collect();
+        for usual in [
+            GenericFamily::SystemUi,
+            GenericFamily::Emoji,
+            GenericFamily::Math,
+        ] {
+            ids.extend(self.fonts.generic_families(usual));
+        }
+        let mut found = ids.into_iter().find_map(|id| {
+            let rank = self.find(id, face)?;
+            self.has(rank, sign).then_some(rank)
+        });
+        if found.is_none() {
+            let all: Vec<FamilyId> = self.fonts.family_ids().collect();
+            let has = |id: &FamilyId| {
+                let family = self.fonts.family(*id)?;
+                let font = open(family.default_font()?, &mut self.sources)?;
+                let charmap = font.charmap();
+                // Une police de symboles répond à tout, avec ses propres dessins.
+                (!charmap.unicode_is_symbol() && charmap.map_unicode(sign).is_some()).then_some(*id)
+            };
+            let id = all.iter().find_map(has);
+            found = id.and_then(|id| self.find(id, face));
+        }
+        self.spare.insert((face, sign), found);
+        found
+    }
+
+    /// Découpe un texte d'un seul sens selon les polices et les écritures qu'il lui faut.
+    fn split(&mut self, text: &str, main: Rank, face: Face) -> Vec<Piece> {
+        let mut pieces: Vec<Piece> = Vec::new();
+        for (at, sign) in text.char_indices() {
+            let end = at + sign.len_utf8();
+            let writing = sign.script();
+            // Un accent, une espace ou un signe invisible va avec ce qui le précède.
+            let joined = writing == Writing::Inherited || sign.is_whitespace() || is_joint(sign);
+            if joined && let Some(last) = pieces.last_mut() {
+                last.place.end = end;
+                continue;
+            }
+            let font = match self.has(main, sign) || joined {
+                true => main,
+                false => self.rescue(sign, face).unwrap_or(main),
+            };
+            let common = matches!(writing, Writing::Common | Writing::Inherited);
+            match pieces.last_mut() {
+                // La ponctuation et les chiffres prennent l'écriture d'à côté.
+                Some(last)
+                    if last.font == font
+                        && (common
+                            || last.writing == writing
+                            || last.writing == Writing::Common) =>
+                {
+                    last.place.end = end;
+                    if !common {
+                        last.writing = writing;
+                    }
+                }
+                _ => pieces.push(Piece {
+                    place: at..end,
+                    font,
+                    writing,
+                }),
+            }
+        }
+        pieces
+    }
+
+    /// Lettres d'un texte de taille 1, de gauche à droite, avec leur origine, puis sa largeur.
+    fn shape(&mut self, text: &str, family: &str, face: Face) -> (Vec<Glyph>, f32) {
+        let (mut glyphs, mut far) = (Vec::new(), 0.0);
+        let Some(main) = self.choose(family, face) else {
+            return (glyphs, far);
+        };
+        let order = BidiInfo::new(text, None);
+        for paragraph in &order.paragraphs {
+            let (levels, runs) = order.visual_runs(paragraph, paragraph.range.clone());
+            for run in runs {
+                let backwards = levels[run.start].is_rtl();
+                let own = &text[run];
+                let mut pieces = self.split(own, main, face);
+                if backwards {
+                    pieces.reverse();
+                }
+                for piece in pieces {
+                    let text = &own[piece.place.clone()];
+                    far = self.place(text, &piece, backwards, far, &mut glyphs);
+                }
+            }
+        }
+        (glyphs, far)
+    }
+
+    /// Met en forme un morceau à partir de `far`. Donne où il finit.
+    fn place(
+        &mut self,
+        text: &str,
+        piece: &Piece,
+        backwards: bool,
+        mut far: f32,
+        glyphs: &mut Vec<Glyph>,
+    ) -> f32 {
+        let Open { font, em } = &self.open[piece.font];
+        let buffer = &mut self.buffer;
+        buffer.clear();
+        buffer.push_str(text);
+        buffer.set_direction(if backwards {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        });
+        let tag = piece.writing.short_name().as_bytes().try_into();
+        let tag = tag.map(|tag: [u8; 4]| Tag::new(&tag));
+        buffer.set_script(tag.ok().and_then(Script::from_iso15924_tag));
+        let shaped = harfrust::shape(&ShaperFont::new(font), buffer, ShapeOptions::new());
+        if shaped.is_err() {
+            return far;
+        }
+        let places = buffer.glyph_positions();
+        for (glyph, place) in buffer.glyph_infos().iter().zip(places) {
+            let [across, up] = [place.x_offset, place.y_offset].map(|v| v as f32 / em);
+            glyphs.push(Glyph {
+                font: piece.font,
+                id: glyph.glyph_id,
+                // Dans une police, la hauteur se compte vers le haut.
+                at: [far + across, -up],
             });
-        let attributes = AttrsList::new(&attributes);
-        let shaped = ShapeLine::new(&mut self.fonts, text, &attributes, Shaping::Advanced, 1);
-        shaped.layout(1.0, None, Wrap::None, None, None, Hinting::Disabled)
+            far += place.x_advance as f32 / em;
+        }
+        far
     }
 
     /// Largeur d'un signe seul, pour un texte de taille 1.
     pub fn width(&mut self, sign: char, family: &str, face: Face) -> f32 {
-        let lines = self.shape(sign.encode_utf8(&mut [0; 4]), family, face);
-        lines.iter().map(|line| line.w).sum()
+        self.shape(sign.encode_utf8(&mut [0; 4]), family, face).1
     }
 
     /// Met en forme un texte d'une ligne : voir [`single`]. `None` : il n'y a plus de place dans
     /// l'atlas.
     pub fn line(&mut self, text: &str, family: &str, face: Face) -> Option<Line> {
-        let mut line = Line::default();
-        for own in self.shape(text, family, face) {
-            for glyph in &own.glyphs {
-                let key = (
-                    glyph.font_id,
-                    glyph.glyph_id,
-                    glyph.font_weight,
-                    glyph.cache_key_flags,
-                );
-                if let Some(letter) = self.letter(key)? {
-                    let at = [glyph.x + glyph.x_offset, glyph.y - glyph.y_offset];
-                    line.letters.push((letter, at));
-                }
+        let (glyphs, width) = self.shape(text, family, face);
+        let mut line = Line {
+            width,
+            letters: Vec::with_capacity(glyphs.len()),
+        };
+        for glyph in glyphs {
+            if let Some(letter) = self.letter(glyph.font, glyph.id)? {
+                line.letters.push((letter, glyph.at));
             }
-            line.width += own.w;
         }
         Some(line)
     }
@@ -330,15 +587,20 @@ impl Letters {
 
     /// Lettre de l'atlas, dessinée s'il le faut. À l'intérieur, `None` : il n'y a rien à dessiner,
     /// comme pour une espace. À l'extérieur : il n'y a plus de place.
-    fn letter(&mut self, key: LetterKey) -> Option<Option<Letter>> {
-        if let Some(known) = self.known.get(&key) {
+    fn letter(&mut self, font: Rank, glyph: u32) -> Option<Option<Letter>> {
+        if let Some(known) = self.known.get(&(font, glyph)) {
             return Some(*known);
         }
-        let (font, glyph, weight, flags) = key;
-        let flags = flags | CacheKeyFlags::DISABLE_HINTING;
-        let (own, ..) = CacheKey::new(font, glyph, EM, (0.0, 0.0), weight, flags);
-        let commands = (self.outlines).get_outline_commands_uncached(&mut self.fonts, own);
-        let drawn = commands.and_then(|commands| draw(&commands));
+        let Open { font: own, em } = &self.open[font];
+        let mut path: Vec<PathElement> = Vec::new();
+        let outline = own.outline_glyphs().get(GlyphId::new(glyph));
+        let drawn = outline.and_then(|outline| {
+            let options = DrawOptions::new();
+            outline
+                .draw(&options, DrawMemory::Scratch, &mut path)
+                .ok()?;
+            draw(&path, EM / em)
+        });
         let letter = match drawn {
             None => None,
             Some(drawn) => {
@@ -351,23 +613,21 @@ impl Letters {
                 })
             }
         };
-        self.known.insert(key, letter);
+        self.known.insert((font, glyph), letter);
         Some(letter)
     }
 }
 
-fn stretch(width: u16) -> Stretch {
-    match width {
-        1 => Stretch::UltraCondensed,
-        2 => Stretch::ExtraCondensed,
-        3 => Stretch::Condensed,
-        4 => Stretch::SemiCondensed,
-        6 => Stretch::SemiExpanded,
-        7 => Stretch::Expanded,
-        8 => Stretch::ExtraExpanded,
-        9 => Stretch::UltraExpanded,
-        _ => Stretch::Normal,
-    }
+/// Lettre d'une police, et son origine pour un texte de taille 1.
+struct Glyph {
+    font: Rank,
+    id: u32,
+    at: [f32; 2],
+}
+
+/// Signe qui ne se dessine pas, et lie ceux qui l'entourent ou en change l'aspect.
+fn is_joint(sign: char) -> bool {
+    matches!(sign, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
 /// Le même texte sur une ligne, coupé s'il est très long.
@@ -391,9 +651,9 @@ struct Drawn {
 
 type Point = [f32; 2];
 
-/// Dessine un contour. `None` : il est vide.
-fn draw(commands: &[Command]) -> Option<Drawn> {
-    let edges = flatten(commands);
+/// Dessine un contour, agrandi `scale` fois. `None` : il est vide.
+fn draw(path: &[PathElement], scale: f32) -> Option<Drawn> {
+    let edges = flatten(path, scale);
     let points = || edges.iter().flatten();
     let (mut min, mut max) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
     for point in points() {
@@ -460,30 +720,26 @@ fn draw(commands: &[Command]) -> Option<Drawn> {
 }
 
 /// Contour en petits traits, vers la droite et vers le bas.
-fn flatten(commands: &[Command]) -> Vec<[Point; 2]> {
+fn flatten(path: &[PathElement], scale: f32) -> Vec<[Point; 2]> {
     let mut edges = Vec::new();
     let (mut start, mut last) = ([0.0; 2], [0.0; 2]);
     // Dans une police, la hauteur se compte vers le haut.
-    macro_rules! place {
-        ($p:expr) => {
-            [$p.x, -$p.y]
-        };
-    }
+    let place = |x: f32, y: f32| [x * scale, -y * scale];
     let mut line = |last: &mut Point, to: Point| {
         if *last != to {
             edges.push([*last, to]);
         }
         *last = to;
     };
-    for command in commands {
-        match command {
-            Command::MoveTo(to) => {
+    for step in path {
+        match *step {
+            PathElement::MoveTo { x, y } => {
                 line(&mut last, start);
-                (start, last) = (place!(to), place!(to));
+                (start, last) = (place(x, y), place(x, y));
             }
-            Command::LineTo(to) => line(&mut last, place!(to)),
-            Command::QuadTo(control, to) => {
-                let (from, control, to) = (last, place!(control), place!(to));
+            PathElement::LineTo { x, y } => line(&mut last, place(x, y)),
+            PathElement::QuadTo { cx0, cy0, x, y } => {
+                let (from, control, to) = (last, place(cx0, cy0), place(x, y));
                 for step in 1..=CURVE {
                     let t = step as f32 / CURVE as f32;
                     let at = |k: usize| {
@@ -496,8 +752,15 @@ fn flatten(commands: &[Command]) -> Vec<[Point; 2]> {
                     line(&mut last, [at(0), at(1)]);
                 }
             }
-            Command::CurveTo(first, second, to) => {
-                let points = [last, place!(first), place!(second), place!(to)];
+            PathElement::CurveTo {
+                cx0,
+                cy0,
+                cx1,
+                cy1,
+                x,
+                y,
+            } => {
+                let points = [last, place(cx0, cy0), place(cx1, cy1), place(x, y)];
                 for step in 1..=CURVE {
                     let t = step as f32 / CURVE as f32;
                     let s = 1.0 - t;
@@ -506,7 +769,7 @@ fn flatten(commands: &[Command]) -> Vec<[Point; 2]> {
                     line(&mut last, [at(0), at(1)]);
                 }
             }
-            Command::Close => line(&mut last, start),
+            PathElement::Close => line(&mut last, start),
         }
     }
     line(&mut last, start);
@@ -557,6 +820,8 @@ fn outer(edges: &[[Point; 2]]) -> Cow<'_, [[Point; 2]]> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     const REGULAR: Face = Face {
@@ -638,6 +903,71 @@ mod tests {
         assert_eq!(families[0].name, FAMILY);
         let weights: Vec<u16> = families[0].faces.iter().map(|face| face.weight).collect();
         assert_eq!(weights, [200, 300, 400, 500, 600, 700, 800]);
+        let names: HashSet<&str> = families.iter().map(|family| &*family.name).collect();
+        assert_eq!(names.len(), families.len(), "chaque nom une seule fois");
+    }
+
+    /// Origine de chaque lettre, de gauche à droite, et rang de sa police.
+    fn places(letters: &mut Letters, text: &str) -> Vec<(f32, Rank)> {
+        let (glyphs, width) = letters.shape(text, FAMILY, REGULAR);
+        let places: Vec<_> = glyphs
+            .iter()
+            .map(|glyph| (glyph.at[0], glyph.font))
+            .collect();
+        assert!(
+            places.iter().all(|(at, _)| (-0.1..=width).contains(at)),
+            "{text}"
+        );
+        places
+    }
+
+    #[test]
+    fn an_accent_stays_with_its_letter() {
+        let mut letters = Letters::new();
+        // Écrit en un signe ou en deux, le même « é ».
+        let [whole, apart] = ["été", "e\u{301}te\u{301}"].map(|t| places(&mut letters, t));
+        assert_eq!(whole, apart);
+        // « f » et « i » peuvent se lier, pas une lettre et une espace.
+        assert_eq!(places(&mut letters, "a b").len(), 3);
+    }
+
+    #[test]
+    fn hebrew_reads_from_right_to_left() {
+        let mut letters = Letters::new();
+        // Aucune police n'est livrée pour lui : il en faut une sur cet ordinateur.
+        let Some(other) = letters.rescue('ש', REGULAR) else {
+            return;
+        };
+        let main = letters.choose(FAMILY, REGULAR).unwrap();
+        assert_ne!(other, main);
+        // « Parc », puis « chalom » : le mot hébreu est à droite, sa première lettre tout au bout.
+        let text = "Parc שלום";
+        let (glyphs, width) = letters.shape(text, FAMILY, REGULAR);
+        let fonts: Vec<Rank> = glyphs.iter().map(|glyph| glyph.font).collect();
+        assert_eq!(fonts, [[main; 5].as_slice(), &[other; 4]].concat());
+        assert!(glyphs.is_sorted_by(|a, b| a.at[0] < b.at[0]));
+        let first = letters.shape("ש", FAMILY, REGULAR).0[0].id;
+        assert_eq!(glyphs.last().unwrap().id, first);
+        // Seul, un signe a la largeur qu'il a dans le mot, à l'espacement près.
+        let alone: f32 = text
+            .chars()
+            .map(|sign| letters.width(sign, FAMILY, REGULAR))
+            .sum();
+        assert!((alone - width).abs() < 0.2, "{alone} {width}");
+    }
+
+    #[test]
+    fn a_sign_no_font_has_is_still_drawn() {
+        let mut letters = Letters::new();
+        // Un signe réservé, qu'aucune police ne dessine : sa case vide, dans la police demandée.
+        let main = letters.choose(FAMILY, REGULAR).unwrap();
+        let (glyphs, width) = letters.shape("a\u{10fffd}b", FAMILY, REGULAR);
+        assert_eq!(glyphs.len(), 3);
+        assert!(width > 1.0 && glyphs[0].font == main && glyphs[2].font == main);
+        // On ne la cherche pas deux fois.
+        let known = letters.spare.len();
+        letters.shape("\u{10fffd}", FAMILY, REGULAR);
+        assert_eq!(letters.spare.len(), known);
     }
 
     #[test]

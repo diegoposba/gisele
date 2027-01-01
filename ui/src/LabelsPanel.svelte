@@ -98,7 +98,9 @@
 
   const written = (zoom: number) => zoom.toLocaleString(getLocale());
 
-  function families(): Group[] {
+  async function families(): Promise<Group[]> {
+    // Ouvert aussitôt après l'onglet, le menu attend la liste.
+    const fonts = await readFonts();
     const group = (own: boolean) => ({
       items: fonts
         .filter((font) => font.own === own)
@@ -193,7 +195,7 @@
   <fieldset disabled={!shown}>
     <section aria-label={m.labels_text()}>
       <h3>{m.labels_text()}</h3>
-      <MenuField label={m.labels_font()} read={families}>
+      <MenuField label={m.labels_font()} read={families} onerror={fail}>
         <span title={labels.font} style={font && fontCss(font)}>
           {missing ? m.labels_font_missing({ name: labels.font }) : labels.font}
         </span>
