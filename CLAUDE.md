@@ -2,7 +2,7 @@
 
 SIG de bureau open source, gratuit et pour Windows et macOS (Linux mis de côté pour le moment), sous licence MIT, avec Tauri 2 et un moteur cartographique natif en Rust et wgpu. 2D et 3D, interface FR et EN.
 
-**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. M1.1 à M1.4 (direction artistique) validés. M1.5 (coquille, choix du fond, fond OSM adouci) validé. Fonctions et organisation de l'interface décidées (D015, D016). M2.1 (ouvrir un GeoJSON) validé. M2.2 (menus, barre de raccourcis, clic droit) validé. M2.3 (projections, D018) validé. M2.4 (GeoPackage, D019) validé. M2.5 (Shapefile, systèmes sans code, D020) validé. M2.7 (performance, D021), avancé avant M2.6, validé. M2.6 (opacité et groupes de couches, D022) validé. M2.8 (symbologie simple, D023) validé. M2.9 (sélection et attributs au clic, D024) validé. Tout cela est fusionné dans `main`. M2.10 (table d'attributs, D025) validé et fusionné. M2.11 (projet, D026) validé et fusionné. M2.bis (petites corrections avant M3, D027) validé et fusionné. M3 (explorer et représenter) : découpage proposé dans `docs/M3.md`, rien de commencé.**
+**État : cadrage validé le 2026-12-21, y compris l'absence de GDAL. M0.1 (socle) validé, M0.2 (superposition wgpu et webview) validé sous Windows, macOS à essayer. M0.3 (fond de carte OSM) validé sous Windows. M0.4 (pilotage par l'interface) validé sous Windows. M0.5 (bascule 2D/3D) validé sous Windows. M0.6 (bilan) : 60 i/s et 34 ms de délai sous Windows, confirmés par Diego ; reste l'essai Mac. M1.1 à M1.4 (direction artistique) validés. M1.5 (coquille, choix du fond, fond OSM adouci) validé. Fonctions et organisation de l'interface décidées (D015, D016). M2.1 (ouvrir un GeoJSON) validé. M2.2 (menus, barre de raccourcis, clic droit) validé. M2.3 (projections, D018) validé. M2.4 (GeoPackage, D019) validé. M2.5 (Shapefile, systèmes sans code, D020) validé. M2.7 (performance, D021), avancé avant M2.6, validé. M2.6 (opacité et groupes de couches, D022) validé. M2.8 (symbologie simple, D023) validé. M2.9 (sélection et attributs au clic, D024) validé. Tout cela est fusionné dans `main`. M2.10 (table d'attributs, D025) validé et fusionné. M2.11 (projet, D026) validé et fusionné. M2.bis (petites corrections avant M3, D027) validé et fusionné. M3 (explorer et représenter, détail dans `docs/M3.md`) : M3.1 à M3.9 validés par Diego, dernière étape faite : les étiquettes (D039). Ensuite : M3.10, les flux WMTS et WMS.**
 
 ## Avec qui
 
@@ -29,7 +29,7 @@ Ne les lire que si la tâche le demande.
 - Svelte 5, TypeScript 6.0, Vite 8, Paraglide (i18n), aucune bibliothèque de composants
 - Formats : rusqlite, geojson, shapefile, flatgeobuf, geoparquet, geozero. Pas de GDAL
 - Analyse : geo, rstar. Projections : proj4rs, crs-definitions
-- Texte : cosmic-text et atlas SDF maison
+- Texte : fontique, harfrust et atlas SDF maison (D039)
 - Plus tard : tokio-postgres, DuckDB spatial
 
 ## Architecture en bref
