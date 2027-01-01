@@ -20,6 +20,10 @@ export type Face = {
 /** Par rapport à son point. `free` : là où il y a de la place. */
 export type Side = 'free' | 'right' | 'left' | 'above' | 'below' | 'over';
 
+/** Ce qui fait passer une étiquette avant une autre : les plus grandes valeurs d'un champ, ou les
+ *  plus petites. */
+export type Priority = { field: string; ascending: boolean };
+
 /** Mêmes champs que `Labels`, dans src-tauri/src/labels.rs. */
 export type Labels = Face & {
   shown: boolean;
@@ -34,6 +38,15 @@ export type Labels = Face & {
   side: Side;
   /** Pour les polygones : seulement si le texte y tient. */
   fits: boolean;
+  /** Pour les lignes : dessus (`over`), au-dessus ou en dessous. */
+  lineSide: Side;
+  /** Le texte suit la courbe de la ligne. */
+  curved: boolean;
+  repeated: boolean;
+  /** `null` : les plus grandes entités d'abord. */
+  priority: Priority | null;
+  /** Zooms auxquels il se montre. */
+  zooms: [number, number];
 };
 
 /** Mêmes champs que `Font`, dans src-tauri/src/labels.rs. */
@@ -51,6 +64,7 @@ export type Font = {
 /** Bornes des réglages, en pixels. Les mêmes que dans crates/gisele-core/src/labels.rs. */
 export const SIZE = [6, 72];
 export const HALO = [0, 5];
+export const ZOOM = [0, 20];
 
 const START: Omit<Labels, 'field'> = {
   shown: false,
@@ -64,6 +78,11 @@ const START: Omit<Labels, 'field'> = {
   haloWidth: 1.5,
   side: 'free',
   fits: false,
+  lineSide: 'over',
+  curved: true,
+  repeated: false,
+  priority: null,
+  zooms: [ZOOM[0], ZOOM[1]],
 };
 
 export function setLabels(id: number, labels: Labels) {
@@ -165,9 +184,15 @@ export function fontCss({ name, symbols, faces }: Font): string | undefined {
 }
 
 /** Ce que la couche a à nommer, selon ce qu'elle contient. */
-export function placementsFor(kind: Layer['kind']): { points: boolean; polygons: boolean } {
-  const mixed = kind === 'mixed';
-  return { points: mixed || kind === 'points', polygons: mixed || kind === 'polygons' };
+export function placementsFor(kind: Layer['kind']) {
+  const holds = (own: Layer['kind']) => kind === 'mixed' || kind === own;
+  return { points: holds('points'), lines: holds('lines'), polygons: holds('polygons') };
+}
+
+/** Qui passe d'abord, si aucun champ ne le dit. */
+export function usualOrder(kind: Layer['kind']): string {
+  if (kind === 'points') return m.labels_order_file();
+  return kind === 'lines' ? m.labels_order_longest() : m.labels_order_largest();
 }
 
 export function sides(): { side: Side; text: string }[] {
@@ -178,5 +203,13 @@ export function sides(): { side: Side; text: string }[] {
     { side: 'above', text: m.labels_side_above() },
     { side: 'below', text: m.labels_side_below() },
     { side: 'over', text: m.labels_side_over() },
+  ];
+}
+
+export function lineSides(): { side: Side; text: string }[] {
+  return [
+    { side: 'over', text: m.labels_side_on_line() },
+    { side: 'above', text: m.labels_side_above() },
+    { side: 'below', text: m.labels_side_below() },
   ];
 }

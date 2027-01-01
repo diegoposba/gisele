@@ -533,5 +533,19 @@
   "face_italic": "italic",
   "error_label_column": "“{file}”: this field no longer exists. The layer loses its labels.",
   "error_font": "The font “{file}” is not on this computer. Bricolage Grotesque replaces it.",
-  "labels_no_field": "This layer has no field."
+  "labels_no_field": "This layer has no field.",
+  "labels_side_on_line": "On the line",
+  "labels_curved": "Follow the curve",
+  "labels_repeated": "Repeat along the line",
+  "labels_visibility": "Display",
+  "labels_priority": "Priority",
+  "labels_order": "Order",
+  "labels_order_file": "File order",
+  "labels_order_longest": "Longest first",
+  "labels_order_largest": "Largest first",
+  "labels_order_down": "Highest values first",
+  "labels_order_up": "Lowest values first",
+  "labels_zoom_min": "Min. zoom",
+  "labels_zoom_max": "Max. zoom",
+  "error_priority_column": "“{file}”: this field no longer exists. Labels go back to their usual order."
 }

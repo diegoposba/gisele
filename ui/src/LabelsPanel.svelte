@@ -10,21 +10,27 @@
     firstLabels,
     fontCss,
     HALO,
+    lineSides,
     nearestFace,
     placementsFor,
     readFonts,
     setLabels,
     sides,
     SIZE,
+    usualOrder,
+    ZOOM,
     type Font,
     type Labels,
+    type Side,
   } from './labels';
   import { formatSize, type Layer } from './layers';
   import { readFields } from './legend';
   import MenuField from './MenuField.svelte';
   import type { Group } from './menus';
   import { m } from './paraglide/messages.js';
+  import { getLocale } from './paraglide/runtime.js';
   import RangeField from './RangeField.svelte';
+  import Segment from './Segment.svelte';
 
   let { layer }: { layer: Layer } = $props();
 
@@ -86,6 +92,37 @@
     return [{ items }];
   }
 
+  async function priorities(): Promise<Group[]> {
+    const { priority } = labels!;
+    const names = (await readFields(layer.id)).map(({ name }) => name);
+    return [
+      {
+        items: [
+          {
+            text: usualOrder(layer.kind),
+            checked: !priority,
+            run: () => set({ priority: null }),
+          },
+        ],
+      },
+      {
+        items: names.map((field) => ({
+          text: field,
+          checked: field === priority?.field,
+          run: () => set({ priority: { field, ascending: priority?.ascending ?? false } }),
+        })),
+      },
+    ].filter(({ items }) => items.length > 0);
+  }
+
+  /** L'un des deux zooms. L'autre le suit s'il le dépasse. */
+  function setZoom(rank: 0 | 1, zoom: number) {
+    const [from, to] = labels!.zooms;
+    set({ zooms: rank ? [Math.min(from, zoom), zoom] : [zoom, Math.max(to, zoom)] });
+  }
+
+  const written = (zoom: number) => zoom.toLocaleString(getLocale());
+
   function families(): Group[] {
     const group = (own: boolean) => ({
       items: fonts
@@ -127,17 +164,45 @@
   />
 {/snippet}
 
+{#snippet side(
+  label: string,
+  choices: { side: Side; text: string }[],
+  value: Side,
+  run: (side: Side) => void,
+)}
+  <MenuField
+    {label}
+    read={() => [
+      {
+        items: choices.map(({ side, text }) => ({
+          text,
+          checked: side === value,
+          run: () => run(side),
+        })),
+      },
+    ]}
+  >
+    <span>{choices.find(({ side }) => side === value)?.text}</span>
+  </MenuField>
+{/snippet}
+
+{#snippet option(text: string, checked: boolean, run: (checked: boolean) => void)}
+  <label>
+    <input type="checkbox" {checked} onchange={({ currentTarget }) => run(currentTarget.checked)} />
+    {text}
+  </label>
+{/snippet}
+
 <section class="first" aria-label={m.style_labels()}>
   <label>
     <input
-      disabled={!labels || layer.kind === 'lines'}
+      disabled={!labels}
       type="checkbox"
       checked={shown}
       onchange={({ currentTarget }) => set({ shown: currentTarget.checked })}
     />
     {m.labels_show()}
   </label>
-  {#if layer.kind === 'lines'}<p class="detail">{m.soon()}</p>{/if}
   {#if labels}
     <fieldset disabled={!shown}>
       <MenuField label={m.category_field()} read={fields} onerror={fail}>
@@ -187,37 +252,69 @@
         onvalue={(haloWidth) => set({ haloWidth })}
       />
     </section>
-    {#if placements.points || placements.polygons}
-      <section aria-label={m.labels_placement()}>
-        <h3>{m.labels_placement()}</h3>
-        {#if placements.points}
-          <MenuField
-            label={m.labels_side()}
-            read={() => [
-              {
-                items: sides().map(({ side, text }) => ({
-                  text,
-                  checked: side === labels!.side,
-                  run: () => set({ side }),
-                })),
-              },
+    <section aria-label={m.labels_placement()}>
+      <h3>{m.labels_placement()}</h3>
+      {#if placements.points}
+        {@render side(
+          layer.kind === 'mixed' ? m.layer_points() : m.labels_side(),
+          sides(),
+          labels.side,
+          (side) => set({ side }),
+        )}
+      {/if}
+      {#if placements.lines}
+        {@render side(
+          layer.kind === 'mixed' ? m.layer_lines() : m.labels_side(),
+          lineSides(),
+          labels.lineSide,
+          (lineSide) => set({ lineSide }),
+        )}
+        {@render option(m.labels_curved(), labels.curved, (curved) => set({ curved }))}
+        {@render option(m.labels_repeated(), labels.repeated, (repeated) => set({ repeated }))}
+      {/if}
+      {#if placements.polygons}
+        {@render option(m.labels_fits(), labels.fits, (fits) => set({ fits }))}
+      {/if}
+    </section>
+    <section aria-label={m.labels_visibility()}>
+      <h3>{m.labels_visibility()}</h3>
+      <MenuField label={m.labels_priority()} read={priorities} onerror={fail}>
+        <span title={labels.priority?.field}>
+          {labels.priority?.field ?? usualOrder(layer.kind)}
+        </span>
+      </MenuField>
+      {#if labels.priority}
+        {const priority = $derived(labels.priority)}
+        {#if shown && layer.lettering?.ordered === false}
+          <p class="error">{m.category_lost()}</p>
+        {/if}
+        <div class="row">
+          <span class="name">{m.labels_order()}</span>
+          <Segment
+            compact
+            label={m.labels_order()}
+            options={[
+              { value: 'down', text: m.labels_order_down(), icon: 'trier-decroissant' },
+              { value: 'up', text: m.labels_order_up(), icon: 'trier-croissant' },
             ]}
-          >
-            <span>{sides().find(({ side }) => side === labels!.side)?.text}</span>
-          </MenuField>
-        {/if}
-        {#if placements.polygons}
-          <label>
-            <input
-              type="checkbox"
-              checked={labels.fits}
-              onchange={({ currentTarget }) => set({ fits: currentTarget.checked })}
-            />
-            {m.labels_fits()}
-          </label>
-        {/if}
-      </section>
-    {/if}
+            value={priority.ascending ? 'up' : 'down'}
+            onchoose={(way) => set({ priority: { ...priority, ascending: way === 'up' } })}
+          />
+        </div>
+      {/if}
+      {#each [m.labels_zoom_min(), m.labels_zoom_max()] as label, rank (rank)}
+        {const zoom = $derived(labels.zooms[rank])}
+        <RangeField
+          {label}
+          value={zoom}
+          min={ZOOM[0]}
+          max={ZOOM[1]}
+          step={0.5}
+          text={written(zoom)}
+          onvalue={(zoom) => setZoom(rank as 0 | 1, zoom)}
+        />
+      {/each}
+    </section>
   </fieldset>
 {/if}
 
@@ -278,6 +375,17 @@
     gap: 8px;
     font: 400 var(--texte-legende) var(--police-texte);
     cursor: pointer;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font: 400 var(--texte-legende) var(--police-texte);
+  }
+
+  .name {
+    width: var(--nom-largeur);
   }
 
   .error {
