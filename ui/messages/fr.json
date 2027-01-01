@@ -538,14 +538,6 @@
   "labels_curved": "Suivre la courbe",
   "labels_repeated": "Répéter le long de la ligne",
   "labels_visibility": "Affichage",
-  "labels_priority": "Priorité",
-  "labels_order": "Ordre",
-  "labels_order_file": "Ordre du fichier",
-  "labels_order_longest": "Les plus longues d’abord",
-  "labels_order_largest": "Les plus grands d’abord",
-  "labels_order_down": "Plus grandes valeurs d’abord",
-  "labels_order_up": "Plus petites valeurs d’abord",
   "labels_zoom_min": "Zoom min.",
-  "labels_zoom_max": "Zoom max.",
-  "error_priority_column": "« {file} » : ce champ n’existe plus. Les étiquettes reprennent leur ordre habituel."
+  "labels_zoom_max": "Zoom max."
 }

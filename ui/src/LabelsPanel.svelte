@@ -17,7 +17,6 @@
     setLabels,
     sides,
     SIZE,
-    usualOrder,
     ZOOM,
     type Font,
     type Labels,
@@ -30,7 +29,6 @@
   import { m } from './paraglide/messages.js';
   import { getLocale } from './paraglide/runtime.js';
   import RangeField from './RangeField.svelte';
-  import Segment from './Segment.svelte';
 
   let { layer }: { layer: Layer } = $props();
 
@@ -90,29 +88,6 @@
       },
     }));
     return [{ items }];
-  }
-
-  async function priorities(): Promise<Group[]> {
-    const { priority } = labels!;
-    const names = (await readFields(layer.id)).map(({ name }) => name);
-    return [
-      {
-        items: [
-          {
-            text: usualOrder(layer.kind),
-            checked: !priority,
-            run: () => set({ priority: null }),
-          },
-        ],
-      },
-      {
-        items: names.map((field) => ({
-          text: field,
-          checked: field === priority?.field,
-          run: () => set({ priority: { field, ascending: priority?.ascending ?? false } }),
-        })),
-      },
-    ].filter(({ items }) => items.length > 0);
   }
 
   /** L'un des deux zooms. L'autre le suit s'il le dépasse. */
@@ -278,30 +253,6 @@
     </section>
     <section aria-label={m.labels_visibility()}>
       <h3>{m.labels_visibility()}</h3>
-      <MenuField label={m.labels_priority()} read={priorities} onerror={fail}>
-        <span title={labels.priority?.field}>
-          {labels.priority?.field ?? usualOrder(layer.kind)}
-        </span>
-      </MenuField>
-      {#if labels.priority}
-        {const priority = $derived(labels.priority)}
-        {#if shown && layer.lettering?.ordered === false}
-          <p class="error">{m.category_lost()}</p>
-        {/if}
-        <div class="row">
-          <span class="name">{m.labels_order()}</span>
-          <Segment
-            compact
-            label={m.labels_order()}
-            options={[
-              { value: 'down', text: m.labels_order_down(), icon: 'trier-decroissant' },
-              { value: 'up', text: m.labels_order_up(), icon: 'trier-croissant' },
-            ]}
-            value={priority.ascending ? 'up' : 'down'}
-            onchoose={(way) => set({ priority: { ...priority, ascending: way === 'up' } })}
-          />
-        </div>
-      {/if}
       {#each [m.labels_zoom_min(), m.labels_zoom_max()] as label, rank (rank)}
         {const zoom = $derived(labels.zooms[rank])}
         <RangeField
@@ -375,17 +326,6 @@
     gap: 8px;
     font: 400 var(--texte-legende) var(--police-texte);
     cursor: pointer;
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font: 400 var(--texte-legende) var(--police-texte);
-  }
-
-  .name {
-    width: var(--nom-largeur);
   }
 
   .error {

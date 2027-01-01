@@ -513,10 +513,10 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - D'un bout à l'autre du monde, la surface des hexagones varie du simple au double.
   - En Lambert 93, une couche mondiale se déforme loin de la France, comme toute autre couche.
 
-## D039. Étiquettes : le texte d'un champ sur la carte (points et polygones validés par Diego ; lignes, priorité et zooms à valider, 2027-01-01)
+## D039. Étiquettes : le texte d'un champ sur la carte (validé par Diego, 2027-01-02)
 - **Contexte** : écrire un champ sur la carte, quelle que soit la représentation. Diego a choisi l'onglet à part, l'aspect de départ, et la place du texte : là où il y a de la place autour d'un point, et le droit de dépasser d'un polygone.
 - **Bibliothèque** : `cosmic-text` 0.19, écrite en Rust, MIT ou Apache-2.0. Elle met le texte en forme, accents et écritures non latines compris, et cherche les polices de l'ordinateur. Le dessin et le placement sont ceux de Gisèle.
-  - Elle amène `ttf-parser`, que son auteur ne maintient plus (RUSTSEC-2026-0192). Ce n'est pas une faille, et ce code n'a rien d'`unsafe`, mais `cargo deny` le refuse : à trancher avec Diego avant la demande de fusion.
+  - Elle amène `ttf-parser`, que son auteur ne maintient plus (RUSTSEC-2026-0192). Ce n'est pas une faille, et ce code n'a rien d'`unsafe`, mais `cargo deny` le refuse : à trancher avec Diego avant la demande de fusion. Il vient de `fontdb` 0.23 ; `fontdb` 0.24 s'en passe, et la version suivante de `cosmic-text`, pas encore publiée le 2 janvier 2027, l'utilise déjà.
 - **Polices** : Bricolage Grotesque en sept graisses, Young Serif et B612 Mono sont livrées avec Gisèle (licence OFL). Celles de l'ordinateur suivent dans la liste. Un projet ne retient que le nom : si la police manque, Bricolage la remplace, un message le dit une fois, et le choix d'origine reste dans le projet.
   - La liste écrit chaque nom avec sa police. Seules les lignes visibles sont dessinées : avec 270 polices, elle s'ouvre en 0,15 s la première fois, puis en 0,03 s, au lieu de bloquer 0,8 s.
   - Windows ne range pas toujours une police sous le même nom de famille que nous : la page la cherche alors par son nom PostScript. Quelques-unes, comme Sitka, restent écrites dans la police de l'interface ; elles s'affichent bien sur la carte.
@@ -524,7 +524,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une police variable fait ses lettres avec des formes qui se recouvrent. Leurs bords cachés ne comptent pas pour la distance, mais comptent pour savoir où est l'intérieur : les oublier mettait un trait en travers de certains « a ».
   - Un texte sombre est épaissi de 0,12 px, sans quoi il paraît plus maigre qu'un texte clair.
 - **Placement** (`naming.rs`) : les noms sont choisis à part, dix fois par seconde au plus ; entre-temps ils suivent la carte à chaque image.
-  - La couche du dessus passe d'abord. Dans une couche, les plus grands polygones, les plus longues lignes, puis l'ordre du fichier pour les points ; ou un champ choisi, dans le même ordre que la table. Il peut contenir du texte : l'importance d'une route est souvent un chiffre écrit comme un texte. Sans valeur, une entité passe en dernier.
+  - La couche du dessus passe d'abord. Dans une couche, les plus grands polygones, les plus longues lignes, puis l'ordre du fichier pour les points. Un champ de priorité a été essayé, puis retiré par Diego : peu utile, et trop long à expliquer.
   - Un texte ne recouvre jamais un autre texte, et évite les points nommés quand il le peut. Il garde son côté tant qu'il le peut, et ceux qui se lisent déjà passent avant les nouveaux quand on se déplace : rien ne clignote. Un nom paraît ou disparaît en 150 ms.
   - La zone étudiée dépasse l'écran de 160 px : un nom est déjà là quand son lieu entre dans l'image.
 - **Lignes** (`strands.rs`, `along.rs`) :

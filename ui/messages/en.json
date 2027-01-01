@@ -538,14 +538,6 @@
   "labels_curved": "Follow the curve",
   "labels_repeated": "Repeat along the line",
   "labels_visibility": "Display",
-  "labels_priority": "Priority",
-  "labels_order": "Order",
-  "labels_order_file": "File order",
-  "labels_order_longest": "Longest first",
-  "labels_order_largest": "Largest first",
-  "labels_order_down": "Highest values first",
-  "labels_order_up": "Lowest values first",
   "labels_zoom_min": "Min. zoom",
-  "labels_zoom_max": "Max. zoom",
-  "error_priority_column": "“{file}”: this field no longer exists. Labels go back to their usual order."
+  "labels_zoom_max": "Max. zoom"
 }

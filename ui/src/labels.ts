@@ -20,10 +20,6 @@ export type Face = {
 /** Par rapport à son point. `free` : là où il y a de la place. */
 export type Side = 'free' | 'right' | 'left' | 'above' | 'below' | 'over';
 
-/** Ce qui fait passer une étiquette avant une autre : les plus grandes valeurs d'un champ, ou les
- *  plus petites. */
-export type Priority = { field: string; ascending: boolean };
-
 /** Mêmes champs que `Labels`, dans src-tauri/src/labels.rs. */
 export type Labels = Face & {
   shown: boolean;
@@ -43,8 +39,6 @@ export type Labels = Face & {
   /** Le texte suit la courbe de la ligne. */
   curved: boolean;
   repeated: boolean;
-  /** `null` : les plus grandes entités d'abord. */
-  priority: Priority | null;
   /** Zooms auxquels il se montre. */
   zooms: [number, number];
 };
@@ -81,7 +75,6 @@ const START: Omit<Labels, 'field'> = {
   lineSide: 'over',
   curved: true,
   repeated: false,
-  priority: null,
   zooms: [ZOOM[0], ZOOM[1]],
 };
 
@@ -187,12 +180,6 @@ export function fontCss({ name, symbols, faces }: Font): string | undefined {
 export function placementsFor(kind: Layer['kind']) {
   const holds = (own: Layer['kind']) => kind === 'mixed' || kind === own;
   return { points: holds('points'), lines: holds('lines'), polygons: holds('polygons') };
-}
-
-/** Qui passe d'abord, si aucun champ ne le dit. */
-export function usualOrder(kind: Layer['kind']): string {
-  if (kind === 'points') return m.labels_order_file();
-  return kind === 'lines' ? m.labels_order_longest() : m.labels_order_largest();
 }
 
 export function sides(): { side: Side; text: string }[] {

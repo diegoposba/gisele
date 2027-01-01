@@ -1,6 +1,5 @@
 //! Étiquettes : leur aspect, et les lieux où les poser.
 
-use std::cmp::Reverse;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
@@ -153,16 +152,13 @@ pub struct Choice<'a> {
     pub kept: Option<&'a [u32]>,
     /// Rang du texte d'une entité, le même pour deux textes pareils. `None` : elle n'en a pas.
     pub text: &'a dyn Fn(u32) -> Option<u32>,
-    /// Son importance : les plus petits nombres passent d'abord.
-    pub order: &'a dyn Fn(u32) -> u32,
 }
 
 impl Choice<'_> {
-    /// Toute la couche, sans ordre particulier, chaque entité avec son propre texte.
+    /// Toute la couche, chaque entité avec son propre texte.
     pub const ALL: Choice<'static> = Choice {
         kept: None,
         text: &|owner| Some(owner),
-        order: &|_| 0,
     };
 }
 
@@ -174,7 +170,7 @@ impl Anchors {
         choice: &Choice,
         placer: &Placer,
     ) -> Self {
-        let Choice { kept, text, order } = *choice;
+        let Choice { kept, text } = *choice;
         let seen = |rank: u32| {
             let seat = (*seats.get(rank as usize)?)?;
             text(rank).map(|_| (rank, seat))
@@ -215,7 +211,7 @@ impl Anchors {
         list.extend(lines);
         // Les plus grands polygones et les plus longues lignes d'abord ; les points gardent l'ordre
         // du fichier.
-        list.sort_by_cached_key(|anchor| (order(anchor.owner), Reverse(anchor.size.to_bits())));
+        list.sort_by(|a, b| b.size.total_cmp(&a.size));
         Self {
             projection,
             list,
@@ -228,7 +224,7 @@ impl Anchors {
 fn lines(
     data: &VectorData,
     seats: &[Option<Seat>],
-    Choice { kept, text, order }: &Choice,
+    Choice { kept, text }: &Choice,
     placer: &Placer,
 ) -> (Strands, Vec<Anchor>) {
     let owner = |line: usize| data.owner(Shape::Lines, line).map(|owner| owner as u32);
@@ -255,8 +251,8 @@ fn lines(
             let owners = strands.lines(rank).filter_map(|line| owner(line as usize));
             Some(Anchor {
                 at: middle,
-                // La plus importante de celles qu'elle réunit.
-                owner: owners.min_by_key(|owner| (order(*owner), *owner))?,
+                // La première de celles qu'elle réunit.
+                owner: owners.min()?,
                 size: length as f32,
                 strand: Some(rank),
             })
@@ -350,17 +346,9 @@ mod tests {
         let choice = Choice {
             kept: Some(&[0, 1]),
             text: &|rank| (rank != 1).then_some(rank),
-            ..Choice::ALL
         };
         let kept = Anchors::new(&data, &seats, &choice, &placer);
         assert_eq!(owners(&kept), [0]);
-        // Un ordre choisi passe avant la taille.
-        let choice = Choice {
-            order: &|rank| u32::from(rank == 1),
-            ..Choice::ALL
-        };
-        let ordered = Anchors::new(&data, &seats, &choice, &placer);
-        assert_eq!(owners(&ordered), [2, 0, 1]);
     }
 
     #[test]
@@ -374,7 +362,6 @@ mod tests {
         let seats = seats(&data, Crs::WGS_84);
         let same = Choice {
             text: &|_| Some(0),
-            order: &|rank| 3 - rank,
             ..Choice::ALL
         };
         let found = |choice: &Choice| {
@@ -386,7 +373,7 @@ mod tests {
         };
         // La plus longue d'abord.
         assert_eq!(found(&Choice::ALL), [(1, 1), (2, 1), (0, 1)]);
-        assert_eq!(found(&same), [(2, 2), (1, 1)]);
+        assert_eq!(found(&same), [(1, 1), (0, 2)]);
         let kept = Choice {
             kept: Some(&[0, 1]),
             ..same

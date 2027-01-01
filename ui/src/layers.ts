@@ -70,9 +70,8 @@ export type Layer = {
   gathered: Gathered | null;
   /** Gardées même quand elles sont cachées. */
   labels: Labels | null;
-  /** Texte de ses étiquettes. `null` : il se lit. `found` est faux si le champ n'existe plus, et
-   *  `ordered` si c'est celui de la priorité. */
-  lettering: { found: boolean; ordered: boolean } | null;
+  /** Texte de ses étiquettes. `null` : il se lit. `found` est faux si le champ n'existe plus. */
+  lettering: { found: boolean } | null;
   /** Sa légende est dépliée. */
   open: boolean;
   /** Entités que gardent ses filtres et sa requête. `turn` change à chaque nouveau choix. `null` : toutes. */
@@ -301,7 +300,6 @@ export function describeError({ file, code }: FileError): string {
     category_column: m.error_category_column,
     query_lost: m.error_query_lost,
     label_column: m.error_label_column,
-    priority_column: m.error_priority_column,
     font: m.error_font,
     join_column: m.error_join_column,
     coordinates: m.error_coordinates,
