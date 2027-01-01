@@ -54,6 +54,12 @@ all = { level = "warn", priority = -1 }
 strip = true
 lto = "thin"
 
+# De quoi situer une erreur dans notre code, sans plus : le reste remplit le disque.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
+
 # En développement, les calculs restent optimisés : sept fois plus rapide sur une grosse couche.
 [profile.dev.package.gisele-core]
 opt-level = 3

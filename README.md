@@ -15,6 +15,8 @@ pnpm install
 pnpm tauri dev
 ```
 
+Compiler laisse plusieurs gigaoctets dans `target`. `pnpm tauri dev` y fait le ménage de lui-même au-delà de 12 Go ; `pnpm clean` l'efface tout de suite, et la compilation suivante est plus longue. Ne pas lancer `cargo clean` sans option : il viderait aussi `target/essais`.
+
 ## Licence
 
 [MIT](LICENSE)
