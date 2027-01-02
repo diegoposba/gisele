@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::TileSource;
+
 /// Durée de cache quand le serveur n'en indique pas : 7 jours, comme le demande OpenStreetMap.
 const DEFAULT_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -12,6 +14,8 @@ pub struct Response {
     pub etag: Option<String>,
     /// Durée pendant laquelle la tuile peut être réutilisée sans redemander.
     pub max_age: Duration,
+    /// Le serveur permet de la garder.
+    pub kept: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +31,11 @@ pub trait Fetch: Send + Sync {
     fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Response, FetchError>;
 }
 
+#[derive(Clone)]
 pub struct HttpFetcher {
     client: reqwest::blocking::Client,
+    referer: Option<String>,
+    login: Option<(String, String)>,
 }
 
 impl HttpFetcher {
@@ -40,7 +47,20 @@ impl HttpFetcher {
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|_| FetchError::Network)?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            referer: None,
+            login: None,
+        })
+    }
+
+    /// Le même, avec ce qu'un service demande à chaque fois.
+    pub fn to(&self, source: &TileSource) -> Self {
+        Self {
+            client: self.client.clone(),
+            referer: source.referer.clone(),
+            login: source.login.clone(),
+        }
     }
 }
 
@@ -50,13 +70,21 @@ impl Fetch for HttpFetcher {
         if let Some(etag) = etag {
             request = request.header("If-None-Match", etag);
         }
+        if let Some(referer) = &self.referer {
+            request = request.header("Referer", referer);
+        }
+        if let Some((name, password)) = &self.login {
+            request = request.basic_auth(name, Some(password));
+        }
         let response = request.send().map_err(|_| FetchError::Network)?;
         let header = |name: &str| {
             let value = response.headers().get(name)?;
             value.to_str().ok().map(str::to_owned)
         };
         let etag = header("etag");
-        let max_age = max_age(header("cache-control").as_deref(), header("age").as_deref());
+        let control = header("cache-control");
+        let kept = !control.as_deref().is_some_and(|c| c.contains("no-store"));
+        let max_age = max_age(control.as_deref(), header("age").as_deref());
         let status = response.status().as_u16();
         let body = match status {
             200 => Some(response.bytes().map_err(|_| FetchError::Network)?.to_vec()),
@@ -67,6 +95,7 @@ impl Fetch for HttpFetcher {
             body,
             etag,
             max_age,
+            kept,
         })
     }
 }
