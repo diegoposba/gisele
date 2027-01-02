@@ -13,10 +13,12 @@ import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
 import type { Points } from './points';
 import type { Size, Sizing } from './size';
+import { describeTrouble, hostOf, services, type Service } from './services.svelte';
 import type { LayerStyle } from './style';
 
-/** Où en est la lecture de son fichier : introuvable (`missing`) ou illisible, elle garde sa place. */
-export type LayerState = 'loading' | 'ready' | 'missing' | 'unreadable';
+/** Où en est la lecture de son fichier : introuvable (`missing`) ou illisible, elle garde sa place.
+ *  `locked` : images d'un service dont la clé manque. */
+export type LayerState = 'loading' | 'ready' | 'missing' | 'unreadable' | 'locked';
 
 /** Mêmes champs que `LayerInfo`, dans src-tauri/src/layers.rs. */
 export type Layer = {
@@ -26,8 +28,10 @@ export type Layer = {
   /** D'où elle vient. `points` : colonnes qui la placent, si c'est un tableau mis sur la carte. */
   source: { file: string; folder: string; points: Points | null };
   style: LayerStyle;
-  /** `null` : un tableau, sans géométrie. */
+  /** `null` : un tableau, sans géométrie, ou des images. */
   kind: 'points' | 'lines' | 'polygons' | 'mixed' | null;
+  /** Service dont elle montre les images. Elle n'a alors ni entités, ni table. */
+  images: Service | null;
   features: number;
   visible: boolean;
   /** En pour cent. */
@@ -233,13 +237,13 @@ export function isJoined({ id }: Layer, layers: Layer[]): boolean {
 }
 
 /** Un tableau n'a rien sur la carte : ni aspect, ni système de coordonnées. */
-export function isTable({ kind }: Layer): boolean {
-  return kind === null;
+export function isTable({ kind, images }: Layer): boolean {
+  return kind === null && !images;
 }
 
 /** On peut cadrer la carte dessus. */
 export function isPlaced(layer: Layer): boolean {
-  return !isTable(layer) && !layer.offMap;
+  return layer.kind !== null && !layer.offMap;
 }
 
 /** Un filtre ou une requête choisit ses entités. */
@@ -257,6 +261,7 @@ export function describeState(state: Exclude<LayerState, 'ready'>): string {
     loading: m.layer_loading,
     missing: m.layer_missing,
     unreadable: m.layer_unreadable,
+    locked: m.service_short_key,
   };
   return states[state]();
 }
@@ -266,7 +271,13 @@ export function formatFeatures(count: number): string {
 }
 
 export function describeLayer(layer: Layer): string {
-  const { kind, visible, offMap, state } = layer;
+  const { kind, images, visible, offMap, state } = layer;
+  if (images) {
+    const trouble = visible ? services.trouble(layer.id) : undefined;
+    const hidden = visible ? '' : `${m.layer_hidden()}. `;
+    if (state !== 'ready') return hidden + describeState(state);
+    return trouble ? describeTrouble(trouble) : `${hidden}${m.layer_images()}, ${hostOf(images)}`;
+  }
   if (kind === null) {
     return state === 'ready' ? `${m.table_kind()}, ${describeCount(layer)}` : describeState(state);
   }
@@ -274,6 +285,12 @@ export function describeLayer(layer: Layer): string {
   if (state !== 'ready') return hidden + describeState(state);
   const off = visible && offMap ? `${m.layer_off_map()}. ` : '';
   return `${hidden}${off}${KINDS[kind]()}, ${describeCount(layer)}`;
+}
+
+/** Ce que dit [`describeLayer`] demande l'attention. */
+export function isTroubled(layer: Layer): boolean {
+  const trouble = layer.visible && services.trouble(layer.id);
+  return isLost(layer) || layer.state === 'locked' || Boolean(trouble);
 }
 
 /** Un tableau relié tient sur une ligne : « 327 lignes » suffit. */

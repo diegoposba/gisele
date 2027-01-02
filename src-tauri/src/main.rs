@@ -98,6 +98,8 @@ fn show_basemap(basemap: Basemap, app: AppHandle, layers: tauri::State<'_, Layer
 enum Which {
     /// Photos aériennes du monde.
     World,
+    /// Celui que l'utilisateur a choisi pour le fond de carte.
+    Basemap,
     Connection(u32),
     /// Celui d'une couche d'images.
     Layer(u32),
@@ -107,6 +109,10 @@ impl Which {
     fn find(&self, app: &AppHandle) -> Result<Named, &'static str> {
         let found = match self {
             Self::World => Some(services::world()),
+            Self::Basemap => match app.state::<Layers>().list().basemap {
+                Some(Basemap::Service(own)) => Some(own),
+                _ => None,
+            },
             Self::Connection(id) => app.state::<Services>().get(*id),
             Self::Layer(id) => app.state::<Layers>().layer(*id).and_then(|layer| {
                 Some(Named {
@@ -190,10 +196,11 @@ fn service_preview(which: Which, app: AppHandle) -> Result<Response, &'static st
     Ok(Response::new(image))
 }
 
-/// Ajoute les images d'un service à la carte.
+/// Ajoute les images d'un service à la carte. `name` : nom de la couche, si ce n'est pas le sien.
 #[tauri::command]
-fn add_images(which: Which, app: AppHandle) -> Result<(), &'static str> {
-    let own = which.find(&app)?;
+fn add_images(which: Which, name: Option<String>, app: AppHandle) -> Result<(), &'static str> {
+    let mut own = which.find(&app)?;
+    own.name = name.unwrap_or(own.name);
     app.state::<Layers>().add_images(&app, own);
     Ok(())
 }

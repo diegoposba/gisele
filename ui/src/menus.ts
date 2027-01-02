@@ -34,6 +34,7 @@ import {
   project,
   saveProject,
 } from './project.svelte';
+import { showService, type Named } from './services.svelte';
 
 export type Item = {
   text: string;
@@ -90,6 +91,8 @@ export type Context = {
   wrap: (layer: Layer) => void;
   openStyle: (layer: Layer) => void;
   openTable: (layer: Layer) => void;
+  /** Flux. `locked` : pour saisir la clé de celui-ci. */
+  openServices: (locked?: Named) => void;
   chooseMapCrs: () => void;
   chooseLayerCrs: (layer: Layer) => void;
   /** Réglages d'un tableau CSV. */
@@ -181,14 +184,20 @@ export function mainMenus(context: Context): MenuContent[] {
       id: 'layer',
       title: m.menu_layer(),
       groups: [
-        { items: [{ text: m.layer_import(), run: chooseLayers }, later(m.layer_export())] },
+        {
+          items: [
+            { text: m.layer_import(), run: chooseLayers },
+            { text: m.services_menu(), run: () => context.openServices() },
+            later(m.layer_export()),
+          ],
+        },
         { items: [{ text: m.layer_duplicate_one(), run: onLayer(selected, context.duplicate) }] },
         {
           items: [
             {
               text: m.layer_crs_menu(),
               run: onLayer(
-                selected?.state === 'ready' && !isTable(selected) ? selected : undefined,
+                selected?.state === 'ready' && selected.kind ? selected : undefined,
                 context.chooseLayerCrs,
               ),
             },
@@ -289,7 +298,8 @@ export function layerChoices(
       current = top.group;
     }
     for (const layer of [top, ...tablesOf(top, layers)]) {
-      if (met.has(layer.id)) continue;
+      // Des images n'ont ni table, ni champs.
+      if (layer.images || met.has(layer.id)) continue;
       met.add(layer.id);
       choices[choices.length - 1].items.push({
         text: layer.name,
@@ -306,7 +316,8 @@ export function layerChoices(
 function joining(layer: Layer, { layers, groups, chooseJoin }: Context): Item {
   const flat = isTable(layer);
   const pair = (other: Layer) => (flat ? ([other, layer] as const) : ([layer, other] as const));
-  const partners = layers.filter((other) => other.state === 'ready' && isTable(other) !== flat);
+  const suits = (other: Layer) => !other.images && isTable(other) !== flat;
+  const partners = layers.filter((other) => other.state === 'ready' && suits(other));
   const areJoined = (other: Layer) => {
     const [to, from] = pair(other);
     return to.joins.some(({ table }) => table === from.id);
@@ -346,25 +357,45 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     text: layer.source.points ? m.points_menu() : m.points_place(),
     run: ready || state === 'unreadable' ? () => context.choosePoints(layer) : undefined,
   };
-  const about: Group[] = isTable(layer)
-    ? [{ items: [...table, points, joining(layer, context), settings] }]
-    : [
+  const about: Group[] = layer.images
+    ? [
         {
           items: [
-            { text: m.layer_zoom(), run: layer.offMap ? undefined : () => showLayers([layer.id]) },
+            ...(state === 'locked'
+              ? [
+                  {
+                    text: m.layer_unlock(),
+                    run: () => context.openServices({ ...layer.images!, name: layer.name }),
+                  },
+                ]
+              : []),
             visibility(layer),
+            { text: m.services_as_basemap(), run: () => void showService({ layer: id }) },
           ],
         },
-        {
-          items: [
-            { text: m.layer_style(), run: () => openStyle(layer) },
-            ...table,
-            joining(layer, context),
-            { text: m.layer_crs(), run: ready ? () => chooseLayerCrs(layer) : undefined },
-          ],
-        },
-        ...(layer.source.points ? [{ items: [points, settings] }] : []),
-      ];
+      ]
+    : isTable(layer)
+      ? [{ items: [...table, points, joining(layer, context), settings] }]
+      : [
+          {
+            items: [
+              {
+                text: m.layer_zoom(),
+                run: layer.offMap ? undefined : () => showLayers([layer.id]),
+              },
+              visibility(layer),
+            ],
+          },
+          {
+            items: [
+              { text: m.layer_style(), run: () => openStyle(layer) },
+              ...table,
+              joining(layer, context),
+              { text: m.layer_crs(), run: ready ? () => chooseLayerCrs(layer) : undefined },
+            ],
+          },
+          ...(layer.source.points ? [{ items: [points, settings] }] : []),
+        ];
   return [
     ...(isLost(layer) ? [{ items: [locate] }] : []),
     ...about,
@@ -391,7 +422,10 @@ export function shortcuts(context: Context): Shortcut[] {
   });
   return [
     { text: m.project_save(), icon: 'projet-enregistrer', run: () => void saveProject() },
-    { text: m.layers_add(), icon: 'couche-ajouter', run: chooseLayers },
+    choice(m.menu_layer(), 'couches', [
+      { text: m.layers_add(), icon: 'couche-ajouter', run: chooseLayers },
+      { text: m.services_title(), icon: 'flux', run: () => context.openServices() },
+    ]),
     // Seul outil de souris pour l'instant : il est toujours actif.
     { text: m.tool_navigate(), icon: 'main', checked: true, run: () => {} },
     choice(m.tool_select(), 'selectionner', [

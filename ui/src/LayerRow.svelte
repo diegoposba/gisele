@@ -2,12 +2,13 @@
   import type { Snippet } from 'svelte';
   import EyeButton from './EyeButton.svelte';
   import { addsToSelection } from './keys';
-  import { describeLayer, isLost, isTable, type Layer, type LayerGroup } from './layers';
+  import { describeLayer, isTable, isTroubled, type Layer, type LayerGroup } from './layers';
   import { paintOf, shownLegend } from './legend';
   import Legend from './Legend.svelte';
   import NameField from './NameField.svelte';
   import OpacityField from './OpacityField.svelte';
   import { m } from './paraglide/messages.js';
+  import ServiceImage from './ServiceImage.svelte';
 
   type Props = {
     layer: Layer;
@@ -62,17 +63,21 @@
 </script>
 
 <li
-  class={{ selected, held, inside: group, concealed, lost: isLost(layer) }}
+  class={{ selected, held, inside: group, concealed, lost: isTroubled(layer) }}
   style:transform={shift ? `translateY(${shift}px)` : undefined}
   oncontextmenu={contextmenu}
 >
   <button
-    class={['stratum', layer.kind ?? 'table', { bands: legend }]}
+    class={['stratum', layer.images ? 'images' : (layer.kind ?? 'table'), { bands: legend }]}
     style:--layer={paintOf(layer)}
     aria-label={flat ? m.table_open({ name: layer.name }) : m.style_open({ name: layer.name })}
     title={flat ? m.tool_table() : m.layer_style()}
     onclick={(event) => (addsToSelection(event) ? onselect(true) : onstyle())}
-  ></button>
+  >
+    {#if layer.images && layer.state === 'ready'}
+      <ServiceImage which={{ layer: layer.id }} address={layer.images.address} small />
+    {/if}
+  </button>
   {#if renaming}
     <div class="content">
       <NameField name={layer.name} label={m.layer_name_label()} {onrenamed} />
@@ -207,8 +212,14 @@
   }
 
   /* Vide : un tableau n'est pas sur la carte. */
-  .table {
+  .table,
+  .images {
     background: none;
+  }
+
+  .images > :global(.frame) {
+    position: absolute;
+    inset: 0;
   }
 
   /* En face du nom, même quand la rangée s'allonge. */

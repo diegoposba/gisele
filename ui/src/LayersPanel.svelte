@@ -1,14 +1,15 @@
 <script lang="ts">
   import BasemapPicker from './BasemapPicker.svelte';
-  import type { BasemapId } from './basemaps';
+  import type { Basemap } from './basemaps';
   import Icon from './Icon.svelte';
   import { chooseLayers, type Layer, type LayerList } from './layers';
   import LayerStack from './LayerStack.svelte';
   import { PANEL_TOP } from './map';
   import { m } from './paraglide/messages.js';
+  import type { Named } from './services.svelte';
 
   type Props = {
-    basemap: BasemapId;
+    basemap: Basemap;
     list: LayerList;
     /** Couche active. */
     active: number | null;
@@ -19,6 +20,8 @@
     /** Panneau Symbologie ouvert. */
     styleOpen: boolean;
     ontogglestyle: () => void;
+    /** Ouvre les flux. `locked` : pour saisir la clé de celui-ci. */
+    onservices: (locked?: Named) => void;
     /** `more` : l'ajoute à la sélection, ou l'en retire. */
     onselect: (id: number, more: boolean) => void;
     /** Clic sur la couleur d'une couche. */
@@ -33,6 +36,7 @@
     renaming = $bindable(),
     styleOpen,
     ontogglestyle,
+    onservices,
     onselect,
     onstyle,
     onmenu,
@@ -51,6 +55,10 @@
         <Icon name="couche-ajouter" />
         <span class="tip" aria-hidden="true">{m.layers_add()}</span>
       </button>
+      <button aria-label={m.services_title()} onclick={() => onservices()}>
+        <Icon name="flux" />
+        <span class="tip" aria-hidden="true">{m.services_title()}</span>
+      </button>
     </div>
   </header>
   <!-- Seule cette partie défile : le fond de carte reste toujours en bas du panneau. -->
@@ -63,7 +71,7 @@
     </div>
   {/if}
   <p class="loading detail" role="status">{list.loading ? m.layers_loading() : ''}</p>
-  <BasemapPicker selected={basemap} />
+  <BasemapPicker selected={basemap} {onservices} />
 </section>
 
 <style>

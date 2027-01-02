@@ -1,15 +1,25 @@
 <script lang="ts">
-  import { basemaps, type Basemap, type BasemapId } from './basemaps';
+  import { basemaps, type Basemap, type BasemapId, type Choice } from './basemaps';
   import Icon from './Icon.svelte';
   import { showBasemap } from './map';
   import { m } from './paraglide/messages.js';
+  import ServiceImage from './ServiceImage.svelte';
+  import { describeTrouble, services, type Named } from './services.svelte';
 
-  let { selected }: { selected: BasemapId } = $props();
+  type Props = {
+    selected: Basemap;
+    /** Ouvre les flux. `locked` : pour saisir la clé de celui-ci. */
+    onservices: (locked?: Named) => void;
+  };
+  let { selected, onservices }: Props = $props();
 
   let open = $state(false);
   let picker = $state<HTMLElement>();
   let trigger = $state<HTMLButtonElement>();
+  /** Service choisi par l'utilisateur. */
+  const service = $derived(typeof selected === 'object' ? selected.service : null);
   const current = $derived(basemaps.find(({ id }) => id === selected) ?? basemaps[0]);
+  const trouble = $derived(services.base);
 
   function close() {
     open = false;
@@ -19,6 +29,11 @@
   function choose(id: BasemapId) {
     showBasemap(id);
     close();
+  }
+
+  function openServices(locked?: Named) {
+    open = false;
+    onservices(locked);
   }
 
   /** Un clic ailleurs, sur la carte par exemple, referme le choix. */
@@ -34,9 +49,15 @@
   }
 </script>
 
-{#snippet thumbnail({ image, soft }: Basemap)}
+{#snippet thumbnail({ image, soft, cropped }: Choice)}
   <span class={['thumbnail', { soft }]}>
-    {#if image}<img src={image} alt="" draggable="false" />{/if}
+    {#if image}<img class={{ cropped }} src={image} alt="" draggable="false" />{/if}
+  </span>
+{/snippet}
+
+{#snippet own({ address }: Named)}
+  <span class="thumbnail">
+    {#if trouble !== 'service_key'}<ServiceImage which="basemap" {address} small />{/if}
   </span>
 {/snippet}
 
@@ -51,12 +72,14 @@
     aria-controls="basemap-choices"
     onclick={() => (open = !open)}
   >
-    {@render thumbnail(current)}
+    {#if service}{@render own(service)}{:else}{@render thumbnail(current)}{/if}
     <span class="text">
-      <span class="detail">{m.basemap_title()}</span>
-      <span>
-        <strong>{current.name()}</strong>
-        {#if current.image}<span class="detail">{current.detail()}</span>{/if}
+      <span class={['detail', { trouble }]}>
+        {trouble ? describeTrouble(trouble) : m.basemap_title()}
+      </span>
+      <span class="name">
+        <strong>{service?.name ?? current.name()}</strong>
+        {#if !service && current.image}<span class="detail">{current.detail()}</span>{/if}
       </span>
     </span>
     <span class="chevron"><Icon name="chevron-bas" /></span>
@@ -71,6 +94,23 @@
           <span class="detail">{basemap.detail()}</span>
         </button>
       {/each}
+      {#if service}
+        <button
+          aria-pressed="true"
+          onclick={() => (trouble === 'service_key' ? openServices(service) : close())}
+        >
+          {@render own(service)}
+          <span class="name free">{service.name}</span>
+          <span class="detail">
+            {trouble === 'service_key' ? m.layer_unlock() : m.basemap_service_detail()}
+          </span>
+        </button>
+      {/if}
+      <button onclick={() => openServices()}>
+        <span class="thumbnail other"><Icon name="flux" /></span>
+        <span class="name">{m.basemap_other()}</span>
+        <span class="detail">{m.basemap_service_detail()}</span>
+      </button>
     </div>
   {/if}
 </div>
@@ -102,6 +142,17 @@
   .text {
     display: grid;
     flex: 1;
+    min-width: 0;
+  }
+
+  .current .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .trouble {
+    color: var(--couleur-alerte);
   }
 
   strong {
@@ -137,9 +188,23 @@
     width: 36px;
   }
 
-  /* Cadrage sur Avignon : un carré de 150 px, à 20 et 470 px du coin d'une image large de 1536 px. */
-  img {
+  img,
+  .thumbnail > :global(.frame) {
     position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .other {
+    display: grid;
+    place-items: center;
+    background: none;
+  }
+
+  /* Cadrage sur Avignon : un carré de 150 px, à 20 et 470 px du coin d'une image large de 1536 px. */
+  .cropped {
+    height: auto;
     top: -313.3%;
     left: -13.3%;
     width: 1024%;
@@ -155,7 +220,7 @@
     grid-template-columns: repeat(3, 1fr);
     gap: 14px 8px;
     width: 320px;
-    max-height: 230px;
+    max-height: 340px;
     padding: 14px;
     overflow: auto;
     scrollbar-width: thin;
@@ -199,7 +264,13 @@
       0 0 0 4px var(--couleur-accent);
   }
 
-  [aria-pressed='true'] .name {
+  /* Un nom sans espace ne doit pas élargir sa colonne. */
+  .choices .free {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .choices [aria-pressed='true'] .name {
     font-weight: 600;
   }
 </style>
