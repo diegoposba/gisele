@@ -572,3 +572,20 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une clé écrite dans le chemin de l'adresse, courte et sans forme connue, n'est pas reconnue : elle resterait visible.
   - Hors Web Mercator, les images sont déformées, comme celles d'OpenStreetMap.
   - Les configurations d'authentification de QGIS (`authcfg`) ne sont pas dans son fichier : le mot de passe est à saisir de nouveau.
+
+## D041. Services entiers : WMTS (premier temps de la seconde partie de M3.10, à valider par Diego, 2027-01-02)
+- **Contexte** : ajouter une couche de la Géoplateforme ou d'un GeoServer sans en connaître l'adresse exacte, et la garder nette en Lambert 93.
+- **Choix de Diego** : un clic sur un service remplace la liste des flux par ses couches, avec une recherche et un retour ; la Géoplateforme de l'IGN est là d'office, et se supprime comme une autre. Supprimée, elle ne revient pas.
+- **Une seule adresse à donner** : avec `{z}`, `{x}` et `{y}`, ce sont des images ; sinon, Gisèle demande au serveur la liste de ses couches. Une demande entière copiée du navigateur convient aussi, comme un fichier `WMTSCapabilities.xml`.
+- **Liste des couches** (`gisele-io/src/wmts.rs`, `catalog.rs`) : lue une fois, puis gardée sur l'ordinateur (dossier `flux`, sans les clés), jusqu'à ce que l'on demande de l'actualiser. 3 Mo et 761 couches pour la Géoplateforme. Elle est alphabétique : 560 de ces couches sont rangées sous « Défaut », ses thèmes ne servent donc à rien.
+- **Découpages** (`gisele-core/src/grid.rs`) :
+  - Un service a souvent ses propres tuiles : autre système, autre coin, autres tailles. On les ramène à un seul carré au niveau 0, qui se coupe en quatre comme celui du web : le reste du moteur ne change pas.
+  - Une couche proposée dans plusieurs projections est demandée dans celle de la carte. Sinon, ses images sont déformées, comme celles d'OpenStreetMap.
+  - GeoServer compte ses rangées depuis le sud et arrondit ses coins : chaque niveau a son décalage, en nombre entier de carrés.
+  - L'ordre des coordonnées (nord puis est, ou l'inverse) varie d'un serveur à l'autre. Ce que couvrent les couches départage les deux.
+- **Épingles** : elles se posent sur une couche, pas sur le service. La couche épinglée est gardée entière dans `connexions.json`, pour s'afficher sans relire la liste.
+- **Projet** : il retient l'adresse et le découpage de la couche. Il s'ouvre donc sans interroger le service, et la clé reste rangée au nom du service.
+- **Vérifié** sur de vraies images : Plan IGN en Web Mercator et en Lambert 93, et une couche de GéoBretagne, superposés sans un pixel d'écart.
+- **Limites** :
+  - Les découpages irréguliers, dont les niveaux ne doublent pas, ne sont pas lus : ceux de la Suisse dans sa propre projection, par exemple. Gisèle le dit, et le même service les propose souvent en Web Mercator.
+  - Les altitudes brutes (`image/x-bil`) ne sont pas des images : 4 couches de la Géoplateforme.
