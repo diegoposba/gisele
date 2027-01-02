@@ -74,7 +74,7 @@ Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 déc
 
 **Première version publique (0.1)** : installateurs Windows et macOS, et notice.
 
-- [ ] **Après la 0.1** Tuiles vectorielles MVT, et fonds de carte vectoriels dans le choix du fond (souhait de Diego)
+- [ ] **Après la 0.1** Tuiles vectorielles MVT, et fonds de carte vectoriels dans le choix du fond (souhait de Diego). Avec eux, les adresses TileJSON, qui décrivent des tuiles vectorielles ou des images
 
 ## M4. Traiter et modifier
 
