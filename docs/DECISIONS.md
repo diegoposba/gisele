@@ -590,7 +590,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Les découpages irréguliers, dont les niveaux ne doublent pas, ne sont pas lus : ceux de la Suisse dans sa propre projection, par exemple. Gisèle le dit, et le même service les propose souvent en Web Mercator.
   - Les altitudes brutes (`image/x-bil`) ne sont pas des images : 4 couches de la Géoplateforme.
 
-## D042. WMS : images à la demande, légende et clic (second temps de la seconde partie de M3.10, à valider par Diego, 2027-01-02)
+## D042. WMS : images à la demande, légende et clic (second temps de la seconde partie de M3.10, validé, 2027-01-02)
 - **Contexte** : un WMS dessine la région qu'on lui demande, dans la projection qu'on lui demande. C'est la forme la plus répandue des services publics, GeoServer et MapServer compris.
 - **Une image pour tout l'écran, ou des carrés** : QGIS demande tout l'écran d'un coup, ce qui ne coupe aucun nom mais redessine tout à chaque déplacement, et ne convient pas à la 3D. Gisèle demande des carrés de 1024 pixels, gardés comme les autres images. Mesuré sur quatre services, ils ne viennent pas moins vite que des carrés de 512, et coupent environ deux fois moins de noms dans chaque sens.
 - **Projection** (`gisele-io/src/wms.rs`) : celle de la carte si le service la connaît. Ses carrés ont alors l'échelle de la carte : à un zoom entier, un pixel d'image en fait un à l'écran. L'ordre des coordonnées, changé par la version 1.3, est respecté.
