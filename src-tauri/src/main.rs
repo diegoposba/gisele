@@ -156,6 +156,12 @@ fn save_connection(draft: Draft, test: bool, app: AppHandle) -> Result<Connectio
     Ok(saved)
 }
 
+/// Clés et mot de passe d'une connexion, que l'utilisateur demande à voir.
+#[tauri::command(async)]
+fn reveal_connection(id: u32, app: AppHandle) -> Option<(Vec<String>, Option<String>)> {
+    app.state::<Services>().reveal(id)
+}
+
 #[tauri::command(async)]
 fn remove_connection(id: u32, app: AppHandle) {
     app.state::<Services>().remove(id);
@@ -1085,6 +1091,7 @@ fn main() {
             connections,
             hide_keys,
             save_connection,
+            reveal_connection,
             remove_connection,
             import_connections,
             service_preview,

@@ -547,7 +547,7 @@
   "basemap_service_detail": "Online service",
   "credit_versatiles": "© VersaTiles",
   "services_title": "Online services",
-  "services_menu": "Online services…",
+  "services_menu": "Add an online service…",
   "services_world_detail": "Whole world, VersaTiles",
   "services_world_text": "The world from satellite, and detailed photos where a country publishes them, as in France.",
   "services_new": "New connection…",
@@ -563,8 +563,6 @@
   "service_edit_title": "Edit connection",
   "service_name": "Name",
   "service_address": "XYZ address",
-  "service_address_hint": "If it needs a key, leave it in the address: it will be hidden.",
-  "service_key_held": "Key hidden, kept in this computer’s credential store.",
   "service_more": "More settings",
   "service_zooms": "Zooms",
   "service_zooms_to": "to",
@@ -572,7 +570,7 @@
   "service_user": "User name",
   "service_password": "Password",
   "service_referer": "Referer",
-  "service_credit": "Attribution",
+  "service_credit": "Credit",
   "service_save": "Save",
   "service_save_anyway": "Save anyway",
   "service_testing": "Testing…",
@@ -593,5 +591,10 @@
   "layer_unlock": "Enter the key…",
   "style_images": "These images come from an online service: their colours cannot be changed here.",
   "services_imported_one": "{count} connection imported.",
-  "services_imported_many": "{count} connections imported."
+  "services_imported_many": "{count} connections imported.",
+  "services_open": "Add an online service",
+  "service_key_show": "Show the key",
+  "service_key_hide": "Hide the key",
+  "service_password_show": "Show the password",
+  "service_password_hide": "Hide the password"
 }

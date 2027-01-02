@@ -547,7 +547,7 @@
   "basemap_service_detail": "Flux",
   "credit_versatiles": "© VersaTiles",
   "services_title": "Flux",
-  "services_menu": "Flux…",
+  "services_menu": "Ajouter un flux…",
   "services_world_detail": "Monde entier, VersaTiles",
   "services_world_text": "Le monde par satellite, et des photos détaillées là où un pays les publie, comme en France.",
   "services_new": "Nouvelle connexion…",
@@ -563,8 +563,6 @@
   "service_edit_title": "Modifier la connexion",
   "service_name": "Nom",
   "service_address": "Adresse XYZ",
-  "service_address_hint": "S’il faut une clé, laissez-la dans l’adresse : elle sera masquée.",
-  "service_key_held": "Clé masquée, gardée dans le coffre de l’ordinateur.",
   "service_more": "Plus de réglages",
   "service_zooms": "Zooms",
   "service_zooms_to": "à",
@@ -572,7 +570,7 @@
   "service_user": "Utilisateur",
   "service_password": "Mot de passe",
   "service_referer": "Référent",
-  "service_credit": "Source citée",
+  "service_credit": "Mention",
   "service_save": "Enregistrer",
   "service_save_anyway": "Enregistrer quand même",
   "service_testing": "Essai…",
@@ -593,5 +591,10 @@
   "layer_unlock": "Saisir la clé…",
   "style_images": "Ces images viennent d’un service en ligne : leurs couleurs ne se règlent pas ici.",
   "services_imported_one": "{count} connexion importée.",
-  "services_imported_many": "{count} connexions importées."
+  "services_imported_many": "{count} connexions importées.",
+  "services_open": "Ajouter un flux",
+  "service_key_show": "Voir la clé",
+  "service_key_hide": "Masquer la clé",
+  "service_password_show": "Voir le mot de passe",
+  "service_password_hide": "Masquer le mot de passe"
 }

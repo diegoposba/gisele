@@ -2,12 +2,13 @@
 //! interroger.
 //!
 //! Une clé ou un mot de passe n'est écrit que dans le coffre du système : ni dans la liste des
-//! connexions, ni dans un projet, ni dans ce que reçoit l'interface.
+//! connexions, ni dans un projet. L'interface ne les reçoit que si l'utilisateur demande à les voir.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::thread;
 
 use gisele_core::projection::lon_lat_to_mercator;
 use gisele_core::tile::{TileId, Tiling};
@@ -410,17 +411,24 @@ impl Services {
         result
     }
 
-    /// Première image d'un service, autour d'un endroit.
+    /// Première image d'un service, autour d'un endroit. Demandée depuis un fil à elle : ceux où
+    /// s'exécutent les commandes de l'interface n'ont pas le droit d'attendre le réseau.
     fn look(&self, online: &Online, at: Spot) -> Result<Sample, Trouble> {
         let fetcher = self.fetcher.as_ref().ok_or(Trouble::Network)?;
         let fetcher = fetcher.to(&online.source);
         let [least, _] = online.tiling.zooms;
-        sample(
-            &online.source,
-            &fetcher,
-            at.tile(online.tiling.zooms),
-            least,
-        )
+        let tile = at.tile(online.tiling.zooms);
+        let ask = || sample(&online.source, &fetcher, tile, least);
+        thread::scope(|scope| scope.spawn(ask).join()).unwrap_or(Err(Trouble::Network))
+    }
+
+    /// Clés et mot de passe d'une connexion, quand l'utilisateur demande à les voir.
+    pub fn reveal(&self, id: u32) -> Option<(Vec<String>, Option<String>)> {
+        let own = self.get(id)?;
+        self.learn(&own.service);
+        let secrets = self.secrets.lock().unwrap();
+        let secret = secrets.get(&own.service.account()).cloned().flatten()?;
+        Some((secret.keys, secret.password))
     }
 
     /// Image d'un service, telle qu'il l'envoie, pour en montrer un aperçu.
@@ -585,6 +593,9 @@ impl LayerList {
 
 #[cfg(test)]
 pub mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
     use super::*;
     use crate::layers::LayerInfo;
 
@@ -655,6 +666,8 @@ pub mod tests {
         assert!(!text.contains("SECRET1") && text.contains("Rues"));
         assert_eq!(drawer.held.lock().unwrap().len(), 1);
         assert_eq!(url(&services, &saved.own.service), whole);
+        let shown = services.reveal(saved.id);
+        assert_eq!(shown, Some((vec!["SECRET1".into()], None)));
         // Ce que l'on écrirait dans un journal ne la montre pas non plus.
         let known = services.known(&saved.own.service);
         assert!(!format!("{known:?}").contains("SECRET1"));
@@ -768,6 +781,95 @@ pub mod tests {
         assert_eq!(services.import(text), Ok(2));
         assert_eq!(services.list().len(), 2);
         assert_eq!(services.import("<autre/>"), Err("service_file"));
+    }
+
+    /// Image d'un pixel.
+    const PIXEL: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xdf\xc0\x00\x00\x04\x01\x01\x80\xc5\x2a\x18\x5d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
+    /// Petit serveur, sur cet ordinateur. Il n'a d'image que pour qui montre `login`, et garde ce
+    /// qu'on lui demande.
+    fn server(login: Option<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let kept = asked.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                let lines = std::iter::from_fn(|| lines.next()?.ok());
+                let lines: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+                let text = lines.join("\n");
+                let open = login.is_none_or(|login| text.contains(login));
+                kept.lock().unwrap().push(text);
+                let (status, body) = if open {
+                    ("200 OK", PIXEL)
+                } else {
+                    ("401 No", &b""[..])
+                };
+                let size = body.len();
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        (host, asked)
+    }
+
+    /// Les commandes lentes de l'interface s'exécutent là, où attendre le réseau est défendu.
+    fn as_a_command<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let task = tauri::async_runtime::spawn(async move { work() });
+        tauri::async_runtime::block_on(task).expect("la commande s'est arrêtée en route")
+    }
+
+    #[test]
+    fn a_connection_is_tried_with_all_its_settings() {
+        let folder = tempfile::tempdir().unwrap();
+        let drawer = Arc::new(Drawer::default());
+        // « moi:mot », écrit comme le veut le protocole.
+        let (host, asked) = server(Some("Basic bW9pOm1vdA=="));
+        let fetcher = HttpFetcher::new("Gisele/essai").ok();
+        let store = folder.path().join("connexions.json");
+        let services = Arc::new(Services::new(store, Box::new(drawer), fetcher));
+        let at = Spot {
+            place: (4.8, 43.95),
+            zoom: 12.0,
+        };
+        let own = Draft {
+            user: Some("moi".into()),
+            password: Some("mot".into()),
+            referer: Some("https://mon-site.fr/".into()),
+            zooms: [Some(2), Some(5)],
+            credit: Some(" © Moi ".into()),
+            ..draft("Privé", &format!("{host}/{{z}}/{{x}}/{{y}}.png?key=CLE"))
+        };
+        let wrong = Draft {
+            password: Some("autre".into()),
+            ..own.clone()
+        };
+        let save = |draft: Draft| {
+            let services = services.clone();
+            as_a_command(move || services.save(&draft, Some(at)))
+        };
+        assert_eq!(save(wrong).err(), Some("service_refused"));
+        let saved = save(own).unwrap();
+        // Jamais au-delà du zoom permis, avec la clé, le nom, le mot de passe et le référent.
+        let last = asked.lock().unwrap().pop().unwrap().to_lowercase();
+        assert!(last.starts_with("get /5/16/11.png?key=cle http"), "{last}");
+        assert!(last.contains("referer: https://mon-site.fr/"), "{last}");
+        assert!(last.contains("user-agent: gisele/essai"), "{last}");
+        assert_eq!(saved.own.service.side, Some(1));
+        assert_eq!(saved.own.service.credit.as_deref(), Some("© Moi"));
+        // L'aperçu suit le même chemin.
+        let preview = move || {
+            let Known::Open(online) = services.learn(&saved.own.service) else {
+                return Err("fermée");
+            };
+            services.preview(&online, at)
+        };
+        assert_eq!(as_a_command(preview).as_deref(), Ok(PIXEL));
     }
 
     #[test]

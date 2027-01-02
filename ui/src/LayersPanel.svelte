@@ -51,13 +51,13 @@
         <Icon name="style" />
         <span class="tip" aria-hidden="true">{m.layer_style()}</span>
       </button>
+      <button aria-label={m.services_open()} onclick={() => onservices()}>
+        <Icon name="flux" />
+        <span class="tip" aria-hidden="true">{m.services_open()}</span>
+      </button>
       <button aria-label={m.layers_add()} onclick={chooseLayers}>
         <Icon name="couche-ajouter" />
         <span class="tip" aria-hidden="true">{m.layers_add()}</span>
-      </button>
-      <button aria-label={m.services_title()} onclick={() => onservices()}>
-        <Icon name="flux" />
-        <span class="tip" aria-hidden="true">{m.services_title()}</span>
       </button>
     </div>
   </header>

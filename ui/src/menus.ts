@@ -424,7 +424,7 @@ export function shortcuts(context: Context): Shortcut[] {
     { text: m.project_save(), icon: 'projet-enregistrer', run: () => void saveProject() },
     choice(m.menu_layer(), 'couches', [
       { text: m.layers_add(), icon: 'couche-ajouter', run: chooseLayers },
-      { text: m.services_title(), icon: 'flux', run: () => context.openServices() },
+      { text: m.services_open(), icon: 'flux', run: () => context.openServices() },
     ]),
     // Seul outil de souris pour l'instant : il est toujours actif.
     { text: m.tool_navigate(), icon: 'main', checked: true, run: () => {} },

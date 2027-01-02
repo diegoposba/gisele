@@ -1,7 +1,7 @@
 <script lang="ts">
   import { basemaps, type Basemap, type BasemapId, type Choice } from './basemaps';
   import Icon from './Icon.svelte';
-  import { showBasemap } from './map';
+  import { PANEL_TOP, showBasemap } from './map';
   import { m } from './paraglide/messages.js';
   import ServiceImage from './ServiceImage.svelte';
   import { describeTrouble, services, type Named } from './services.svelte';
@@ -24,6 +24,20 @@
   function close() {
     open = false;
     trigger?.focus();
+  }
+
+  /** Aligné sur le bas du bouton, ou plus bas s'il passerait sous la barre du haut. */
+  function place(panel: HTMLElement) {
+    const settle = () => {
+      const bottom = picker?.getBoundingClientRect().bottom ?? 0;
+      panel.style.bottom = `${Math.min(0, bottom - PANEL_TOP - panel.offsetHeight)}px`;
+    };
+    // Ses images, son contenu ou la liste des couches peuvent changer pendant qu'il est ouvert.
+    const observer = new ResizeObserver(settle);
+    observer.observe(panel);
+    observer.observe(document.body);
+    if (picker?.parentElement) observer.observe(picker.parentElement);
+    return () => observer.disconnect();
   }
 
   function choose(id: BasemapId) {
@@ -86,7 +100,13 @@
   </button>
 
   {#if open}
-    <div id="basemap-choices" class="panel choices" role="group" aria-label={m.basemap_title()}>
+    <div
+      id="basemap-choices"
+      class="panel choices"
+      role="group"
+      aria-label={m.basemap_title()}
+      {@attach place}
+    >
       {#each basemaps as basemap (basemap.id)}
         <button aria-pressed={basemap.id === selected} onclick={() => choose(basemap.id)}>
           {@render thumbnail(basemap)}
@@ -210,8 +230,7 @@
     width: 1024%;
   }
 
-  /* À droite du panneau, aligné sur le bas du bouton : rien ne bouge à l'ouverture.
-     La hauteur s'arrête sous la barre, même quand le panneau est court. */
+  /* À droite du panneau : rien ne bouge à l'ouverture. Sa place en hauteur : voir `place`. */
   .choices {
     position: absolute;
     bottom: 0;

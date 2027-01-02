@@ -1,14 +1,16 @@
 <script lang="ts">
   // Écrire une connexion XYZ. La clé se met dans l'adresse, comme dans QGIS : elle y est masquée dès
   // qu'elle est écrite.
-  import { tick } from 'svelte';
   import Dialog from './Dialog.svelte';
+  import SecretField from './SecretField.svelte';
   import { m } from './paraglide/messages.js';
   import {
     explainTrouble,
     hideKeys,
     isPassing,
     masked,
+    revealConnection,
+    revealed,
     saveConnection,
     ZOOMS,
     type Connection,
@@ -45,15 +47,33 @@
   /** Certains de ces réglages servent déjà. */
   const more = [first.user, first.referer, first.credit, first.zooms?.[0]].some(Boolean);
 
+  /** Clés et mot de passe du coffre. Lus une seule fois, et seulement pour les montrer. */
+  let secrets: ReturnType<typeof revealConnection> | undefined;
+  const reveal = () =>
+    (secrets ??=
+      first.id === undefined
+        ? Promise.resolve({ keys: [], password: '' })
+        : revealConnection(first.id));
+
+  /** Masque la clé de l'adresse, sauf si l'utilisateur veut la voir. */
   async function hide() {
-    shown = await hideKeys(address, shown);
-    address = shown.text;
+    const written = address;
+    const next = await hideKeys(written, shown);
+    // Il a pu écrire la suite entre-temps.
+    if (address !== written) return;
+    shown = next;
+    address = next.text;
   }
 
-  /** Une adresse collée cache sa clé aussitôt. */
-  async function paste() {
-    await tick();
+  async function showKey(visible: boolean) {
+    if (!visible) return hide();
     await hide();
+    const { keys } = await reveal();
+    address = revealed(shown, keys);
+  }
+
+  async function showPassword(visible: boolean) {
+    if (visible && !password) password = (await reveal()).password;
   }
 
   async function submit(event: SubmitEvent) {
@@ -64,13 +84,14 @@
     const test = !isPassing(code);
     code = null;
     try {
-      await hide();
+      // Ce que montre le champ ne change pas : l'utilisateur regarde peut-être sa clé.
+      const safe = await hideKeys(address, shown);
       const zooms: [number | null, number | null] = [least, most];
       const draft = {
         id: first.id ?? null,
         name,
-        address,
-        keys: shown.held,
+        address: safe.text,
+        keys: safe.held,
         zooms,
         dense: first.dense ?? false,
         referer: referer || null,
@@ -84,13 +105,6 @@
     } finally {
       busy = false;
     }
-  }
-
-  function keydown(event: KeyboardEvent) {
-    // Une adresse tient sur une ligne, même longue.
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    (event.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
   }
 </script>
 
@@ -107,22 +121,19 @@
     {@render field(m.service_name(), 'name')}
     <input id="{form}-name" type="text" spellcheck="false" bind:value={name} />
     {@render field(m.service_address(), 'address')}
-    <div>
-      <textarea
-        id="{form}-address"
-        rows="3"
-        spellcheck="false"
-        placeholder={'https://…/{z}/{x}/{y}.png'}
-        aria-describedby="{form}-hint"
-        bind:value={address}
-        onchange={hide}
-        onpaste={paste}
-        oninput={() => (code = null)}
-        onkeydown={keydown}></textarea>
-      <p id="{form}-hint" class="detail">
-        {shown.held.length ? m.service_key_held() : m.service_address_hint()}
-      </p>
-    </div>
+    <SecretField
+      id="{form}-address"
+      bind:value={address}
+      secret={shown.held.length > 0}
+      placeholder={'https://…/{z}/{x}/{y}.png'}
+      show={m.service_key_show()}
+      hide={m.service_key_hide()}
+      onwrite={(finished) => {
+        code = null;
+        if (finished) void hide();
+      }}
+      onreveal={showKey}
+    />
     <details open={more}>
       <summary>{m.service_more()}</summary>
       <div class="grid">
@@ -149,12 +160,15 @@
         {@render field(m.service_user(), 'user')}
         <input id="{form}-user" type="text" spellcheck="false" bind:value={user} />
         {@render field(m.service_password(), 'password')}
-        <input
+        <SecretField
           id="{form}-password"
-          type="password"
-          autocomplete="new-password"
-          placeholder={first.id !== undefined && first.user ? '••••••••' : ''}
           bind:value={password}
+          secret={Boolean(password || first.user)}
+          dots
+          placeholder={first.user ? '••••••••' : ''}
+          show={m.service_password_show()}
+          hide={m.service_password_hide()}
+          onreveal={showPassword}
         />
         {@render field(m.service_referer(), 'referer')}
         <input id="{form}-referer" type="text" spellcheck="false" bind:value={referer} />
@@ -193,11 +207,10 @@
     padding-top: 6px;
   }
 
-  input,
-  textarea {
+  input {
     width: 100%;
-    min-height: 32px;
-    padding: 5px 9px;
+    height: 32px;
+    padding: 0 9px;
     border: 1px solid var(--couleur-filet-fort);
     background: none;
     color: inherit;
@@ -205,19 +218,8 @@
     user-select: text;
   }
 
-  textarea {
-    display: block;
-    resize: none;
-    font: 400 12px/18px var(--police-mono);
-    overflow-wrap: anywhere;
-  }
-
   ::placeholder {
     color: var(--couleur-texte-2);
-  }
-
-  .detail {
-    margin-top: 5px;
   }
 
   details,

@@ -1,5 +1,6 @@
 // Services d'images en ligne : connexions de l'utilisateur, et ce qui ne va pas avec ceux de la
-// carte. Rust garde les clés dans le coffre du système et ne les renvoie jamais ici.
+// carte. Rust garde les clés dans le coffre du système, et ne les donne que si l'utilisateur demande à
+// les voir.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { m } from './paraglide/messages.js';
@@ -110,6 +111,21 @@ export async function hideKeys(text: string, before: Shown): Promise<Shown> {
 /** `test` : seulement si le service répond. Échoue avec un code : voir [`describeTrouble`]. */
 export function saveConnection(draft: Draft, test: boolean): Promise<Connection> {
   return invoke('save_connection', { draft: { ...draft, address: unmasked(draft.address) }, test });
+}
+
+/** Clés et mot de passe d'une connexion, pour les montrer. */
+export async function revealConnection(id: number): Promise<{ keys: string[]; password: string }> {
+  const found = await invoke<[string[], string | null] | null>('reveal_connection', { id });
+  return { keys: found?.[0] ?? [], password: found?.[1] ?? '' };
+}
+
+/** Adresse avec ses clés en clair. `stored` : celles du coffre. */
+export function revealed({ text, held }: Shown, stored: string[]): string {
+  let rank = 0;
+  return text.replace(/•+/g, (mask) => {
+    const key = held[rank++];
+    return (typeof key === 'number' ? stored[key] : key) ?? mask;
+  });
 }
 
 export function removeConnection(id: number): Promise<void> {
