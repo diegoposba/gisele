@@ -1,5 +1,6 @@
 //! Lecture du GeoPackage : une base SQLite, où chaque couche est une table.
-//! Norme : <https://www.geopackage.org/spec/>. Gisèle n'écrit jamais dans le fichier.
+//! Norme : <https://www.geopackage.org/spec/>. Gisèle n'écrit jamais dans le fichier de
+//! l'utilisateur, seulement dans ses propres copies : voir [`crate::copy`].
 
 use std::fs::File;
 use std::io::Read;
@@ -14,6 +15,10 @@ use crate::attributes::{self, Attributes, Page, Value};
 use crate::column::{Builder, ColumnValues};
 use crate::vector::{Dataset, ReadError, Table};
 use crate::wkb;
+
+/// Colonne qui numérote les lignes dans nos copies. Elle ne vient pas des données : elle ne se montre
+/// pas.
+pub(crate) const KEY: &str = "gisele_rang";
 
 impl From<rusqlite::Error> for ReadError {
     fn from(error: rusqlite::Error) -> Self {
@@ -136,7 +141,7 @@ fn count(base: &Connection, table: &str) -> Result<usize, ReadError> {
 }
 
 /// Nom de table ou de colonne, utilisable dans une requête quels que soient ses caractères.
-fn quoted(name: &str) -> String {
+pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -258,7 +263,7 @@ impl Rows {
         let mut statement = base.prepare(&format!("SELECT * FROM {table} {place}"))?;
         let names = statement.column_names().map(String::from);
         let kept: Vec<(usize, String)> = (names.enumerate())
-            .filter(|(_, name)| !name.eq_ignore_ascii_case(&self.geometry))
+            .filter(|(_, name)| !name.eq_ignore_ascii_case(&self.geometry) && name != KEY)
             .collect();
         let boolean: Vec<bool> = (kept.iter())
             .map(|(_, name)| kind(name) == BOOLEAN)

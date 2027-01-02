@@ -7,6 +7,7 @@ use gisele_core::tile::Tiling;
 use serde::{Deserialize, Serialize};
 
 use crate::ReadError;
+use crate::wfs::Parts;
 use crate::xml::Node;
 
 /// Places du style, du découpage et du niveau dans l'adresse d'une image. Celles du carré sont les
@@ -19,12 +20,13 @@ pub const BOX: &str = "{bbox}";
 /// Niveaux d'un tel service : il n'en a pas lui-même.
 const DEPTH: u8 = 22;
 
-/// Lit la liste que donne un service, WMTS ou WMS. `asked` : l'adresse où elle a été demandée.
+/// Lit la liste que donne un service, WMTS, WMS ou WFS. `asked` : l'adresse où elle a été demandée.
 pub fn read_catalog(bytes: &[u8], asked: &str) -> Result<Catalog, ReadError> {
     let root = Node::read(bytes)?;
     match &*root.name {
         "Capabilities" => crate::wmts::read(&root, asked),
         "WMS_Capabilities" | "WMT_MS_Capabilities" => crate::wms::read(&root, asked),
+        "WFS_Capabilities" => crate::wfs::read(&root, asked),
         _ => Err(ReadError::Content),
     }
 }
@@ -63,6 +65,8 @@ pub struct Offer {
     pub region: Option<[f64; 4]>,
     /// Source à citer, si ce n'est pas celle du service.
     pub credit: Option<String>,
+    /// Comment demander ses entités, si le service donne des données et non des images.
+    pub parts: Option<Parts>,
     /// Pourquoi elle ne peut pas être montrée.
     pub trouble: Option<Unfit>,
 }
@@ -141,6 +145,9 @@ pub enum Unfit {
     /// Aucun découpage connu : système inconnu, ou niveaux irréguliers.
     #[serde(rename = "service_grid")]
     Grid,
+    /// Le service ne donne pas ses données en GeoJSON.
+    #[serde(rename = "service_json")]
+    Data,
 }
 
 /// Découpage d'une couche, du niveau le moins détaillé au plus détaillé.

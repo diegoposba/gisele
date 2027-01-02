@@ -6,6 +6,7 @@ pub mod cache;
 pub mod catalog;
 mod column;
 mod connections;
+mod copy;
 mod csv;
 mod dbf;
 mod encoding;
@@ -20,6 +21,7 @@ mod points;
 mod query;
 mod shapefile;
 pub mod vector;
+mod wfs;
 mod wkb;
 mod wms;
 mod wmts;
@@ -45,6 +47,7 @@ pub use shapefile::without_companions;
 pub use vector::{
     Contents, Dataset, EXTENSIONS, ReadError, Table, read_again, read_file, read_table,
 };
+pub use wfs::{Lost, Parts, Wanted, download};
 
 use std::fmt;
 use std::sync::Arc;
