@@ -560,7 +560,7 @@
   "service_new_title": "New connection",
   "service_edit_title": "Edit connection",
   "service_name": "Name",
-  "service_address": "XYZ address",
+  "service_address": "Address",
   "service_more": "More settings",
   "service_zooms": "Zooms",
   "service_zooms_to": "to",
@@ -597,5 +597,17 @@
   "service_password_hide": "Hide the password",
   "services_pin": "Pin to basemaps",
   "services_unpin": "Unpin from basemaps",
-  "services_empty": "No online services yet."
+  "services_empty": "No online services yet.",
+  "service_address_kinds": "XYZ or WMTS",
+  "services_back": "Back to online services",
+  "services_again": "Refresh the list",
+  "services_search": "Search for a layer",
+  "services_reading": "Reading the list of layers…",
+  "services_found": "{count} of {total} layers",
+  "services_layer": "{count} layer",
+  "services_layers": "{count} layers",
+  "services_style": "Style",
+  "service_error_list": "There are neither {z}/{x}/{y} images nor a WMTS service at this address.",
+  "service_error_format": "Gisèle cannot read the images of this layer.",
+  "service_error_grid": "The tile grid of this layer is not supported yet."
 }

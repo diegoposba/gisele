@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Écrire une connexion XYZ. La clé se met dans l'adresse, comme dans QGIS : elle y est masquée dès
+  // Écrire une connexion : des images en XYZ, ou un service entier. La clé se met dans l'adresse, comme dans QGIS : elle y est masquée dès
   // qu'elle est écrite.
   import Dialog from './Dialog.svelte';
   import SecretField from './SecretField.svelte';
@@ -47,6 +47,9 @@
   let credit = $state(first.credit ?? '');
   let code = $state<unknown>(null);
   let busy = $state(false);
+
+  /** Un service entier dit lui-même les zooms de chaque couche. */
+  const server = $derived(Boolean(address.trim()) && !/\{[xyzq]/.test(address));
 
   /** Certains de ces réglages servent déjà. */
   const more = [first.user, first.referer, first.credit, first.zooms?.[0]].some(Boolean);
@@ -129,7 +132,7 @@
       id="{form}-address"
       bind:value={address}
       secret={shown.held.length > 0}
-      placeholder={'https://…/{z}/{x}/{y}.png'}
+      placeholder={m.service_address_kinds()}
       show={m.service_key_show()}
       hide={m.service_key_hide()}
       onwrite={(finished) => {
@@ -141,26 +144,28 @@
     <details open={more}>
       <summary>{m.service_more()}</summary>
       <div class="grid">
-        {@render field(m.service_zooms(), 'least')}
-        <div class="pair">
-          <input
-            id="{form}-least"
-            type="number"
-            min="0"
-            max={ZOOMS[1]}
-            placeholder="0"
-            bind:value={least}
-          />
-          <span>{m.service_zooms_to()}</span>
-          <input
-            type="number"
-            min="0"
-            max={ZOOMS[1]}
-            placeholder={String(ZOOMS[1])}
-            aria-label={m.service_zoom_max()}
-            bind:value={most}
-          />
-        </div>
+        {#if !server}
+          {@render field(m.service_zooms(), 'least')}
+          <div class="pair">
+            <input
+              id="{form}-least"
+              type="number"
+              min="0"
+              max={ZOOMS[1]}
+              placeholder="0"
+              bind:value={least}
+            />
+            <span>{m.service_zooms_to()}</span>
+            <input
+              type="number"
+              min="0"
+              max={ZOOMS[1]}
+              placeholder={String(ZOOMS[1])}
+              aria-label={m.service_zoom_max()}
+              bind:value={most}
+            />
+          </div>
+        {/if}
         {@render field(m.service_user(), 'user')}
         <input id="{form}-user" type="text" spellcheck="false" bind:value={user} />
         {@render field(m.service_password(), 'password')}

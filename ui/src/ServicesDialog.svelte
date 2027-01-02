@@ -5,12 +5,16 @@
   import Icon from './Icon.svelte';
   import { counted } from './layers';
   import { m } from './paraglide/messages.js';
-  import ServiceImage from './ServiceImage.svelte';
+  import ServiceAbout from './ServiceAbout.svelte';
+  import ServiceLayers from './ServiceLayers.svelte';
+  import ServiceRow from './ServiceRow.svelte';
   import {
     addImages,
     explainTrouble,
     hostOf,
     importConnections,
+    isSame,
+    isServer,
     pinConnection,
     removeConnection,
     services,
@@ -29,20 +33,45 @@
 
   /** Connexion choisie. `null` : la première. */
   let chosen = $state<number | null>(null);
+  /** Service dont on voit les couches. */
+  let entered = $state<number | null>(null);
+  /** Couche choisie dans ce service. */
+  let offered = $state.raw<Which | null>(null);
   /** Connexion que l'on écrit : une nouvelle si elle n'a pas de numéro. */
   // svelte-ignore state_referenced_locally (au départ seulement)
-  let editing = $state.raw<Partial<Connection> | null>(locked);
+  let editing = $state.raw<Partial<Connection> | null>(locked && whole(locked));
   let message = $state<{ text: string; failed: boolean } | null>(null);
   /** Connexion à supprimer si l'utilisateur le confirme, et où on le lui demande. */
   let removing = $state.raw<{ id: number; where: 'list' | 'about' } | null>(null);
 
   const connections = $derived(services.connections);
-  const current = $derived(connections.find(({ id }) => id === chosen) ?? connections[0]);
+  const inside = $derived(connections.find(({ id }) => id === entered));
+  /** Un service entier s'ouvre, au lieu de se choisir. */
+  const single = $derived(connections.filter((own) => !isServer(own)));
+  const current = $derived(single.find(({ id }) => id === chosen) ?? single[0]);
+  const which = $derived<Which | null>(
+    inside ? offered : current ? { connection: current.id } : null,
+  );
+
+  /** La clé d'une couche est celle de son service : c'est lui que l'on modifie. */
+  function whole(own: Named): Partial<Connection> {
+    if (!own.server) return own;
+    const { server: address, user, referer } = own;
+    const known = services.connections.find((other) => isSame(other, { ...own, address }));
+    return known ?? { address, user, referer };
+  }
 
   function choose(id: number | null) {
     chosen = id;
+    entered = null;
     message = null;
     removing = null;
+  }
+
+  function enter(id: number) {
+    choose(null);
+    offered = null;
+    entered = id;
   }
 
   function fail(code: unknown) {
@@ -69,15 +98,17 @@
   }
 
   function saved(connection: Connection) {
-    choose(connection.id);
+    if (isServer(connection)) enter(connection.id);
+    else choose(connection.id);
     editing = null;
     // Il ne manquait que la clé : la couche ou le fond se montre déjà.
     if (locked) onclose();
   }
 
-  async function use(act: (which: Which) => Promise<unknown>, { id }: Connection) {
+  async function use(act: (which: Which) => Promise<unknown>) {
+    if (!which) return;
     try {
-      await act({ connection: id });
+      await act(which);
       onclose();
     } catch (code) {
       fail(code);
@@ -108,7 +139,7 @@
     onsaved={saved}
     onclose={() => (locked ? onclose() : (editing = null))}
   />
-{:else if !current}
+{:else if !connections.length}
   <Dialog title={m.services_title()} {onclose}>
     <p class="empty">{m.services_empty()}</p>
     {@render said()}
@@ -119,76 +150,94 @@
   </Dialog>
 {:else}
   <Dialog title={m.services_title()} wide {onclose}>
-    <div class="columns">
-      <div class="list">
-        <ul>
-          {#each connections as connection (connection.id)}
-            {const { id, name, pinned } = $derived(connection)}
-            {const pin = $derived(pinned ? m.services_unpin() : m.services_pin())}
-            <li>
-              {#if removing?.id === id && removing.where === 'list'}
-                <div class="row">
-                  <strong>{name}</strong>
-                  {@render confirm(id)}
-                </div>
-              {:else}
-                <button
-                  class="row own"
-                  aria-pressed={id === current?.id}
-                  onclick={() => choose(id)}
-                  ondblclick={() => (editing = connection)}
-                >
-                  <strong title={name}>{name}</strong>
-                  <span class="detail">{hostOf(connection)}</span>
-                </button>
-                <div class="tools">
-                  <button
-                    aria-label={m.services_remove()}
-                    title={m.services_remove()}
-                    onclick={() => (removing = { id, where: 'list' })}
+    <div class={['columns', { one: !inside && !current }]}>
+      {#if inside}
+        <ServiceLayers
+          connection={inside}
+          bind:which={offered}
+          onback={() => choose(null)}
+          onedit={() => (editing = inside)}
+          onadd={() => use(addImages)}
+        />
+      {:else}
+        <div class="list">
+          <ul>
+            {#each connections as connection (connection.id)}
+              {const { id, name, pinned } = $derived(connection)}
+              {const server = $derived(isServer(connection))}
+              {const pin = $derived(pinned ? m.services_unpin() : m.services_pin())}
+              <li>
+                {#if removing?.id === id && removing.where === 'list'}
+                  <div class="asked">
+                    <strong>{name}</strong>
+                    {@render confirm(id)}
+                  </div>
+                {:else}
+                  <ServiceRow
+                    {name}
+                    detail={hostOf(connection)}
+                    pressed={server ? undefined : id === current?.id}
+                    onclick={() => (server ? enter(id) : choose(id))}
+                    ondblclick={() => !server && (editing = connection)}
                   >
-                    <Icon name="supprimer" />
-                  </button>
-                  <button
-                    class={{ pinned }}
-                    aria-label={pin}
-                    title={pin}
-                    onclick={() => pinConnection(id, !pinned)}
-                  >
-                    <Icon name="epingler" />
-                  </button>
-                </div>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-        <div class="more">
-          <button onclick={() => (editing = {})}>{m.services_new()}</button>
-          <button onclick={bring}>{m.services_import()}</button>
-        </div>
-      </div>
-      <div class="about">
-        <ServiceImage which={{ connection: current.id }} address={current.address} />
-        <strong>{current.name}</strong>
-        <p class="address">{current.address}</p>
-        {#if removing?.id === current.id && removing.where === 'about'}
-          {@render confirm(current.id)}
-        {:else}
-          <div class="change">
-            <button onclick={() => (editing = current)}>{m.services_edit()}</button>
-            <button onclick={() => (removing = { id: current.id, where: 'about' })}>
-              {m.services_remove()}
-            </button>
+                    {#snippet tools()}
+                      <button
+                        aria-label={m.services_remove()}
+                        title={m.services_remove()}
+                        onclick={() => (removing = { id, where: 'list' })}
+                      >
+                        <Icon name="supprimer" />
+                      </button>
+                      {#if server}
+                        <span class="leads"><Icon name="chevron-bas" /></span>
+                      {:else}
+                        <button
+                          class={{ pinned }}
+                          aria-label={pin}
+                          title={pin}
+                          onclick={() => pinConnection(id, !pinned)}
+                        >
+                          <Icon name="epingler" />
+                        </button>
+                      {/if}
+                    {/snippet}
+                  </ServiceRow>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          <div class="more">
+            <button onclick={() => (editing = {})}>{m.services_new()}</button>
+            <button onclick={bring}>{m.services_import()}</button>
           </div>
+        </div>
+        {#if current}
+          <ServiceAbout
+            which={{ connection: current.id }}
+            address={current.address}
+            name={current.name}
+          >
+            <p class="address">{current.address}</p>
+            {#if removing?.id === current.id && removing.where === 'about'}
+              {@render confirm(current.id)}
+            {:else}
+              <div class="change">
+                <button onclick={() => (editing = current)}>{m.services_edit()}</button>
+                <button onclick={() => (removing = { id: current.id, where: 'about' })}>
+                  {m.services_remove()}
+                </button>
+              </div>
+            {/if}
+          </ServiceAbout>
         {/if}
-      </div>
+      {/if}
     </div>
     {@render said()}
     {#snippet action()}
-      <button class="button" onclick={() => use(showService, current)}>
+      <button class="button" disabled={!which} onclick={() => use(showService)}>
         {m.services_as_basemap()}
       </button>
-      <button class="button main" onclick={() => use(addImages, current)}>
+      <button class="button main" disabled={!which} onclick={() => use(addImages)}>
         {m.services_add()}
       </button>
     {/snippet}
@@ -198,11 +247,16 @@
 <style>
   .columns {
     display: grid;
-    grid-template-columns: 1fr 264px;
-    height: 390px;
+    grid-template-columns: minmax(0, 1fr) 286px;
+    height: 430px;
     min-height: 0;
     border-top: 1px solid var(--couleur-filet);
     font: 400 var(--texte-interface) var(--police-texte);
+  }
+
+  /* Rien à montrer à droite. */
+  .one {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .list {
@@ -210,7 +264,6 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    border-right: 1px solid var(--couleur-filet);
   }
 
   ul {
@@ -221,64 +274,15 @@
   }
 
   li {
-    position: relative;
+    height: 53px;
     border-bottom: 1px solid var(--couleur-filet);
   }
 
-  .row {
+  .asked {
     display: grid;
-    width: 100%;
-    padding: 8px 22px 9px;
-    text-align: left;
-  }
-
-  /* Place des deux icônes, même cachées : le nom ne bouge pas. */
-  .own {
-    padding-right: 86px;
-  }
-
-  button.row:hover,
-  li:hover .own {
-    background: var(--couleur-retrait);
-  }
-
-  li .row[aria-pressed='true'] {
-    background: var(--couleur-choix);
-  }
-
-  .tools {
-    position: absolute;
-    inset: 0 12px 0 auto;
-    display: flex;
-    align-items: center;
-  }
-
-  /* Elles paraissent au passage de la souris ou du clavier. Une épingle posée se voit toujours. */
-  .tools button {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    color: var(--couleur-texte-2);
-    opacity: 0;
-  }
-
-  li:hover .tools button,
-  li:has(:focus-visible) .tools button,
-  .tools .pinned {
-    opacity: 1;
-  }
-
-  .tools button:hover {
-    color: var(--couleur-texte);
-  }
-
-  .tools .pinned {
-    color: var(--couleur-accent-texte);
-  }
-
-  button:focus-visible {
-    outline-offset: -2px;
+    align-content: center;
+    height: 100%;
+    padding: 0 22px;
   }
 
   strong {
@@ -286,6 +290,10 @@
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  button:focus-visible {
+    outline-offset: -2px;
   }
 
   .more {
@@ -308,29 +316,8 @@
     text-underline-offset: 3px;
   }
 
-  .about {
-    display: grid;
-    align-content: start;
-    gap: 6px;
-    min-width: 0;
-    padding: 16px 22px;
-    overflow: auto;
-    scrollbar-width: thin;
-  }
-
-  .about > :global(.frame) {
-    height: 220px;
-    margin-bottom: 4px;
-  }
-
-  .about p {
-    font-size: 13px;
-    line-height: 18px;
-  }
-
   .address {
     color: var(--couleur-texte-2);
-    overflow-wrap: anywhere;
   }
 
   .change {

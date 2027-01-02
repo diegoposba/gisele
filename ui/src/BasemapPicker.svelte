@@ -27,12 +27,22 @@
   const service = $derived(typeof selected === 'object' ? selected.service : null);
   const current = $derived(basemaps.find(({ id }) => id === selected) ?? basemaps[0]);
   const trouble = $derived(services.base);
-  const pinned = $derived(services.connections.filter((own) => own.pinned));
+  /** Connexions et couches de services que l'utilisateur a épinglées. */
+  const pinned = $derived(
+    services.connections.flatMap((own): { key: string; named: Named; which: Which }[] => [
+      ...(own.pinned ? [{ key: `${own.id}`, named: own, which: { connection: own.id } }] : []),
+      ...own.pins.map((pin) => ({
+        key: `${own.id} ${pin.layer}`,
+        named: pin,
+        which: { pin: { connection: own.id, layer: pin.layer } },
+      })),
+    ]),
+  );
   /** Celle des épinglées qui est affichée. Deux connexions au même service se distinguent au nom. */
   const shown = $derived.by(() => {
     if (!service) return undefined;
-    const same = pinned.filter((own) => isSame(own, service));
-    return same.find(({ name }) => name === service.name) ?? same[0];
+    const same = pinned.filter(({ named }) => isSame(named, service));
+    return same.find(({ named }) => named.name === service.name) ?? same[0];
   });
 
   function close() {
@@ -155,8 +165,8 @@
       {#each basemaps.filter(({ id }) => id !== 'none') as basemap (basemap.id)}
         {@render proposed(basemap)}
       {/each}
-      {#each pinned as connection (connection.id)}
-        {@render own(connection, { connection: connection.id }, connection === shown)}
+      {#each pinned as pin (pin.key)}
+        {@render own(pin.named, pin.which, pin === shown)}
       {/each}
       <!-- Affiché sans être épinglé : il ne reste là que tant qu'il est choisi. -->
       {#if service && !shown}{@render own(service, 'basemap', true)}{/if}

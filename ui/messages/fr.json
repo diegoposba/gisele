@@ -560,7 +560,7 @@
   "service_new_title": "Nouvelle connexion",
   "service_edit_title": "Modifier la connexion",
   "service_name": "Nom",
-  "service_address": "Adresse XYZ",
+  "service_address": "Adresse",
   "service_more": "Plus de réglages",
   "service_zooms": "Zooms",
   "service_zooms_to": "à",
@@ -597,5 +597,17 @@
   "service_password_hide": "Masquer le mot de passe",
   "services_pin": "Épingler aux fonds de carte",
   "services_unpin": "Retirer des fonds de carte",
-  "services_empty": "Pas encore de flux."
+  "services_empty": "Pas encore de flux.",
+  "service_address_kinds": "XYZ ou WMTS",
+  "services_back": "Retour aux flux",
+  "services_again": "Actualiser la liste",
+  "services_search": "Rechercher une couche",
+  "services_reading": "Lecture de la liste des couches…",
+  "services_found": "{count} sur {total} couches",
+  "services_layer": "{count} couche",
+  "services_layers": "{count} couches",
+  "services_style": "Style",
+  "service_error_list": "Il n’y a ni images en {z}/{x}/{y}, ni service WMTS à cette adresse.",
+  "service_error_format": "Gisèle ne sait pas lire les images de cette couche.",
+  "service_error_grid": "Le découpage de cette couche n’est pas encore pris en charge."
 }
