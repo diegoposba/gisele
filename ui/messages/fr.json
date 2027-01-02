@@ -548,8 +548,6 @@
   "credit_versatiles": "© VersaTiles",
   "services_title": "Flux",
   "services_menu": "Ajouter un flux…",
-  "services_world_detail": "Monde entier, VersaTiles",
-  "services_world_text": "Le monde par satellite, et des photos détaillées là où un pays les publie, comme en France.",
   "services_new": "Nouvelle connexion…",
   "services_import": "Importer un XML…",
   "services_import_title": "Importer des connexions XYZ",
@@ -598,5 +596,6 @@
   "service_password_show": "Voir le mot de passe",
   "service_password_hide": "Masquer le mot de passe",
   "services_pin": "Épingler aux fonds de carte",
-  "services_unpin": "Retirer des fonds de carte"
+  "services_unpin": "Retirer des fonds de carte",
+  "services_empty": "Pas encore de flux."
 }

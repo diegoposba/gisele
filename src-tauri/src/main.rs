@@ -96,8 +96,6 @@ fn show_basemap(basemap: Basemap, app: AppHandle, layers: tauri::State<'_, Layer
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Which {
-    /// Photos aériennes du monde.
-    World,
     /// Celui que l'utilisateur a choisi pour le fond de carte.
     Basemap,
     Connection(u32),
@@ -108,7 +106,6 @@ enum Which {
 impl Which {
     fn find(&self, app: &AppHandle) -> Result<Named, &'static str> {
         let found = match self {
-            Self::World => Some(services::world()),
             Self::Basemap => match app.state::<Layers>().list().basemap {
                 Some(Basemap::Service(own)) => Some(own),
                 _ => None,
@@ -208,11 +205,10 @@ fn service_preview(which: Which, app: AppHandle) -> Result<Response, &'static st
     Ok(Response::new(image))
 }
 
-/// Ajoute les images d'un service à la carte. `name` : nom de la couche, si ce n'est pas le sien.
+/// Ajoute les images d'un service à la carte.
 #[tauri::command]
-fn add_images(which: Which, name: Option<String>, app: AppHandle) -> Result<(), &'static str> {
-    let mut own = which.find(&app)?;
-    own.name = name.unwrap_or(own.name);
+fn add_images(which: Which, app: AppHandle) -> Result<(), &'static str> {
+    let own = which.find(&app)?;
     app.state::<Layers>().add_images(&app, own);
     Ok(())
 }
@@ -220,10 +216,7 @@ fn add_images(which: Which, name: Option<String>, app: AppHandle) -> Result<(), 
 /// Fait d'un service le fond de carte.
 #[tauri::command]
 fn show_service(which: Which, app: AppHandle) -> Result<(), &'static str> {
-    let basemap = match which {
-        Which::World => Basemap::World,
-        _ => Basemap::Service(which.find(&app)?),
-    };
+    let basemap = Basemap::Service(which.find(&app)?);
     app.state::<Layers>().show_basemap(&app, basemap);
     Ok(())
 }

@@ -548,8 +548,6 @@
   "credit_versatiles": "© VersaTiles",
   "services_title": "Online services",
   "services_menu": "Add an online service…",
-  "services_world_detail": "Whole world, VersaTiles",
-  "services_world_text": "The world from satellite, and detailed photos where a country publishes them, as in France.",
   "services_new": "New connection…",
   "services_import": "Import an XML…",
   "services_import_title": "Import XYZ connections",
@@ -598,5 +596,6 @@
   "service_password_show": "Show the password",
   "service_password_hide": "Hide the password",
   "services_pin": "Pin to basemaps",
-  "services_unpin": "Unpin from basemaps"
+  "services_unpin": "Unpin from basemaps",
+  "services_empty": "No online services yet."
 }

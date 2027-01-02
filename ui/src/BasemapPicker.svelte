@@ -88,6 +88,14 @@
   </span>
 {/snippet}
 
+{#snippet proposed(basemap: Choice)}
+  <button aria-pressed={basemap.id === selected} onclick={() => choose(basemap.id)}>
+    {@render thumbnail(basemap)}
+    <span class="name">{basemap.name()}</span>
+    <span class="detail">{basemap.detail()}</span>
+  </button>
+{/snippet}
+
 {#snippet photo({ address }: Named, which: Which, locked: boolean)}
   <span class="thumbnail other">
     <!-- Se voit à la place d'une image qui ne vient pas. -->
@@ -144,18 +152,18 @@
       aria-label={m.basemap_title()}
       {@attach place}
     >
-      {#each basemaps as basemap (basemap.id)}
-        <button aria-pressed={basemap.id === selected} onclick={() => choose(basemap.id)}>
-          {@render thumbnail(basemap)}
-          <span class="name">{basemap.name()}</span>
-          <span class="detail">{basemap.detail()}</span>
-        </button>
+      {#each basemaps.filter(({ id }) => id !== 'none') as basemap (basemap.id)}
+        {@render proposed(basemap)}
       {/each}
       {#each pinned as connection (connection.id)}
         {@render own(connection, { connection: connection.id }, connection === shown)}
       {/each}
       <!-- Affiché sans être épinglé : il ne reste là que tant qu'il est choisi. -->
       {#if service && !shown}{@render own(service, 'basemap', true)}{/if}
+      <!-- Après tous les vrais fonds, quel que soit leur nombre. -->
+      {#each basemaps.filter(({ id }) => id === 'none') as basemap (basemap.id)}
+        {@render proposed(basemap)}
+      {/each}
       <button onclick={() => openServices()}>
         <span class="thumbnail other"><Icon name="flux" /></span>
         <span class="name">{m.basemap_other()}</span>

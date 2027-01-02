@@ -27,7 +27,7 @@
   };
   let { locked = null, onclose }: Props = $props();
 
-  /** Connexion choisie. `null` : les photos du monde. */
+  /** Connexion choisie. `null` : la première. */
   let chosen = $state<number | null>(null);
   /** Connexion que l'on écrit : une nouvelle si elle n'a pas de numéro. */
   // svelte-ignore state_referenced_locally (au départ seulement)
@@ -37,8 +37,7 @@
   let removing = $state.raw<{ id: number; where: 'list' | 'about' } | null>(null);
 
   const connections = $derived(services.connections);
-  const current = $derived(connections.find(({ id }) => id === chosen));
-  const which = $derived<Which>(current ? { connection: current.id } : 'world');
+  const current = $derived(connections.find(({ id }) => id === chosen) ?? connections[0]);
 
   function choose(id: number | null) {
     chosen = id;
@@ -76,9 +75,9 @@
     if (locked) onclose();
   }
 
-  async function use(act: (which: Which) => Promise<unknown>) {
+  async function use(act: (which: Which) => Promise<unknown>, { id }: Connection) {
     try {
-      await act(which);
+      await act({ connection: id });
       onclose();
     } catch (code) {
       fail(code);
@@ -96,6 +95,12 @@
   </div>
 {/snippet}
 
+{#snippet said()}
+  {#if message}
+    <p class={['message', { failed: message.failed }]} role="status">{message.text}</p>
+  {/if}
+{/snippet}
+
 {#if editing}
   <ConnectionForm
     connection={editing}
@@ -103,17 +108,20 @@
     onsaved={saved}
     onclose={() => (locked ? onclose() : (editing = null))}
   />
+{:else if !current}
+  <Dialog title={m.services_title()} {onclose}>
+    <p class="empty">{m.services_empty()}</p>
+    {@render said()}
+    {#snippet action()}
+      <button class="button" onclick={bring}>{m.services_import()}</button>
+      <button class="button main" onclick={() => (editing = {})}>{m.services_new()}</button>
+    {/snippet}
+  </Dialog>
 {:else}
   <Dialog title={m.services_title()} wide {onclose}>
     <div class="columns">
       <div class="list">
         <ul>
-          <li>
-            <button class="row" aria-pressed={!current} onclick={() => choose(null)}>
-              <strong>{m.basemap_world()}</strong>
-              <span class="detail">{m.services_world_detail()}</span>
-            </button>
-          </li>
           {#each connections as connection (connection.id)}
             {const { id, name, pinned } = $derived(connection)}
             {const pin = $derived(pinned ? m.services_unpin() : m.services_pin())}
@@ -126,7 +134,7 @@
               {:else}
                 <button
                   class="row own"
-                  aria-pressed={id === chosen}
+                  aria-pressed={id === current?.id}
                   onclick={() => choose(id)}
                   ondblclick={() => (editing = connection)}
                 >
@@ -160,31 +168,29 @@
         </div>
       </div>
       <div class="about">
-        <ServiceImage {which} address={current?.address ?? 'world'} />
-        <strong>{current?.name ?? m.basemap_world()}</strong>
-        {#if current}
-          <p class="address">{current.address}</p>
-          {#if removing?.id === current.id && removing.where === 'about'}
-            {@render confirm(current.id)}
-          {:else}
-            <div class="change">
-              <button onclick={() => (editing = current)}>{m.services_edit()}</button>
-              <button onclick={() => (removing = { id: current.id, where: 'about' })}>
-                {m.services_remove()}
-              </button>
-            </div>
-          {/if}
+        <ServiceImage which={{ connection: current.id }} address={current.address} />
+        <strong>{current.name}</strong>
+        <p class="address">{current.address}</p>
+        {#if removing?.id === current.id && removing.where === 'about'}
+          {@render confirm(current.id)}
         {:else}
-          <p>{m.services_world_text()}</p>
+          <div class="change">
+            <button onclick={() => (editing = current)}>{m.services_edit()}</button>
+            <button onclick={() => (removing = { id: current.id, where: 'about' })}>
+              {m.services_remove()}
+            </button>
+          </div>
         {/if}
       </div>
     </div>
-    {#if message}
-      <p class={['message', { failed: message.failed }]} role="status">{message.text}</p>
-    {/if}
+    {@render said()}
     {#snippet action()}
-      <button class="button" onclick={() => use(showService)}>{m.services_as_basemap()}</button>
-      <button class="button main" onclick={() => use(addImages)}>{m.services_add()}</button>
+      <button class="button" onclick={() => use(showService, current)}>
+        {m.services_as_basemap()}
+      </button>
+      <button class="button main" onclick={() => use(addImages, current)}>
+        {m.services_add()}
+      </button>
     {/snippet}
   </Dialog>
 {/if}
@@ -332,6 +338,11 @@
     flex-wrap: wrap;
     gap: 4px 16px;
     font-size: 13px;
+  }
+
+  .empty {
+    padding: 4px 22px 18px;
+    font: 400 var(--texte-interface) var(--police-texte);
   }
 
   .message {

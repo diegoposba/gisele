@@ -22,8 +22,8 @@ export type Named = Service & { name: string };
 /** `pinned` : toujours proposée parmi les fonds de carte. */
 export type Connection = Named & { id: number; pinned: boolean };
 
-/** Service dont on parle à Rust : photos du monde, fond de carte, connexion ou couche. */
-export type Which = 'world' | 'basemap' | { connection: number } | { layer: number };
+/** Service dont on parle à Rust : fond de carte, connexion ou couche. */
+export type Which = 'basemap' | { connection: number } | { layer: number };
 
 /** Clé d'une adresse en cours d'écriture : un texte nouveau, ou son rang dans le coffre. */
 export type Held = string | number;
@@ -161,10 +161,8 @@ export async function importConnections(): Promise<number | null> {
   return count;
 }
 
-/** Les photos du monde prennent leur nom dans la langue de l'interface. */
 export function addImages(which: Which) {
-  const name = which === 'world' ? m.basemap_world() : null;
-  return invoke('add_images', { which, name });
+  return invoke('add_images', { which });
 }
 
 export function showService(which: Which) {

@@ -565,7 +565,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - La taille des images se lit sur la première : des images de 512 px se prennent un zoom plus loin. Celles qui portent « @2x » restent à leur taille, sans quoi leurs textes seraient trop gros.
   - Là où un service n'a rien d'aussi détaillé, son image la plus proche est agrandie. Une image absente n'est demandée qu'une fois.
   - Une couche d'images s'ajoute sous les couches de données, qu'elle ne cache donc pas. Elle a son œil, son opacité, son groupe ; ses couleurs ne se règlent pas.
-- **Photos du monde** : VersaTiles, sans clé, sous licences libres : le monde par satellite jusqu'au zoom 12, et des photos détaillées dans une quarantaine de pays et de régions, dont la France. Son serveur ne promet rien : s'il ne répond pas, celles de l'IGN le remplacent. Google, Bing et Esri sont propriétaires : ils ne sont contactés que si l'utilisateur ajoute leur adresse.
+- **Photos du monde** : un fond de carte proposé d'office, et non un flux : Diego ne les veut pas deux fois. VersaTiles, sans clé, sous licences libres : le monde par satellite jusqu'au zoom 12, et des photos détaillées dans une quarantaine de pays et de régions, dont la France. Son serveur ne promet rien : s'il ne répond pas, celles de l'IGN le remplacent. Google, Bing et Esri sont propriétaires : ils ne sont contactés que si l'utilisateur ajoute leur adresse.
 - **Projet** : version 3 du format, seulement s'il contient un service.
 - **Limites** :
   - Une clé écrite dans le chemin de l'adresse, courte et sans forme connue, n'est pas reconnue : elle resterait visible.

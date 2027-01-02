@@ -67,7 +67,7 @@ Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 déc
   - [x] Premier temps : l'onglet « Étiquettes » de la symbologie, pour les points et les polygones. *Test : symbologie, « Étiquettes », « Afficher les étiquettes » ; le champ des noms est déjà choisi ; zoomer, tourner, passer en 3D : rien ne clignote ni ne se recouvre ; changer de police, de style, de contour ; filtrer ; Annuler et le projet suivent.*
   - [x] Second temps : textes qui suivent les lignes, zooms d'affichage. *Test : une couche de routes ou de rivières ; le nom suit la courbe et ne s'écrit qu'une fois ; tourner et incliner la carte ; le mettre au-dessus, droit, répété ; limiter les zooms.*
 - [~] **M3.10** Flux d'images
-  - [ ] Première partie : connexions XYZ avec leur clé, import d'un XML, épingle, photos du monde (D040). *Test : écrire une connexion avec sa clé ; importer un fichier de QGIS ; épingler une connexion, changer de fond, la retrouver ; photos du monde en fond, puis en couche ; opacité, ordre, Annuler ; enregistrer et rouvrir ; couper le réseau.*
+  - [ ] Première partie : connexions XYZ avec leur clé, import d'un XML, épingle, photos du monde (D040). *Test : écrire une connexion avec sa clé ; importer un fichier de QGIS ; épingler une connexion, changer de fond, la retrouver ; photos du monde en fond, un flux en couche ; opacité, ordre, Annuler ; enregistrer et rouvrir ; couper le réseau.*
   - [ ] Seconde partie : WMTS et WMS (dont GeoServer), catalogue Géoplateforme
 - [ ] **M3.11** WFS (dont GeoServer)
 - [ ] **M3.12** Export SVG, sans fond de carte

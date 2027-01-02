@@ -100,7 +100,8 @@ pub struct Named {
     pub service: Service,
 }
 
-/// Photos aériennes du monde, pour en faire une couche. Son nom vient de l'interface.
+/// Photos aériennes du monde, comme un service de l'utilisateur, pour les essais.
+#[cfg(test)]
 pub fn world() -> Named {
     let Tiling { zooms, side, dense } = Online::world().tiling;
     Named {
