@@ -8,8 +8,8 @@ use gisele_core::grid::{Grid, METERS_PER_DEGREE};
 use gisele_core::projection::EARTH_CIRCUMFERENCE;
 
 use crate::ReadError;
-use crate::address::{encode, endpoint, with_parameters};
-use crate::catalog::{Catalog, MATRIX, Offer, Pyramid, SET, STYLE, Style, Unfit};
+use crate::address::{encode, endpoint, reachable, with_parameters};
+use crate::catalog::{Catalog, MATRIX, Offer, Pyramid, SET, STYLE, Style, Unfit, info_rank, rank};
 use crate::xml::Node;
 
 /// Taille d'un pixel, en mètres, d'où la norme tire ses échelles.
@@ -41,15 +41,15 @@ pub fn read_wmts(bytes: &[u8], asked: &str) -> Result<Catalog, ReadError> {
             ))
         })
         .collect();
-    let tiles = root.get("OperationsMetadata").and_then(|operations| {
-        let mut operations = operations.all("Operation");
-        let get = operations.find(|own| own.attribute("name") == Some("GetTile"))?;
-        get.get("DCP/HTTP").and_then(by_parameters)
-    });
-    let tiles = endpoint(tiles.unwrap_or(asked), asked);
-    let offers = layers
-        .iter()
-        .filter_map(|layer| offer(layer, &sets, &tiles));
+    let operation = |name: &str| {
+        let mut all = root.get("OperationsMetadata")?.all("Operation");
+        let own = all.find(|own| own.attribute("name") == Some(name))?;
+        own.get("DCP/HTTP").and_then(by_parameters)
+    };
+    let tiles = endpoint(operation("GetTile").unwrap_or(asked), asked);
+    let infos = operation("GetFeatureInfo").map(|told| endpoint(told, asked));
+    let addresses = [Some(&*tiles), infos.as_deref()];
+    let offers = (layers.iter()).filter_map(|layer| offer(layer, &sets, addresses, asked));
     Ok(Catalog {
         title: root.text("ServiceIdentification/Title").map(str::to_owned),
         provider: (root.text("ServiceProvider/ProviderName")).map(str::to_owned),
@@ -86,7 +86,13 @@ fn pair(text: &str) -> Option<[f64; 2]> {
     }
 }
 
-fn offer(layer: &Node, sets: &HashMap<&str, Option<Set>>, tiles: &str) -> Option<Offer> {
+/// `addresses` : où demander ses images, et ce qu'il y a à un endroit.
+fn offer(
+    layer: &Node,
+    sets: &HashMap<&str, Option<Set>>,
+    [tiles, infos]: [Option<&str>; 2],
+    asked: &str,
+) -> Option<Offer> {
     let id = layer.text("Identifier")?;
     let format = (layer.all("Format").map(Node::content))
         .filter_map(|format| Some((rank(format)?, format)))
@@ -115,6 +121,8 @@ fn offer(layer: &Node, sets: &HashMap<&str, Option<Set>>, tiles: &str) -> Option
         Some(Style {
             id: style.text("Identifier")?.to_owned(),
             title: style.text("Title").map(str::to_owned),
+            legend: (style.get("LegendURL").and_then(|own| own.attribute("href")))
+                .map(|told| reachable(told, asked)),
         })
     });
     let extra = layer.all("Dimension").filter_map(|dimension| {
@@ -131,57 +139,57 @@ fn offer(layer: &Node, sets: &HashMap<&str, Option<Set>>, tiles: &str) -> Option
         Some(_) => None,
     };
     let format = format.map_or("", |(_, format)| format);
+    let asked = |address: &str, request: &str, more: &[(&str, String)]| {
+        let own = [
+            ("SERVICE", "WMTS".to_owned()),
+            ("REQUEST", request.to_owned()),
+            ("VERSION", "1.0.0".to_owned()),
+            ("LAYER", encode(id)),
+            ("STYLE", STYLE.to_owned()),
+            ("FORMAT", encode(format)),
+            ("TILEMATRIXSET", SET.to_owned()),
+            ("TILEMATRIX", MATRIX.to_owned()),
+            ("TILECOL", "{x}".to_owned()),
+            ("TILEROW", "{y}".to_owned()),
+        ];
+        let extra = extra.iter().map(|(name, value)| (*name, encode(value)));
+        with_parameters(
+            address,
+            own.into_iter().chain(extra).chain(more.iter().cloned()),
+        )
+    };
+    let formats = layer.all("InfoFormat").map(Node::content);
+    let wanted = formats.filter_map(|format| Some((info_rank(format)?, format)));
+    let info = wanted.min().and_then(|(_, wanted)| {
+        let place = [("I", "{i}".to_owned()), ("J", "{j}".to_owned())];
+        let more = [&[("INFOFORMAT", encode(wanted))][..], &place].concat();
+        let ready = template(layer, "FeatureInfo", wanted, &extra);
+        ready.or_else(|| Some(asked(infos?, "GetFeatureInfo", &more)))
+    });
     Some(Offer {
         id: id.to_owned(),
         title: layer.text("Title").unwrap_or(id).to_owned(),
         about: layer.text("Abstract").map(str::to_owned),
+        group: None,
         keywords: keywords.map(|own| own.content().to_owned()).collect(),
         styles: styles.collect(),
-        address: template(layer, format, &extra).unwrap_or_else(|| {
-            let fixed = [
-                ("SERVICE", "WMTS"),
-                ("REQUEST", "GetTile"),
-                ("VERSION", "1.0.0"),
-            ];
-            let fixed = fixed.map(|(name, value)| (name, value.to_owned()));
-            let own = [
-                ("LAYER", encode(id)),
-                ("STYLE", STYLE.to_owned()),
-                ("FORMAT", encode(format)),
-                ("TILEMATRIXSET", SET.to_owned()),
-                ("TILEMATRIX", MATRIX.to_owned()),
-                ("TILECOL", "{x}".to_owned()),
-                ("TILEROW", "{y}".to_owned()),
-            ];
-            let extra = extra.iter().map(|(name, value)| (*name, encode(value)));
-            with_parameters(tiles, fixed.into_iter().chain(own).chain(extra))
-        }),
+        address: template(layer, "tile", format, &extra)
+            .unwrap_or_else(|| asked(tiles.unwrap_or_default(), "GetTile", &[])),
+        info,
+        systems: Vec::new(),
+        credit: None,
         pyramids,
         region,
         trouble,
     })
 }
 
-/// Préférence pour un format. `None` : Gisèle ne sait pas le lire. Le PNG d'abord, pour que ce qui
-/// est sous la couche se voie là où elle est vide.
-fn rank(format: &str) -> Option<u8> {
-    let kind = format.split(';').next()?.trim().to_ascii_lowercase();
-    match &*kind {
-        // Du JPEG, sauf là où il y a du vide.
-        "image/vnd.jpeg-png" => Some(0),
-        "image/png" => Some(1),
-        "image/webp" => Some(2),
-        "image/png8" | "image/png24" | "image/png32" => Some(3),
-        "image/jpeg" | "image/jpg" => Some(4),
-        _ => None,
-    }
-}
-
 /// Adresse toute faite d'un service qui met les réglages dans le chemin.
-fn template(layer: &Node, format: &str, extra: &[(&str, &str)]) -> Option<String> {
+/// `kind` : « tile » pour ses images.
+fn template(layer: &Node, kind: &str, format: &str, extra: &[(&str, &str)]) -> Option<String> {
     let mut all = layer.all("ResourceURL");
     let own = all.find(|own| {
-        own.attribute("resourceType") == Some("tile") && own.attribute("format") == Some(format)
+        own.attribute("resourceType") == Some(kind) && own.attribute("format") == Some(format)
     })?;
     let mut address = own.attribute("template")?.to_owned();
     let places = [
@@ -190,6 +198,8 @@ fn template(layer: &Node, format: &str, extra: &[(&str, &str)]) -> Option<String
         ("tilematrix", MATRIX.to_owned()),
         ("tilecol", "{x}".to_owned()),
         ("tilerow", "{y}".to_owned()),
+        ("i", "{i}".to_owned()),
+        ("j", "{j}".to_owned()),
     ];
     let extra = extra
         .iter()
@@ -402,7 +412,9 @@ impl Set {
             span: self.grid.span,
             first: self.first + from as u8,
             levels: self.levels[from..=to].to_vec(),
+            depth: 0,
             shifts: shifts.to_vec(),
+            north_first: false,
             side: self.side,
             within,
         })
@@ -540,7 +552,8 @@ mod tests {
     fn url(offer: &Offer, rank: usize, id: TileId) -> String {
         let pyramid = offer.pyramids[rank].clone();
         let address = offer
-            .address(&offer.styles[0].id)
+            .address
+            .replace(STYLE, &encode(&offer.styles[0].id))
             .replace(SET, &pyramid.set);
         let source = TileSource {
             pyramid: Some(pyramid.into()),

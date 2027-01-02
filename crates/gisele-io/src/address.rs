@@ -154,9 +154,9 @@ pub fn of_list(address: &str, kind: &str, version: &str) -> String {
     with_parameters(&endpoint(address, address), asked)
 }
 
-/// Adresse où interroger un service, sans ce qu'on lui demande. `told` : celle qu'il donne ;
-/// `asked` : celle où il a répondu, avec la clé de l'utilisateur.
-pub fn endpoint(told: &str, asked: &str) -> String {
+/// Adresse que donne un service, telle que l'on peut s'en servir. `asked` : celle où il a répondu,
+/// avec la clé de l'utilisateur.
+pub fn reachable(told: &str, asked: &str) -> String {
     let parts = |address: &str| {
         let (scheme, rest) = address.split_once("://").unwrap_or(("https", address));
         let end = rest.find(['/', '?']).unwrap_or(rest.len());
@@ -181,7 +181,12 @@ pub fn endpoint(told: &str, asked: &str) -> String {
     };
     let mine = query.split('&').filter_map(|pair| pair.split_once('='));
     let mine = mine.filter(|(name, _)| !ASKED.contains(&&*name.to_ascii_lowercase()));
-    let whole = with_parameters(&whole, mine.map(|(name, value)| (name, value.to_owned())));
+    with_parameters(&whole, mine.map(|(name, value)| (name, value.to_owned())))
+}
+
+/// La même, sans ce qu'on y demande.
+pub fn endpoint(told: &str, asked: &str) -> String {
+    let whole = reachable(told, asked);
     let (path, query) = whole.split_once('?').unwrap_or((&whole, ""));
     let kept = query.split('&').filter(|pair| {
         let name = pair.split('=').next().unwrap_or_default();

@@ -225,7 +225,9 @@ fn a_sample_is_found_further_away() {
         span: [1.0; 2],
         first: 0,
         levels: Vec::new(),
+        depth: 1,
         shifts: Vec::new(),
+        north_first: false,
         side: 256,
         within: [0.0, 0.0, 1.0, 1.0],
     };

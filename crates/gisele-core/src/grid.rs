@@ -30,6 +30,34 @@ impl Grid {
         })
     }
 
+    /// Celui dont le niveau 0 est le monde de la carte, dans cette projection.
+    pub fn of_map(projection: Projection) -> Option<Self> {
+        // Jusqu'au milieu seulement : le monde se répète, et son bord est est aussi son bord ouest.
+        let [x0, y0] = projection.coordinates([0.0, 0.0]);
+        let [x1, y1] = projection.coordinates([0.5, 0.5]);
+        Some(Self {
+            crs: Crs::from_code(projection.code())?,
+            corner: [x0, y0],
+            span: [2.0 * (x1 - x0), 2.0 * (y0 - y1)],
+        })
+    }
+
+    /// Un carré qui contient une région, donnée en degrés.
+    pub fn around(crs: Crs, region: [f64; 4]) -> Option<Self> {
+        let unit = Self {
+            crs,
+            corner: [0.0; 2],
+            span: [1.0; 2],
+        };
+        let [x0, y0, x1, y1] = unit.cover(region)?;
+        let side = (x1 - x0).max(y1 - y0);
+        (side > 0.0).then_some(Self {
+            crs,
+            corner: [x0, -y0],
+            span: [side; 2],
+        })
+    }
+
     /// Tuiles du niveau 0 et leurs parts, vers le système du service.
     fn at(&self, [x, y]: [f64; 2]) -> Position {
         [

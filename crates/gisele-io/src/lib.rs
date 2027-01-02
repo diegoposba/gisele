@@ -13,6 +13,7 @@ pub mod fetch;
 mod filter;
 mod geojson;
 mod geopackage;
+mod info;
 mod join;
 pub mod loader;
 mod points;
@@ -20,12 +21,13 @@ mod query;
 mod shapefile;
 pub mod vector;
 mod wkb;
+mod wms;
 mod wmts;
 mod xml;
 
 pub use attributes::{Attributes, Column, Field, Page, Value};
 pub use cache::TileCache;
-pub use catalog::{Catalog, Offer, Pyramid, Style, Unfit};
+pub use catalog::{Catalog, Offer, Pyramid, Style, System, Unfit};
 pub use column::{
     ColumnSummary, ColumnValues, Counted, Ranked, firsts, fold, found, same_values, starts_with,
 };
@@ -34,6 +36,7 @@ pub use csv::{Csv, CsvColumn, CsvSettings, Kind, Separator};
 pub use encoding::Encoding;
 pub use fetch::{Fetch, FetchError, HttpFetcher, Response};
 pub use filter::{Filter, Rule, keep};
+pub use info::read_info;
 pub use join::{Added, Joined, Relation, suggest};
 pub use loader::{Sample, TileEvent, TileLoader, Trouble, sample};
 pub use points::{Points, Spots};
@@ -42,6 +45,7 @@ pub use shapefile::without_companions;
 pub use vector::{
     Contents, Dataset, EXTENSIONS, ReadError, Table, read_again, read_file, read_table,
 };
+pub use wms::read_wms;
 pub use wmts::read_wmts;
 
 use std::fmt;
@@ -68,6 +72,8 @@ pub struct TileSource {
     /// Son propre découpage, s'il en a un : il nomme ses niveaux, et compte parfois les carrés à
     /// partir d'un autre coin.
     pub pyramid: Option<Arc<Pyramid>>,
+    /// Adresse où lui demander ce qu'il y a à un endroit.
+    pub info: Option<String>,
 }
 
 /// Ses clés ne doivent paraître nulle part.
@@ -95,10 +101,47 @@ impl TileSource {
         }
     }
 
-    pub fn tile_url(&self, mut id: TileId) -> String {
-        let Some(pyramid) = &self.pyramid else {
-            return address::of_tile(&self.url, id);
-        };
+    pub fn tile_url(&self, id: TileId) -> String {
+        match &self.pyramid {
+            Some(pyramid) => pyramid.fill(&self.url, id),
+            None => address::of_tile(&self.url, id),
+        }
+    }
+
+    /// Adresse où demander ce qu'il y a à un endroit. `place` : en tuiles du niveau 0 de son
+    /// découpage ; `pixel` : largeur d'un pixel de l'écran, dans la même unité. `None` : le service
+    /// ne sait pas le dire.
+    pub fn info_url(&self, place: [f64; 2], pixel: f64) -> Option<String> {
+        let (address, pyramid) = (self.info.as_ref()?, self.pyramid.as_ref()?);
+        if address.contains(catalog::BOX) {
+            let half = pixel * f64::from(info::SIDE) / 2.0;
+            let [x, y] = place;
+            let sides = pyramid.sides([x - half, y - half, x + half, y + half]);
+            return Some(address.replace(catalog::BOX, &sides));
+        }
+        // Dans un service déjà découpé, l'image qui se voit à ce zoom, et le pixel touché.
+        let side = f64::from(pyramid.side);
+        let [least, most] = pyramid.tiling()?.zooms.map(f64::from);
+        let z = -(pixel * side).log2();
+        let z = z.round().clamp(least, most);
+        let [x, y] = place.map(|v| v * z.exp2());
+        let id = TileId::new(z as u8, x as u32, y as u32);
+        let [i, j] = [x, y].map(|v| (v.fract() * side) as u32);
+        let address = address.replace("{i}", &i.to_string());
+        Some(pyramid.fill(&address.replace("{j}", &j.to_string()), id))
+    }
+}
+
+impl Pyramid {
+    /// Met un carré à sa place dans une adresse.
+    fn fill(&self, address: &str, mut id: TileId) -> String {
+        let pyramid = self;
+        if address.contains(catalog::BOX) {
+            let n = f64::from(id.z).exp2();
+            let [x, y] = [id.x, id.y].map(f64::from);
+            let sides = pyramid.sides([x / n, y / n, (x + 1.0) / n, (y + 1.0) / n]);
+            return address.replace(catalog::BOX, &sides);
+        }
         let rank = usize::from(id.z.saturating_sub(pyramid.first));
         if let Some([columns, rows]) = pyramid.shifts.get(rank) {
             id.x = id.x.saturating_sub(*columns);
@@ -106,7 +149,7 @@ impl TileSource {
         }
         let level = pyramid.levels.get(rank).map_or("", |name| name);
         address::of_tile(
-            &self.url.replace(catalog::MATRIX, &address::encode(level)),
+            &address.replace(catalog::MATRIX, &address::encode(level)),
             id,
         )
     }

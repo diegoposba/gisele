@@ -2,17 +2,19 @@
 
 use gisele_core::crs::Crs;
 use gisele_core::grid::Grid;
-use gisele_core::projection::EARTH_CIRCUMFERENCE;
+use gisele_core::projection::{EARTH_CIRCUMFERENCE, Projection};
 use gisele_core::tile::Tiling;
 use serde::{Deserialize, Serialize};
-
-use crate::address::encode;
 
 /// Places du style, du découpage et du niveau dans l'adresse d'une image. Celles du carré sont les
 /// mêmes que pour toute adresse : voir [`crate::address`].
 pub const STYLE: &str = "{style}";
 pub const SET: &str = "{set}";
 pub const MATRIX: &str = "{matrix}";
+/// Place des bords de l'image, pour un service qui dessine ce qu'on lui demande.
+pub const BOX: &str = "{bbox}";
+/// Niveaux d'un tel service : il n'en a pas lui-même.
+const DEPTH: u8 = 22;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,30 +33,91 @@ pub struct Offer {
     pub id: String,
     pub title: String,
     pub about: Option<String>,
+    /// Titres des groupes dont elle fait partie.
+    pub group: Option<String>,
     pub keywords: Vec<String>,
     /// Le premier est celui que le service choisit lui-même. Il peut n'y en avoir aucun.
     pub styles: Vec<Style>,
     /// Adresse de ses images, avec la place de chaque chose.
     pub address: String,
+    /// Adresse où demander ce qu'il y a à un endroit, si le service sait le dire.
+    pub info: Option<String>,
     /// Découpages que Gisèle sait lire, le plus utile d'abord.
     pub pyramids: Vec<Pyramid>,
+    /// Systèmes où demander ses images, si le service les dessine à la demande.
+    pub systems: Vec<System>,
     /// Ce qu'elle couvre : ouest, sud, est, nord, en degrés.
     pub region: Option<[f64; 4]>,
+    /// Source à citer, si ce n'est pas celle du service.
+    pub credit: Option<String>,
     /// Pourquoi elle ne peut pas être montrée.
     pub trouble: Option<Unfit>,
 }
 
 impl Offer {
-    /// Adresse de ses images dans un style. Il reste à y mettre le découpage.
-    pub fn address(&self, style: &str) -> String {
-        self.address.replace(STYLE, &encode(style))
+    /// Ses découpages : ceux du service, ou les nôtres s'il dessine ce qu'on lui demande. Ils ont
+    /// alors la taille de la carte : à un zoom entier, un pixel de l'image en fait un à l'écran.
+    pub fn pyramids(&self) -> Vec<Pyramid> {
+        let own = self.systems.iter().filter_map(|system| {
+            let grid = match Projection::from_code(system.crs) {
+                Some(projection) => Grid::of_map(projection)?,
+                None => Grid::around(Crs::from_code(system.crs)?, self.region?)?,
+            };
+            let mut pyramid = Pyramid {
+                set: system.name.clone(),
+                crs: system.crs,
+                corner: grid.corner,
+                span: grid.span,
+                first: 0,
+                levels: Vec::new(),
+                depth: DEPTH,
+                shifts: Vec::new(),
+                north_first: system.north_first,
+                side: crate::wms::SIDE,
+                within: [0.0, 0.0, 1.0, 1.0],
+            };
+            let covered = self
+                .region
+                .and_then(|region| match projection_of(&pyramid) {
+                    Some(web) => web.cover(region),
+                    None => grid.cover(region),
+                });
+            if let Some([x0, y0, x1, y1]) = covered {
+                // Des symboles dépassent souvent des bords donnés par le service.
+                let [dx, dy] = [(x1 - x0) * 0.02, (y1 - y0) * 0.02];
+                let limit = |v: f64| v.clamp(0.0, 1.0);
+                pyramid.within = [x0 - dx, y0 - dy, x1 + dx, y1 + dy].map(limit);
+            }
+            let [x0, y0, x1, y1] = pyramid.within;
+            (x0 < x1 && y0 < y1).then_some(pyramid)
+        });
+        self.pyramids.iter().cloned().chain(own).collect()
     }
+}
+
+fn projection_of(pyramid: &Pyramid) -> Option<Grid> {
+    pyramid.is_web().then(Grid::web)?
+}
+
+/// Système où demander les images d'un service.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct System {
+    /// Son nom pour le service.
+    pub name: String,
+    pub crs: u16,
+    /// Il donne le nord avant l'est.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub north_first: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Style {
     pub id: String,
     pub title: Option<String>,
+    /// Adresse de l'image de sa légende.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +132,7 @@ pub enum Unfit {
 
 /// Découpage d'une couche, du niveau le moins détaillé au plus détaillé.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Pyramid {
     /// Son nom pour le service.
     pub set: String,
@@ -79,19 +143,72 @@ pub struct Pyramid {
     pub span: [f64; 2],
     /// Numéro du premier niveau servi.
     pub first: u8,
-    /// Nom de chaque niveau servi.
+    /// Nom de chaque niveau servi, si le service les nomme.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub levels: Vec<String>,
+    /// Nombre de niveaux, sinon.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub depth: u8,
     /// Colonnes et rangées à retrancher à chaque niveau, quand le service compte à partir d'un autre
     /// coin. Vide : aucune.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shifts: Vec<[u32; 2]>,
+    /// Voir [`System::north_first`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub north_first: bool,
     /// Côté des images, en pixels.
     pub side: u32,
     /// Voir [`Tiling::within`].
     pub within: [f64; 4],
 }
 
+fn is_zero(count: &u8) -> bool {
+    *count == 0
+}
+
+/// Préférence pour un format. `None` : Gisèle ne sait pas le lire. Le PNG d'abord, pour que ce qui
+/// est sous la couche se voie là où elle est vide.
+pub(crate) fn rank(format: &str) -> Option<u8> {
+    let kind = format.split(';').next()?.trim().to_ascii_lowercase();
+    match &*kind {
+        // Du JPEG, sauf là où il y a du vide.
+        "image/vnd.jpeg-png" => Some(0),
+        "image/png" if format.contains(';') => Some(3),
+        "image/png" => Some(1),
+        "image/webp" => Some(2),
+        "image/png8" | "image/png24" | "image/png32" => Some(3),
+        "image/jpeg" | "image/jpg" => Some(4),
+        _ => None,
+    }
+}
+
+/// La même chose pour la réponse à un clic : d'abord ce qui sépare le mieux les attributs.
+pub(crate) fn info_rank(format: &str) -> Option<u8> {
+    let format = format.to_ascii_lowercase();
+    match &*format {
+        "application/json" | "application/geojson" | "application/geo+json" => Some(0),
+        "application/vnd.ogc.gml" => Some(1),
+        "text/xml" | "application/xml" => Some(2),
+        _ if format.contains("gml") => Some(3),
+        "text/plain" => Some(4),
+        "text/html" => Some(5),
+        _ => None,
+    }
+}
+
 impl Pyramid {
+    /// Bords d'une partie de ce découpage, en tuiles du niveau 0, dans l'ordre que veut le service.
+    pub(crate) fn sides(&self, [x0, y0, x1, y1]: [f64; 4]) -> String {
+        let east = |x: f64| self.corner[0] + x * self.span[0];
+        let north = |y: f64| self.corner[1] - y * self.span[1];
+        let [west, south, east, north] = [east(x0), north(y1), east(x1), north(y0)];
+        if self.north_first {
+            format!("{south},{west},{north},{east}")
+        } else {
+            format!("{west},{south},{east},{north}")
+        }
+    }
+
     fn grid(&self) -> Option<Grid> {
         Some(Grid {
             crs: Crs::from_code(self.crs)?,
@@ -112,7 +229,8 @@ impl Pyramid {
 
     /// `None` : son système est inconnu.
     pub fn tiling(&self) -> Option<Tiling> {
-        let last = usize::from(self.first) + self.levels.len().max(1) - 1;
+        let count = self.levels.len().max(self.depth.into()).max(1);
+        let last = usize::from(self.first) + count - 1;
         Some(Tiling {
             zooms: [self.first, u8::try_from(last).ok()?],
             side: self.side,

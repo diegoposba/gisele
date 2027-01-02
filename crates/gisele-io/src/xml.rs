@@ -76,6 +76,17 @@ impl Node {
         self.children.iter().filter(move |child| child.name == name)
     }
 
+    pub fn children(&self) -> impl Iterator<Item = &Self> {
+        self.children.iter()
+    }
+
+    pub fn attributes(&self) -> impl Iterator<Item = (&str, &str)> {
+        let all = self.attributes.iter();
+        // Ceux qui décrivent le fichier, et non son contenu.
+        let own = all.filter(|(name, _)| !name.starts_with("xmlns") && name != "schemaLocation");
+        own.map(|(name, value)| (&**name, value.trim()))
+    }
+
     /// Premier élément au bout d'un chemin : « Contents/Layer ».
     pub fn get(&self, path: &str) -> Option<&Self> {
         path.split('/').try_fold(self, |node, name| {
