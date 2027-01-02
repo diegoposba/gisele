@@ -206,10 +206,6 @@
               </li>
             {/each}
           </ul>
-          <div class="more">
-            <button onclick={() => (editing = {})}>{m.services_new()}</button>
-            <button onclick={bring}>{m.services_import()}</button>
-          </div>
         </div>
         {#if current}
           <ServiceAbout
@@ -234,6 +230,12 @@
     </div>
     {@render said()}
     {#snippet action()}
+      {#if !inside}
+        <div class="more">
+          <button onclick={() => (editing = {})}>{m.services_new()}</button>
+          <button onclick={bring}>{m.services_import()}</button>
+        </div>
+      {/if}
       <button class="button" disabled={!which} onclick={() => use(showService)}>
         {m.services_as_basemap()}
       </button>
@@ -296,11 +298,12 @@
     outline-offset: -2px;
   }
 
+  /* En face des boutons qui valident, sur le même bandeau. */
   .more {
     display: flex;
     gap: 20px;
-    padding: 11px 22px;
-    border-top: 1px solid var(--couleur-filet);
+    align-items: center;
+    margin-right: auto;
   }
 
   .more button,
