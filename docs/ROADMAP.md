@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.7 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 30 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#38](https://github.com/diegoposba/gisele/pull/38)), chaque branche étant gardée. M3.8, les hexagones H3, sont validés aussi, sur `feat/m3-8-h3`, et attendent leur fusion. Ensuite : M3.9, les étiquettes. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.8 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 30 décembre 2026, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#39](https://github.com/diegoposba/gisele/pull/39)), chaque branche étant gardée. En cours : M3.9, les étiquettes, sur `feat/m3-9-etiquettes`. Validées par Diego, elles attendent leur demande de fusion. Ensuite : M3.10, les flux WMTS et WMS. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
@@ -63,7 +63,9 @@ Détail de chaque étape : [`docs/M3.md`](M3.md). Découpage proposé le 27 déc
 - [x] **M3.6** Taille (symboles proportionnels) : cercles sur les points et au centre des polygones, épaisseur des lignes, légende en cercles emboîtés (D036). Couleur unie, ou d'après un second champ, en catégories ou en choroplèthe. *Test : symbologie, « Taille », choisir un champ ; une valeur quatre fois plus grande donne un cercle deux fois plus large ; changer la plus grande taille ; afficher les polygones ; un champ avec des valeurs négatives ; colorer d'après un second champ, puis passer au type « Choroplèthe » pour y retrouver les mêmes réglages ; cacher une classe ; cliquer sur un petit cercle posé sur un grand ; Annuler et le projet suivent.*
 - [x] **M3.7** Heatmap, sur les points et au centre des polygones : rayon en pixels ou en mètres, intensité, entités comptées pour un, selon un champ ou selon leur surface (D037). *Test : symbologie, « Heatmap », sur une grosse couche de points, puis de polygones ; zoomer, se déplacer et passer en 3D ; passer le rayon en mètres ; compter selon un champ, puis selon la surface des polygones ; filtrer ; afficher les points et cliquer dessus ; Annuler et le projet suivent.*
 - [x] **M3.8** H3 : points et polygones regroupés par hexagones, de taille fixe ou qui suit le zoom, colorés selon leur nombre, un champ ou une surface (D038)
-- [ ] **M3.9** Étiquettes avec halo et collisions
+- [x] **M3.9** Étiquettes : le texte d'un champ sur la carte, sans que deux textes se recouvrent (D039)
+  - [x] Premier temps : l'onglet « Étiquettes » de la symbologie, pour les points et les polygones. *Test : symbologie, « Étiquettes », « Afficher les étiquettes » ; le champ des noms est déjà choisi ; zoomer, tourner, passer en 3D : rien ne clignote ni ne se recouvre ; changer de police, de style, de contour ; filtrer ; Annuler et le projet suivent.*
+  - [x] Second temps : textes qui suivent les lignes, zooms d'affichage. *Test : une couche de routes ou de rivières ; le nom suit la courbe et ne s'écrit qu'une fois ; tourner et incliner la carte ; le mettre au-dessus, droit, répété ; limiter les zooms.*
 - [ ] **M3.10** WMTS et WMS (dont GeoServer), catalogue Géoplateforme
 - [ ] **M3.11** WFS (dont GeoServer)
 - [ ] **M3.12** Export SVG, sans fond de carte

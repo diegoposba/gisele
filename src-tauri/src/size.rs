@@ -17,7 +17,7 @@ use gisele_core::layer::{Position, VectorData};
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::Attributes;
-use gisele_render::{Classes, MARKED, Sizes};
+use gisele_render::{Classes, MARKED, Sizes, Span};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::choropleth::{Measure, Numbers};
@@ -449,6 +449,13 @@ impl PartialEq for Veil {
 }
 
 impl Veil {
+    /// Le cercle de cette entité est caché.
+    pub fn covers(&self, feature: usize) -> bool {
+        let rank = self.of.get(feature).copied().unwrap_or_default();
+        let hidden = self.hidden.get(rank as usize);
+        hidden.copied().unwrap_or_default()
+    }
+
     fn cover(&self, shares: &[Share]) -> Vec<Share> {
         let hidden = |rank: &u32| self.hidden.get(*rank as usize).copied().unwrap_or_default();
         let shares = shares.iter().zip(&*self.of);
@@ -609,6 +616,18 @@ impl LayerInfo {
             marked: colors.is_some() && sizing.goes_below(),
         };
         Paint::Sized(classes, sizes)
+    }
+
+    /// Diamètre de ses cercles, puis épaisseur de ses lignes, si elles suivent une valeur.
+    pub fn symbol_shares(&self, paint: &Paint) -> Option<(Span, Span)> {
+        let Paint::Sized(_, sizes) = paint else {
+            return None;
+        };
+        let arranged = self.arranged.as_ref()?;
+        Some((
+            Span::Each(arranged.shares.clone(), sizes.largest),
+            Span::Each(arranged.widths.clone(), sizes.widest),
+        ))
     }
 
     /// Aspect de ce qui n'a pas sa propre taille ou sa propre couleur.

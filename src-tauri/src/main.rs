@@ -11,6 +11,7 @@ mod h3;
 mod heat;
 mod history;
 mod joins;
+mod labels;
 mod layers;
 mod legend;
 mod map_view;
@@ -38,6 +39,7 @@ use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule};
 use h3::{Cell, Grid};
 use heat::{Spreading, Weight};
 use joins::{Fields, Junction, Trial};
+use labels::{Font, Labels, Words};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use legend::{Entry, Look};
 use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
@@ -291,6 +293,24 @@ fn set_heat_weight(
 #[tauri::command]
 fn set_spreading(id: u32, spreading: Spreading, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.set_spreading(&app, id, spreading);
+}
+
+/// Étiquettes d'une couche : leur champ, leur aspect, et si elles se voient.
+#[tauri::command]
+fn set_labels(id: u32, labels: Labels, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_labels(&app, id, labels);
+}
+
+/// Façon d'écrire les nombres, « oui » et « non » dans les étiquettes.
+#[tauri::command]
+fn set_words(words: Words, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_words(&app, words);
+}
+
+/// Polices des étiquettes : celles de Gisèle, puis celles de l'ordinateur.
+#[tauri::command(async)]
+fn fonts() -> Vec<Font> {
+    labels::fonts()
 }
 
 /// Taille et aspect des hexagones d'une couche, et si ses entités se voient.
@@ -950,6 +970,9 @@ fn main() {
             set_size_color,
             set_heat_weight,
             set_spreading,
+            set_labels,
+            set_words,
+            fonts,
             set_hexagons,
             count_hexagons,
             set_grid,

@@ -11,7 +11,7 @@
 | Fenêtre et interface | Tauri 2.13, une webview transparente au-dessus de la carte | MIT / Apache-2.0 |
 | Rendu | wgpu 31, moteur maison | MIT / Apache-2.0 |
 | Tessellation | lyon 1.0 (lignes), earcut ou lyon (polygones), à départager par mesure | MIT / Apache-2.0 ; ISC pour earcutr |
-| Texte | cosmic-text 0.19 et atlas SDF maison | MIT / Apache-2.0 |
+| Texte | fontique, harfrust et atlas SDF maison (à la place de cosmic-text, voir D039) | MIT / Apache-2.0 |
 | Front-end | Svelte 5, TypeScript, Vite | MIT ; Apache-2.0 |
 | Formats | crates dédiées pur Rust, geozero pour les conversions | MIT / Apache-2.0 ; BSD-2 en plus pour flatgeobuf |
 | Analyse | geo 0.34, puis DuckDB spatial en option | MIT / Apache-2.0 ; MIT |

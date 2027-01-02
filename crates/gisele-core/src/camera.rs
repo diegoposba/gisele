@@ -90,6 +90,99 @@ impl VisibleTile {
     }
 }
 
+/// Plus près, un lieu est derrière l'observateur.
+const NEAREST: f64 = 0.05;
+/// Longueur d'un trait, en pixels, en deçà de laquelle la perspective ne se remarque pas.
+const FORESHORTENED: f64 = 32.0;
+
+/// Place à l'écran de beaucoup de lieux, pour une même vue.
+#[derive(Debug, Clone, Copy)]
+pub struct Sight {
+    center: [u32; 2],
+    fixed_size: f64,
+    matrix: [[f64; 4]; 4],
+    half: [f64; 2],
+}
+
+impl Sight {
+    /// `at` : voir [`Projection::to_fixed`]. `copy` : voir [`GroundView::copies`]. `None` : ce lieu
+    /// est derrière l'observateur.
+    pub fn place(&self, at: [u32; 2], copy: i32) -> Option<[f64; 2]> {
+        let seen = self.project(at.map(f64::from), copy);
+        (seen[2] > NEAREST).then(|| self.screen(seen))
+    }
+
+    /// Vers la droite, vers le haut, et distance à l'observateur : trois nombres qui changent
+    /// régulièrement le long d'un trait au sol.
+    fn project(&self, at: [f64; 2], copy: i32) -> [f64; 3] {
+        let unit = self.fixed_size / 32f64.exp2();
+        let from_center = |k: usize| (at[k] - f64::from(self.center[k])) * unit;
+        let ground = [
+            from_center(0) + f64::from(copy) * self.fixed_size,
+            from_center(1),
+        ];
+        let [right, down, _, origin] = &self.matrix;
+        [0, 1, 3].map(|k| right[k] * ground[0] + down[k] * ground[1] + origin[k])
+    }
+
+    fn screen(&self, [x, y, distance]: [f64; 3]) -> [f64; 2] {
+        [
+            self.half[0] * (1.0 + x / distance),
+            self.half[1] * (1.0 - y / distance),
+        ]
+    }
+
+    /// Partie d'un trait au sol dans un cadre de l'écran (gauche, haut, droite, bas). `each` reçoit,
+    /// s'il y passe, des points assez serrés pour que la perspective n'y change rien : la part du
+    /// trait où chacun se trouve, et sa place à l'écran.
+    pub fn stretch(
+        &self,
+        [a, b]: [[u32; 2]; 2],
+        copy: i32,
+        [left, top, right, bottom]: [f64; 4],
+        mut each: impl FnMut(f64, [f64; 2]),
+    ) {
+        let [a, b] = [a, b].map(|at| self.project(at.map(f64::from), copy));
+        let [wide, high] = self.half;
+        // Positif du bon côté de chaque bord.
+        let inside = |[x, y, distance]: [f64; 3]| {
+            [
+                distance - NEAREST,
+                wide * (distance + x) - left * distance,
+                right * distance - wide * (distance + x),
+                high * (distance - y) - top * distance,
+                bottom * distance - high * (distance - y),
+            ]
+        };
+        let (mut from, mut to) = (0.0f64, 1.0f64);
+        for (start, end) in inside(a).into_iter().zip(inside(b)) {
+            match (start >= 0.0, end >= 0.0) {
+                (true, true) => {}
+                (false, false) => return,
+                (false, true) => from = from.max(start / (start - end)),
+                (true, false) => to = to.min(start / (start - end)),
+            }
+        }
+        if from >= to {
+            return;
+        }
+        let at = |part: f64| [0, 1, 2].map(|k| a[k] + part * (b[k] - a[k]));
+        let ends = [from, to].map(at);
+        let flat = (ends[0][2] - ends[1][2]).abs() < 1e-3 * ends[0][2];
+        let count = if flat {
+            1.0
+        } else {
+            let [start, end] = ends.map(|end| self.screen(end));
+            let length = (end[0] - start[0]).hypot(end[1] - start[1]);
+            (length / FORESHORTENED).ceil().clamp(1.0, 256.0)
+        };
+        for step in 0..=count as u32 {
+            let part = from + f64::from(step) / count * (to - from);
+            each(part, self.screen(at(part)));
+        }
+    }
+}
+
 /// Ce qu'il faut à la carte graphique pour placer des données autour du centre de la vue.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroundView {
@@ -109,10 +202,20 @@ pub struct GroundView {
     /// Hauteur à l'écran d'un carré du sol, au centre de la vue : 1 à plat.
     pub flatness: f64,
     /// Éloignement du bas de l'écran : rien de visible n'est plus près.
-    nearest: f64,
+    pub nearest: f64,
 }
 
 impl GroundView {
+    /// `matrix` : celle de la caméra, voir [`Camera::matrix`].
+    pub fn sight(&self, matrix: &[[f32; 4]; 4]) -> Sight {
+        Sight {
+            center: self.center,
+            fixed_size: self.fixed_size,
+            matrix: matrix.map(|column| column.map(f64::from)),
+            half: [self.viewport.width / 2.0, self.viewport.height / 2.0],
+        }
+    }
+
     /// Éloignement du coin d'un rectangle local le plus proche de l'observateur, 1 étant celui
     /// du centre de l'écran.
     fn distance(&self, min: [f64; 2], max: [f64; 2]) -> f64 {
@@ -442,6 +545,10 @@ impl Camera {
         let first = xs.into_iter().fold(f64::INFINITY, f64::min).floor();
         let last = xs.into_iter().fold(f64::NEG_INFINITY, f64::max).ceil();
         first as i32..last as i32
+    }
+
+    pub fn sight(&self, view: Viewport) -> Sight {
+        self.ground_view(view).sight(&self.matrix(view))
     }
 
     pub fn ground_view(&self, view: Viewport) -> GroundView {
@@ -1257,5 +1364,51 @@ mod tests {
         lambert.switch(VIEW, Projection::Lambert93);
         let near = camera.scale() / lambert.scale() - 1.0;
         assert!(near.abs() < 0.02, "{near}");
+    }
+
+    #[test]
+    fn a_line_is_followed_only_where_it_shows() {
+        let view = Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale: 1.0,
+        };
+        let frame = [0.0, 0.0, 800.0, 600.0];
+        let mut camera = Camera {
+            center: [0.5, 0.5],
+            zoom: 4.0,
+            ..Camera::default()
+        };
+        let world = |x: f64, y: f64| camera.projection.to_fixed([0.5 + x, 0.5 + y]);
+        // D'ouest en est, à travers tout l'écran : il mesure 4 096 pixels par monde.
+        let ends = [world(-0.25, 0.0), world(0.25, 0.0)];
+        let follow = |camera: &Camera, ends| {
+            let mut found = Vec::new();
+            let sight = camera.sight(view);
+            sight.stretch(ends, 0, frame, |part, at| found.push((part, at)));
+            found
+        };
+        let [(first, west), (last, east)] = follow(&camera, ends)[..] else {
+            panic!("deux bouts")
+        };
+        assert!((west[0]).abs() < 1e-3 && (east[0] - 800.0).abs() < 1e-3);
+        assert!((first - (0.5 - 400.0 / 2048.0)).abs() < 1e-6 && (first + last - 1.0).abs() < 1e-6);
+        assert!(follow(&camera, [world(-0.25, 0.2), world(0.25, 0.2)]).is_empty());
+
+        // En 3D, vers l'horizon et derrière l'observateur : chaque point est à sa place exacte.
+        camera.pitch = 1.0;
+        let ends = [world(0.0, 0.5), world(0.02, -0.5)];
+        let found = follow(&camera, ends);
+        assert!(found.len() > 5, "{}", found.len());
+        let sight = camera.sight(view);
+        for (part, at) in found {
+            let fixed = [0, 1].map(|k| {
+                let [a, b] = ends.map(|end| f64::from(end[k]));
+                (a + part * (b - a)).round() as u32
+            });
+            let expected = sight.place(fixed, 0).unwrap();
+            assert!((at[0] - expected[0]).hypot(at[1] - expected[1]) < 1e-2);
+            assert!((-1e-3..=600.001).contains(&at[1]), "{at:?}");
+        }
     }
 }

@@ -11,7 +11,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "tauri": "tauri",
+    "tauri": "node scripts/clean.mjs && tauri",
+    "clean": "node scripts/clean.mjs --all",
     "i18n": "paraglide-js compile --project ./ui/project.inlang --outdir ./ui/src/paraglide --strategy localStorage preferredLanguage baseLocale",
     "format": "prettier --write . && cargo fmt --all",
     "lint": "prettier --check . && eslint . && node scripts/check-messages.mjs",

@@ -512,3 +512,39 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Une grande parcelle compte en entier dans l'hexagone de son centre.
   - D'un bout à l'autre du monde, la surface des hexagones varie du simple au double.
   - En Lambert 93, une couche mondiale se déforme loin de la France, comme toute autre couche.
+
+## D039. Étiquettes : le texte d'un champ sur la carte (validé par Diego, 2027-01-02)
+- **Contexte** : écrire un champ sur la carte, quelle que soit la représentation. Diego a choisi l'onglet à part, l'aspect de départ, et la place du texte : là où il y a de la place autour d'un point, et le droit de dépasser d'un polygone.
+- **Bibliothèques**, une par étape, toutes dans `crates/gisele-render/src/letters.rs` et sous licence MIT ou Apache-2.0. Le dessin et le placement sur la carte sont ceux de Gisèle.
+  - `fontique` 0.13 (projet `parley`) trouve les polices de l'ordinateur et celles de secours. La 0.14 demande Rust 1.96.
+  - `harfrust` 0.15 place les lettres : accents, ligatures, arabe. Il partage avec fontations (`read-fonts`) la police ouverte, qui sert aussi à lire le dessin des lettres.
+  - `unicode-bidi` et `unicode-script` disent le sens de chaque mot et son écriture.
+  - **Pourquoi pas `cosmic-text`**, utilisé d'abord : il amène `ttf-parser`, que son auteur ne maintient plus (RUSTSEC-2026-0192), et `cargo deny` le refuse. Diego a préféré des briques séparées, plus actives et plus faciles à remplacer. À refaire par nous : découper un texte par sens, écriture et police, soit une centaine de lignes.
+  - **Comparaison** : mêmes textes, à l'espacement près autour des espaces et des tirets, mieux respecté. Arabe, hindi, thaï, chinois et coréen identiques. Même vitesse en se déplaçant et en zoomant ; premières étiquettes en 45 ms au lieu de 220, car on n'ouvre plus que la police demandée. La liste des polices demande 0,5 s au lieu de 0,2 s, à l'écart, une seule fois. Douze dépendances de moins.
+- **Polices** : Bricolage Grotesque en sept graisses, Young Serif et B612 Mono sont livrées avec Gisèle (licence OFL). Celles de l'ordinateur suivent dans la liste. Un projet ne retient que le nom : si la police manque, Bricolage la remplace, un message le dit une fois, et le choix d'origine reste dans le projet.
+  - La liste écrit chaque nom avec sa police. Seules les lignes visibles sont dessinées : avec 270 polices, elle s'ouvre en 0,15 s la première fois, puis en 0,03 s, au lieu de bloquer 0,8 s.
+  - Les noms sont ceux que donne le système, donc ceux que connaît aussi la page. Les polices qui n'ont pas nos lettres sont écrites dans la police de l'interface.
+- **Lettres** (`letters.rs`) : chacune est dessinée une fois, comme une carte des distances à son contour. Elle reste nette à toutes les tailles, et son contour ne coûte rien.
+  - Une police variable fait ses lettres avec des formes qui se recouvrent. Leurs bords cachés ne comptent pas pour la distance, mais comptent pour savoir où est l'intérieur : les oublier mettait un trait en travers de certains « a ».
+  - Un texte sombre est épaissi de 0,12 px, sans quoi il paraît plus maigre qu'un texte clair.
+- **Placement** (`naming.rs`) : les noms sont choisis à part, dix fois par seconde au plus ; entre-temps ils suivent la carte à chaque image.
+  - La couche du dessus passe d'abord. Dans une couche, les plus grands polygones, les plus longues lignes, puis l'ordre du fichier pour les points. Un champ de priorité a été essayé, puis retiré par Diego : peu utile, et trop long à expliquer.
+  - Un texte ne recouvre jamais un autre texte, et évite les points nommés quand il le peut. Il garde son côté tant qu'il le peut, et ceux qui se lisent déjà passent avant les nouveaux quand on se déplace : rien ne clignote. Un nom paraît ou disparaît en 150 ms.
+  - La zone étudiée dépasse l'écran de 160 px : un nom est déjà là quand son lieu entre dans l'image.
+- **Lignes** (`strands.rs`, `along.rs`) :
+  - Les tronçons qui se touchent et portent le même texte ne font qu'une ligne. Sans cela, une rue coupée à chaque carrefour n'aurait presque jamais la place de son nom. Là où trois se rejoignent, rien n'est réuni : on ne sait pas lesquels se suivent.
+  - Le nom va au milieu de la ligne s'il se voit, sinon au milieu de ce que l'on en voit. Il cherche d'abord autour un passage presque droit, puis un passage où il se lit encore. S'il n'y en a pas, ou si la ligne est trop courte à l'écran, il attend que l'on zoome.
+  - Sous le texte, la ligne est adoucie : sans cela, les lettres danseraient sur les méandres d'une rivière.
+  - Répété, le nom se met au milieu, puis aux quarts, aux huitièmes, à 250 px les uns des autres au moins : en zoomant, d'autres s'ajoutent sans que les premiers bougent.
+  - Le même nom n'est pas écrit sur deux lignes à moins de 200 px : les deux chaussées d'un boulevard n'en ont qu'un.
+  - Les lettres sont reposées sur la ligne à chaque image : le nom la suit quand la carte tourne ou s'incline, et se lit toujours de gauche à droite.
+- **Zooms** : ceux où les étiquettes se montrent, de 0 à 20, comparés au zoom écrit en bas de la fenêtre.
+- **Texte** : tel qu'il est dans le fichier, sur une ligne, coupé à 120 signes. Une valeur vide n'a pas d'étiquette. Les nombres, « oui » et « non » s'écrivent dans la langue de l'interface, comme dans la table.
+- **Accord avec le reste** : une entité filtrée, ou d'une classe cachée, n'a pas d'étiquette. Une couche cachée non plus. L'opacité de la couche ne change pas ses étiquettes. À côté d'un point dessiné en cercle proportionnel, le texte part du bord du cercle ; sous une heatmap ou des hexagones, où le point ne se voit plus, il se met contre son lieu.
+- **3D** : les textes restent droits et de la même taille, par-dessus tout le reste. Ceux des lignes suivent la ligne telle qu'on la voit.
+- **Vérification** : aucun texte n'en recouvre un autre, avec 900 points serrés sur une carte inclinée et tournée ; chaque lettre des polices livrées est contrôlée, sans trait parasite ; un nom garde la même taille et la même place quand la carte tourne et s'incline.
+- **Mesures** sur 690 890 parcelles, à part du dessin : préparation d'environ 1 s à la première fois, dont 0,8 s pour lire le champ dans le fichier ; choix des noms en 20 à 35 ms en se déplaçant, 55 à 80 ms en zoomant avec tout le département à l'écran, 0,15 s la première fois.
+- **Mesures** sur les 86 401 tronçons de route de la BD TOPO autour de Rouen : 47 707 portent un nom, réunis en 19 100 rues en 0,03 s. Choix des noms en 1 à 6 ms en se déplaçant ou en zoomant dans la ville, 9 à 14 ms avec toute la couche à l'écran.
+- **Limites** :
+  - Deux tronçons ne sont réunis que si leurs bouts ont exactement les mêmes coordonnées.
+  - Un polygone a une seule étiquette, au centre de son plus grand morceau, même si ce centre est hors de l'écran.

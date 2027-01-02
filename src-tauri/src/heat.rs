@@ -53,6 +53,11 @@ impl Default for Spreading {
 }
 
 impl Spreading {
+    #[cfg(test)]
+    pub fn show(&mut self) {
+        self.shown = true;
+    }
+
     fn settled(self) -> Self {
         let within = |value: f32, range: RangeInclusive<f32>| {
             let kept = value.clamp(*range.start(), *range.end());

@@ -15,6 +15,7 @@ use serde::{Serialize, Serializer};
 
 use crate::bivariate::HiddenCells;
 use crate::choropleth::{HiddenClasses, Numbers};
+use crate::labels::Words;
 use crate::layers::{LayerInfo, LayerList, LayerState, guard};
 
 /// Colonnes gardées en mémoire, au plus.
@@ -168,6 +169,8 @@ struct Known {
 #[derive(Default)]
 pub struct Columns {
     known: Mutex<Vec<Known>>,
+    /// Façon d'écrire les étiquettes dans la langue de l'interface.
+    pub words: Mutex<Arc<Words>>,
     /// Derniers nombres calculés pour une choroplèthe.
     pub numbers: Mutex<Vec<Arc<Numbers>>>,
 }

@@ -475,6 +475,9 @@ impl LayerInfo {
             (self.hexagons, self.locating, self.gathered) = (None, None, None);
             self.leave(Look::H3);
         }
+        if self.labels.as_ref().is_some_and(|l| !stays(&l.field)) {
+            (self.labels, self.lettering, self.anchored) = (None, None, None);
+        }
     }
 
     /// Ce type n'a plus de réglages : elle et ses tailles reprennent une seule couleur.

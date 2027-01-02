@@ -24,6 +24,7 @@
     type Layer,
     type LayerList,
   } from './layers';
+  import { setWords } from './labels';
   import LayersPanel from './LayersPanel.svelte';
   import LeaveDialog from './LeaveDialog.svelte';
   import LoadingDots from './LoadingDots.svelte';
@@ -260,6 +261,7 @@
 
   $effect(() => {
     document.documentElement.lang = locale;
+    setWords();
   });
 
   $effect(() => {

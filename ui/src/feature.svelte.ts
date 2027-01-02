@@ -135,7 +135,7 @@ export function followAnchor(): () => void {
   return () => void off.then((stop) => stop());
 }
 
-const NAME = /^(nom|name|libell?e|label|titre|title)(?![a-z])/i;
+export const NAME = /^(nom|name|libell?e|label|titre|title)(?![a-z])/i;
 
 /** Nom de l'entité, si un de ses champs a l'air d'en être un. */
 export function nameOf(fields: Field[]): string | null {

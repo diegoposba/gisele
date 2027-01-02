@@ -46,6 +46,8 @@ export type Item = {
   bands?: Rgb[];
   /** Les mêmes, en grille : une palette pour deux nombres. */
   grid?: { colors: Rgb[]; columns: number };
+  /** Aspect de son texte, pour montrer un style de police. */
+  css?: string;
   /** Absent : l'entrée est grisée. */
   run?: () => void;
   /** Remplace la liste par ces choix, au lieu d'agir. */

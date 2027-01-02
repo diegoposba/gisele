@@ -24,6 +24,8 @@
   /** Le temps d'aller vers les choix en biais, en passant sur d'autres entrées. */
   const CLOSE_DELAY = 250;
 
+  /** Au-delà, une lettre tapée commence un autre mot. */
+  const TYPING_DELAY = 1000;
   /** Vide gardé sous les choix, au bord de la fenêtre. */
   const MARGIN = 8;
 
@@ -31,6 +33,10 @@
   let list = $state<HTMLElement>();
   /** Entrée dont les choix sont montrés sur le côté : son groupe, puis son rang. */
   let side = $state<[number, number] | null>(null);
+  /** Noms de polices, chacun dans la sienne : les dessiner tous d'un coup prendrait du temps. */
+  const sampled = $derived(
+    groups.reduce((count, { items }) => count + items.filter(({ css }) => css).length, 0) > 20,
+  );
   const beside = $derived(side && groups[side[0]]?.items[side[1]]);
   /** Hauteur de cette entrée dans le menu. */
   let level = 0;
@@ -105,10 +111,42 @@
     event.stopPropagation();
   }
 
+  /** Début du mot tapé, et quand on l'a tapé. */
+  let typed = '';
+  let typedAt = 0;
+
+  /** Sans accents ni majuscules. */
+  function plain(text: string): string {
+    return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  }
+
+  /** Taper un nom mène à son entrée. Faux si la touche n'écrit rien. */
+  function find(event: KeyboardEvent, all: HTMLButtonElement[], current: number): boolean {
+    const goes = event.timeStamp - typedAt < TYPING_DELAY;
+    if (!goes) typed = '';
+    const erases = event.key === 'Backspace' && typed !== '';
+    const writes = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+    // Une espace seule choisit l'entrée ; au milieu d'un nom, elle en fait partie.
+    if (!erases && (!writes || (event.key === ' ' && !typed))) return false;
+    typed = erases ? typed.slice(0, -1) : typed + plain(event.key);
+    typedAt = event.timeStamp;
+    if (!typed) return true;
+    // Une première lettre passe à l'entrée suivante, les autres précisent celle où l'on est.
+    const from = Math.max(typed.length > 1 ? current : current + 1, 0);
+    const order = [...all.slice(from), ...all.slice(0, from)];
+    const name = (entry: HTMLElement) => plain(entry.querySelector('.text')?.textContent ?? '');
+    const found =
+      order.find((entry) => name(entry).startsWith(typed)) ??
+      order.find((entry) => name(entry).includes(typed));
+    found?.focus();
+    return true;
+  }
+
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Tab') return onclose(false);
     const all = entries(event.currentTarget as Element);
     const current = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (find(event, all, current)) return event.preventDefault();
     const next = {
       ArrowDown: (current + 1) % all.length,
       ArrowUp: (Math.max(current, 0) - 1 + all.length) % all.length,
@@ -165,7 +203,7 @@
             <span class="bands"><PaletteBands colors={item.bands} /></span>
           {/if}
           {#if item.grid}<PaletteGrid {...item.grid} size={38} />{/if}
-          <span class="text">{item.text}</span>
+          <span class="text" style={item.css}>{item.text}</span>
           {#if item.keys}<span class="detail">{item.keys}</span>{/if}
           {#if item.checked}<span class="check" aria-hidden="true"></span>{/if}
           {#if item.choices}<span class="next"><Icon name="chevron-bas" size={14} /></span>{/if}
@@ -178,7 +216,7 @@
 <div bind:this={box} class="box">
   <div
     bind:this={list}
-    class="menu"
+    class={['menu', { sampled }]}
     role="menu"
     tabindex="-1"
     aria-label={label}
@@ -226,6 +264,16 @@
     color: var(--couleur-texte);
     font: 400 var(--texte-interface) var(--police-texte);
     scrollbar-width: thin;
+  }
+
+  /* Les entrées hors de vue ne sont pas dessinées, donc leur largeur n'est pas connue. */
+  .sampled {
+    width: 280px;
+  }
+
+  .sampled button {
+    content-visibility: auto;
+    contain-intrinsic-height: 32px;
   }
 
   .menu:focus {

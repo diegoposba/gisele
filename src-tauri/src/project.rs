@@ -21,6 +21,7 @@ use crate::groups::LayerGroup;
 use crate::h3::Hexagons;
 use crate::heat::Heatmap;
 use crate::joins::{Basis, Junction};
+use crate::labels::Labels;
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
 use crate::legend::Look;
 use crate::map_view::Basemap;
@@ -97,6 +98,8 @@ struct SavedLayer {
     heatmap: Option<Heatmap>,
     #[serde(default, rename = "h3", skip_serializing_if = "Option::is_none")]
     hexagons: Option<Hexagons>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    labels: Option<Labels>,
     /// Sa légende est repliée.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     folded: bool,
@@ -201,6 +204,7 @@ impl Project {
             size: layer.size.clone(),
             heatmap: layer.heatmap.clone(),
             hexagons: layer.hexagons.clone(),
+            labels: layer.labels.clone(),
             folded: !layer.open,
         });
         let groups = list.groups.iter().map(|group| SavedGroup {
@@ -317,6 +321,9 @@ impl Project {
                 hexagons: layer.hexagons.map(Hexagons::settled),
                 locating: None,
                 gathered: None,
+                labels: layer.labels.map(Labels::settled),
+                lettering: None,
+                anchored: None,
                 open: !layer.folded,
                 kept: None,
                 shown: None,
