@@ -573,7 +573,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Hors Web Mercator, les images sont déformées, comme celles d'OpenStreetMap.
   - Les configurations d'authentification de QGIS (`authcfg`) ne sont pas dans son fichier : le mot de passe est à saisir de nouveau.
 
-## D041. Services entiers : WMTS (premier temps de la seconde partie de M3.10, à valider par Diego, 2027-01-02)
+## D041. Services entiers : WMTS (premier temps de la seconde partie de M3.10, validé, 2027-01-02)
 - **Contexte** : ajouter une couche de la Géoplateforme ou d'un GeoServer sans en connaître l'adresse exacte, et la garder nette en Lambert 93.
 - **Choix de Diego** : un clic sur un service remplace la liste des flux par ses couches, avec une recherche et un retour ; la Géoplateforme de l'IGN est là d'office, et se supprime comme une autre. Supprimée, elle ne revient pas.
 - **Une seule adresse à donner** : avec `{z}`, `{x}` et `{y}`, ce sont des images ; sinon, Gisèle demande au serveur la liste de ses couches. Une demande entière copiée du navigateur convient aussi, comme un fichier `WMTSCapabilities.xml`.
@@ -589,3 +589,18 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Limites** :
   - Les découpages irréguliers, dont les niveaux ne doublent pas, ne sont pas lus : ceux de la Suisse dans sa propre projection, par exemple. Gisèle le dit, et le même service les propose souvent en Web Mercator.
   - Les altitudes brutes (`image/x-bil`) ne sont pas des images : 4 couches de la Géoplateforme.
+
+## D042. WMS : images à la demande, légende et clic (second temps de la seconde partie de M3.10, à valider par Diego, 2027-01-02)
+- **Contexte** : un WMS dessine la région qu'on lui demande, dans la projection qu'on lui demande. C'est la forme la plus répandue des services publics, GeoServer et MapServer compris.
+- **Une image pour tout l'écran, ou des carrés** : QGIS demande tout l'écran d'un coup, ce qui ne coupe aucun nom mais redessine tout à chaque déplacement, et ne convient pas à la 3D. Gisèle demande des carrés de 1024 pixels, gardés comme les autres images. Mesuré sur quatre services, ils ne viennent pas moins vite que des carrés de 512, et coupent environ deux fois moins de noms dans chaque sens.
+- **Projection** (`gisele-io/src/wms.rs`) : celle de la carte si le service la connaît. Ses carrés ont alors l'échelle de la carte : à un zoom entier, un pixel d'image en fait un à l'écran. L'ordre des coordonnées, changé par la version 1.3, est respecté.
+- **Style** : le premier de la liste est celui que le service montre de lui-même. On ne le nomme pas dans la demande : GeoServer refuse celui qu'il annonce pour un groupe de couches. Les autres se choisissent avant d'ajouter la couche, ou ensuite dans la Symbologie.
+- **Groupes** : une couche hérite des projections, des styles et de l'étendue de ses groupes. La liste garde l'ordre du service, avec un titre par groupe ; un groupe qui a un nom se montre aussi en entier.
+- **Légende** : l'image que donne le service, à déplier sous le nom de la couche, sur fond blanc dans les deux thèmes, car ses textes sont noirs. Vaut aussi pour le WMTS.
+- **Clic** (`gisele-io/src/info.rs`) : toutes les couches d'images visibles que le service sait interroger, WMS et WMTS, sont questionnées en même temps. Leurs réponses suivent celles des couches de données dans la même fiche. Gisèle lit le JSON, le GML, le XML de QGIS et d'ArcGIS, les lignes « nom = valeur », et à défaut montre le texte. Les géométries reçues, parfois très lourdes, ne sont pas gardées.
+- **Type de service** : si l'adresse ne le dit pas, Gisèle essaie l'un puis l'autre. « Importer un XML » prend aussi le fichier WMS/WMTS de QGIS ; chaque service n'est alors interrogé que lorsqu'on y entre.
+- **Vérifié** sur de vraies images du BRGM, de la Géoplateforme et de GéoBretagne, en Web Mercator et en Lambert 93 : superposées sans un pixel d'écart ; clic sur Avignon : la commune et le canton pour l'une, la feuille géologique pour l'autre.
+- **Limites** :
+  - Un nom peut encore être coupé ou répété à la limite de deux carrés.
+  - Pas d'images par date : un service qui en propose montre sa date par défaut.
+  - La légende n'est pas gardée : hors ligne, elle ne s'affiche pas.
