@@ -9,14 +9,13 @@ use gisele_core::crs::Crs;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, params, params_from_iter};
 
-use crate::geopackage::{KEY, quoted};
+use crate::geopackage::{KEY, SHAPE, quoted};
 use crate::wfs::Entity;
 use crate::{ReadError, Value};
 
 /// Nom de la seule couche du fichier.
 const TABLE: &str = "entites";
-/// Colonne des géométries. Un attribut peut porter un nom plus courant.
-const SHAPE: &str = "gisele_forme";
+
 /// Entités écrites à la fois. Les premières donnent son type à chaque colonne.
 const BATCH: usize = 500;
 

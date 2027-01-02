@@ -50,7 +50,8 @@ struct Running {
     total: Option<usize>,
     done: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
-    remote: Arc<Remote>,
+    /// Copie qu'il remplace, s'il ne s'agit pas d'une nouvelle couche.
+    old: Option<PathBuf>,
 }
 
 pub struct Downloads {
@@ -94,10 +95,20 @@ impl Downloads {
         }
     }
 
-    fn is_running(&self, remote: &Remote) -> bool {
+    /// Vrai si cette copie est déjà en train d'être remplacée.
+    fn replaces(&self, old: &Path) -> bool {
         let running = self.running.lock().unwrap();
         let mut others = running.iter();
-        others.any(|own| *own.remote == *remote && !own.stop.load(Ordering::Relaxed))
+        others.any(|own| own.old.as_deref() == Some(old) && !own.stop.load(Ordering::Relaxed))
+    }
+
+    /// Une autre demande pour la même copie : la précédente ne sert plus.
+    fn give_up(&self, old: &Path) {
+        for own in self.running.lock().unwrap().iter() {
+            if own.old.as_deref() == Some(old) {
+                own.stop.store(true, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Nouveau fichier pour une copie. Une ancienne peut encore servir : elle reste à côté.
@@ -148,12 +159,13 @@ fn lighten(folder: &Path, most: u64) {
 }
 
 /// Télécharge ce que demande `remote`, puis appelle `then` avec le fichier. `path` : où l'écrire, si
-/// ce n'est pas dans un nouveau.
+/// ce n'est pas dans un nouveau. `old` : voir [`Running::old`].
 fn fetch(
     app: AppHandle,
     name: String,
     remote: Arc<Remote>,
     path: Option<PathBuf>,
+    old: Option<PathBuf>,
     then: impl FnOnce(&AppHandle, Result<PathBuf, Lost>) + Send + 'static,
 ) {
     let downloads = app.state::<Downloads>();
@@ -166,7 +178,7 @@ fn fetch(
         total: None,
         done: done.clone(),
         stop: stop.clone(),
-        remote: remote.clone(),
+        old,
     });
     let tell = |app: &AppHandle| {
         let _ = app.emit("downloads", app.state::<Downloads>().progress());
@@ -221,6 +233,7 @@ pub fn add(app: AppHandle, name: String, remote: Remote) {
         name.clone(),
         remote.clone(),
         None,
+        None,
         move |app, found| {
             let same = app.state::<layers::Layers>().list().session == session;
             if let (Ok(path), true) = (found, same) {
@@ -239,6 +252,7 @@ pub fn renew(app: AppHandle, id: u32, zone: Option<Option<[f64; 4]>>) {
         return;
     };
     remote.zone = zone.unwrap_or(remote.zone);
+    app.state::<Downloads>().give_up(&layer.source.path);
     replace(app, layer.name, layer.source, Arc::new(remote), None);
 }
 
@@ -248,7 +262,7 @@ pub fn recover(app: AppHandle, name: String, source: Source) {
         return;
     };
     let downloads = app.state::<Downloads>();
-    if downloads.is_running(&remote) {
+    if downloads.replaces(&source.path) {
         return;
     }
     // Au même endroit si possible : le projet n'a alors pas changé.
@@ -257,7 +271,8 @@ pub fn recover(app: AppHandle, name: String, source: Source) {
 }
 
 fn replace(app: AppHandle, name: String, old: Source, remote: Arc<Remote>, path: Option<PathBuf>) {
-    fetch(app, name, remote.clone(), path, move |app, found| {
+    let away = Some(old.path.clone());
+    fetch(app, name, remote.clone(), path, away, move |app, found| {
         let new = found.ok().map(|path| Source {
             path,
             table: None,

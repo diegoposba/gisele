@@ -1,4 +1,4 @@
-// Services d'images en ligne : connexions de l'utilisateur, et ce qui ne va pas avec ceux de la
+// Services en ligne, d'images ou de données : connexions de l'utilisateur, et ce qui ne va pas avec ceux de la
 // carte. Rust garde les clés dans le coffre du système, et ne les donne que si l'utilisateur demande à
 // les voir.
 import { invoke } from '@tauri-apps/api/core';
@@ -59,6 +59,15 @@ export type Which =
   | { pin: { connection: number; layer: string } }
   | { layer: number };
 
+/** Données d'une couche d'un service. `zone` : seulement celles que montre la carte. */
+export type Features = { connection: number; layer: string; zone: boolean };
+
+/** Ce que l'on regarde d'un service : ses images, ou ses données. */
+export type Side = 'images' | 'data';
+
+/** Données en train d'arriver. Mêmes champs que `Progress`, dans src-tauri/src/downloads.rs. */
+export type Download = { id: number; name: string; done: number; total: number | null };
+
 /** Clé d'une adresse en cours d'écriture : un texte nouveau, ou son rang dans le coffre. */
 export type Held = string | number;
 
@@ -89,11 +98,15 @@ let troubles = $state.raw<{ base: string | null; layers: Record<number, string> 
 });
 
 let connections = $state.raw<Connection[]>([]);
+let downloads = $state.raw<Download[]>([]);
 
 export const services = {
   /** Connexions de l'utilisateur. */
   get connections() {
     return connections;
+  },
+  get downloads() {
+    return downloads;
   },
   /** Code de ce qui ne va pas avec le fond de carte. */
   get base() {
@@ -107,8 +120,11 @@ export const services = {
 /** À garder branché tant que l'application est ouverte. */
 export function followServices() {
   void renew();
-  const off = listen<typeof troubles>('services-trouble', (e) => (troubles = e.payload));
-  return () => void off.then((stop) => stop());
+  const off = [
+    listen<typeof troubles>('services-trouble', (e) => (troubles = e.payload)),
+    listen<Download[]>('downloads', (e) => (downloads = e.payload)),
+  ];
+  return () => off.forEach((one) => void one.then((stop) => stop()));
 }
 
 /** Relit la liste des connexions, qui vient de changer. */
@@ -188,10 +204,20 @@ export async function pinConnection(id: number, pinned: boolean) {
 /** Vrai si cette connexion mène à un service entier, avec ses couches, et non à des images. */
 export const isServer = ({ address }: Service) => !/\{[zq]\}/.test(address);
 
+/** Ce que l'on regardait de chaque service, tant que l'application est ouverte. */
+const sides: Record<number, Side | undefined> = {};
+
+export const sideOf = ({ id, address }: Connection): Side =>
+  sides[id] ?? (/[?&]service=wfs/i.test(address) ? 'data' : 'images');
+
+export function keepSide({ id }: Connection, side: Side) {
+  sides[id] = side;
+}
+
 /** Couches d'un service, par ordre alphabétique s'il ne les a pas groupées. Il peut mettre longtemps à répondre la première
  *  fois ; ensuite, sa liste est gardée. `again` : la lui redemander. */
-export async function readLayers(id: number, again: boolean): Promise<Offer[]> {
-  const offers = await invoke<Offer[]>('service_layers', { id, again });
+export async function readLayers(id: number, side: Side, again: boolean): Promise<Offer[]> {
+  const offers = await invoke<Offer[]>('service_layers', { id, side, again });
   if (offers.some(({ group }) => group)) return offers;
   const order = new Intl.Collator(undefined, { numeric: true });
   return offers.sort((a, b) => order.compare(a.title, b.title));
@@ -242,6 +268,26 @@ export function addImages(which: Which) {
   return invoke('add_images', { which });
 }
 
+/** `null` : le service ne sait pas le dire. */
+export function countFeatures(features: Features) {
+  return invoke<number | null>('count_features', features);
+}
+
+/** Télécharge des données, puis les ajoute à la carte. */
+export function addFeatures(features: Features) {
+  return invoke('add_features', features);
+}
+
+export function stopDownload(id: number) {
+  void invoke('stop_download', { id });
+}
+
+/** Redemande à leur service les données d'une couche. `zone` : celles que montre la carte, au lieu
+ *  des mêmes. */
+export function renewFeatures(id: number, zone: boolean) {
+  void invoke('renew_features', { id, zone });
+}
+
 export function showService(which: Which) {
   return invoke('show_service', { which });
 }
@@ -289,7 +335,7 @@ export const isSame = (a: Service, b: Service) =>
   a.address === b.address && a.user === b.user && a.style === b.style;
 
 /** Nom du serveur, sans ce qui l'entoure. */
-export function hostOf({ address }: Service): string {
+export function hostOf({ address }: Pick<Service, 'address'>): string {
   return /^https?:\/\/(?:[^/?]*@)?([^/?]+)/.exec(address)?.[1] ?? address;
 }
 
@@ -321,6 +367,10 @@ export function explainTrouble(code: unknown): string {
     service_list: () => m.service_error_list({ z: '{z}', x: '{x}', y: '{y}' }),
     service_format: m.service_error_format,
     service_grid: m.service_error_grid,
+    service_json: m.service_error_json,
+    service_data: m.service_error_data,
+    service_no_data: m.service_error_no_data,
+    service_no_images: m.service_error_no_images,
   };
   return (reasons[String(code)] ?? m.service_error_network)();
 }

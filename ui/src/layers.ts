@@ -20,13 +20,16 @@ import type { LayerStyle } from './style';
  *  `locked` : images d'un service dont la clé manque. */
 export type LayerState = 'loading' | 'ready' | 'missing' | 'unreadable' | 'locked';
 
+/** Service d'où viennent des données, dont Gisèle garde une copie. `zone` : une partie seulement. */
+export type Remote = { zone: boolean; address: string; credit: string | null };
+
 /** Mêmes champs que `LayerInfo`, dans src-tauri/src/layers.rs. */
 export type Layer = {
   id: number;
   name: string;
   state: LayerState;
   /** D'où elle vient. `points` : colonnes qui la placent, si c'est un tableau mis sur la carte. */
-  source: { file: string; folder: string; points: Points | null };
+  source: { file: string; folder: string; points: Points | null; remote: Remote | null };
   style: LayerStyle;
   /** `null` : un tableau, sans géométrie, ou des images. */
   kind: 'points' | 'lines' | 'polygons' | 'mixed' | null;
@@ -282,6 +285,7 @@ export function describeLayer(layer: Layer): string {
     return state === 'ready' ? `${m.table_kind()}, ${describeCount(layer)}` : describeState(state);
   }
   const hidden = visible ? '' : `${m.layer_hidden()}. `;
+  if (isLost(layer) && layer.source.remote) return m.features_lost();
   if (state !== 'ready') return hidden + describeState(state);
   const off = visible && offMap ? `${m.layer_off_map()}. ` : '';
   return `${hidden}${off}${KINDS[kind]()}, ${describeCount(layer)}`;
@@ -322,6 +326,12 @@ export function describeError({ file, code }: FileError): string {
     coordinates: m.error_coordinates,
     too_large: m.error_layer_too_large,
     curves: m.error_layer_curves,
+    service_network: m.error_service_network,
+    service_refused: m.error_service_refused,
+    service_data: m.error_service_data,
+    service_partial: m.error_service_partial,
+    service_empty: m.error_service_empty,
+    copy_disk: m.error_copy_disk,
     project_file: m.error_project_file,
     project_content: m.error_project_content,
     project_newer: m.error_project_newer,

@@ -5,6 +5,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gisele_core::crs::Crs;
 use gisele_core::layer::{GeometryKind, VectorData};
@@ -19,6 +20,8 @@ use crate::wkb;
 /// Colonne qui numérote les lignes dans nos copies. Elle ne vient pas des données : elle ne se montre
 /// pas.
 pub(crate) const KEY: &str = "gisele_rang";
+/// Colonne des géométries dans nos copies. Un attribut peut porter un nom plus courant.
+pub(crate) const SHAPE: &str = "gisele_forme";
 
 impl From<rusqlite::Error> for ReadError {
     fn from(error: rusqlite::Error) -> Self {
@@ -162,6 +165,7 @@ pub fn read(path: &Path, table: &str) -> Result<Dataset, ReadError> {
         ids: Vec::new(),
     };
     let id = rows_read.key.as_deref().map_or("NULL".into(), quoted);
+    let own = column == SHAPE;
     let (column, name) = (quoted(&column), quoted(table));
     let query = format!("SELECT {column}, {id} FROM {name}");
     let mut statement = base.prepare(&query)?;
@@ -176,6 +180,15 @@ pub fn read(path: &Path, table: &str) -> Result<Dataset, ReadError> {
         if rows_read.key.is_some() {
             rows_read.ids.push(row.get(1)?);
         }
+    }
+    // Un service peut donner un simple tableau : sa copie n'a alors aucune géométrie.
+    if own && data.kind().is_none() {
+        return Ok(Dataset {
+            data,
+            attributes: Arc::new(Attributes::Rows(rows_read)),
+            crs: None,
+            table: Some(table.to_owned()),
+        });
     }
     Ok(Dataset {
         table: Some(table.to_owned()),

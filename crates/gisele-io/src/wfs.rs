@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use gisele_core::crs::Crs;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -26,6 +27,9 @@ use crate::{Field, ReadError, Value};
 const MAX_PAGE: usize = 20_000;
 /// Parties demandées en même temps.
 const WORKERS: usize = 4;
+/// Temps laissé à un service pour compter ses entités. Une grosse couche peut lui en demander
+/// beaucoup, et l'on s'en passe très bien.
+const COUNTING: Duration = Duration::from_secs(30);
 /// Entités reçues qui attendent d'être écrites.
 const WAITING: usize = 2000;
 
@@ -183,10 +187,11 @@ impl Wanted {
         if self.parts.page.is_none() {
             return self.url(&[]);
         }
-        let asked = [
-            ("COUNT", count.to_string()),
-            ("STARTINDEX", start.to_string()),
-        ];
+        let mut asked = vec![("COUNT", count.to_string())];
+        // GeoServer refuse ce réglage, même à zéro, pour une table sans numéro de ligne.
+        if start > 0 {
+            asked.push(("STARTINDEX", start.to_string()));
+        }
         self.url(&asked)
     }
 
@@ -200,13 +205,16 @@ impl Wanted {
             .split('&')
             .filter(|pair| !pair.starts_with("OUTPUTFORMAT="));
         let asked = format!("{path}?{}", kept.collect::<Vec<_>>().join("&"));
-        let text = match fetcher.stream(&asked) {
+        let clock = Instant::now();
+        let text = match fetcher.stream(&asked, Some(COUNTING)) {
             Ok(mut answer) => {
                 let mut start = Vec::new();
                 let _ = answer.by_ref().take(20_000).read_to_end(&mut start);
                 String::from_utf8_lossy(&start).into_owned()
             }
             Err(FetchError::Status(401 | 403)) => return Err(FetchError::Status(403)),
+            // Il a répondu trop tard, et non pas du tout.
+            Err(FetchError::Network) if clock.elapsed() >= COUNTING => return Ok(None),
             Err(FetchError::Network) => return Err(FetchError::Network),
             Err(FetchError::Status(_)) => String::new(),
         };
@@ -223,7 +231,7 @@ impl Wanted {
         } else {
             "MAXFEATURES"
         };
-        let answer = fetcher.stream(&self.url(&[(limit, "1".into())]))?;
+        let answer = fetcher.stream(&self.url(&[(limit, "1".into())]), Some(COUNTING))?;
         let part = read_part(answer, &mut |_| true);
         Ok(part.ok().and_then(|part| part.matched))
     }
@@ -238,6 +246,8 @@ pub enum Lost {
     Refused,
     /// La réponse n'est pas du GeoJSON.
     Content,
+    /// Le service n'en donne qu'une partie, et ne sait pas donner la suite.
+    Partial,
     /// Aucune entité.
     Empty,
     /// La copie ne peut pas être écrite : disque plein, par exemple.
@@ -251,6 +261,7 @@ impl Lost {
             Self::Network => "service_network",
             Self::Refused => "service_refused",
             Self::Content => "service_data",
+            Self::Partial => "service_partial",
             Self::Empty => "service_empty",
             Self::Disk => "copy_disk",
         }
@@ -282,6 +293,30 @@ pub fn download(
     total: Option<usize>,
     progress: impl Fn(usize) -> bool + Sync,
 ) -> Result<usize, Lost> {
+    match attempt(wanted, fetcher, path, total, &progress) {
+        // Il annonce savoir les donner par parties, mais pas pour cette couche : tout d'un coup.
+        Err(Lost::Content) if wanted.parts.page.is_some() => {
+            let parts = Parts {
+                page: None,
+                ..wanted.parts
+            };
+            let whole = Wanted {
+                parts,
+                ..wanted.clone()
+            };
+            attempt(&whole, fetcher, path, total, &progress)
+        }
+        other => other,
+    }
+}
+
+fn attempt(
+    wanted: &Wanted,
+    fetcher: &HttpFetcher,
+    path: &Path,
+    total: Option<usize>,
+    progress: &(impl Fn(usize) -> bool + Sync),
+) -> Result<usize, Lost> {
     let mut copy = Copy::create(path)?;
     let (sender, receiver) = sync_channel::<Entity>(WAITING);
     let got = AtomicUsize::new(0);
@@ -289,7 +324,12 @@ pub fn download(
     let over = AtomicBool::new(false);
     let crs = std::sync::OnceLock::new();
     let take = |start: usize, count: usize, sender: &SyncSender<Entity>| -> Result<usize, Lost> {
-        let answer = fetcher.stream(&wanted.part(start, count))?;
+        let url = wanted.part(start, count);
+        // Un service chargé oublie parfois une demande : une seconde fois suffit.
+        let answer = fetcher.stream(&url, None).or_else(|error| match error {
+            FetchError::Network => fetcher.stream(&url, None),
+            other => Err(other),
+        })?;
         let part = read_part(answer, &mut |entity| {
             let sent = sender.send(entity).is_ok();
             let now = got.fetch_add(1, Ordering::Relaxed) + 1;
@@ -300,7 +340,9 @@ pub fn download(
     };
     let all = |sender: SyncSender<Entity>| -> Result<(), Lost> {
         let Some(page) = wanted.parts.page else {
-            return take(0, 0, &sender).map(|_| ());
+            let count = take(0, 0, &sender)?;
+            let whole = total.is_none_or(|total| count >= total);
+            return if whole { Ok(()) } else { Err(Lost::Partial) };
         };
         // La première dit combien le service en donne vraiment à la fois.
         let page = match take(0, page, &sender)? {
@@ -315,7 +357,12 @@ pub fn download(
                 if rank >= parts || over.load(Ordering::Relaxed) {
                     return Ok(());
                 }
-                if let Err(error) = take(rank * page, page, &sender) {
+                // Seule la dernière peut être plus courte : ailleurs, il en manquerait.
+                let found = take(rank * page, page, &sender).and_then(|count| {
+                    let short = count < page && rank + 1 < parts;
+                    if short { Err(Lost::Partial) } else { Ok(()) }
+                });
+                if let Err(error) = found {
                     over.store(true, Ordering::Relaxed);
                     return Err(error);
                 }
@@ -690,12 +737,34 @@ mod tests {
             Ok(250)
         );
         assert_eq!(download(&own, &fetcher(), &path, None, |_| true), Ok(250));
-        // Un service qui ne sait rien découper donne tout.
+        // Un service qui ne sait rien découper donne tout, ou s'arrête sans le dire.
         let whole = wanted(&host, None);
+        let ask = |total| download(&whole, &fetcher(), &path, total, |_| true);
+        assert_eq!(ask(Some(100)), Ok(100));
+        assert_eq!(ask(Some(250)), Err(Lost::Partial));
+        // Comme au Shom : par parties, sauf si la table n'a pas de numéro de ligne.
+        let (host, asked) = server(|line| match line.contains("STARTINDEX") {
+            true => (200, "<ows:ExceptionReport/>".into()),
+            false => communes(line, 250, 1000),
+        });
+        let own = wanted(&host, Some(100));
         assert_eq!(
-            download(&whole, &fetcher(), &path, Some(100), |_| true),
-            Ok(100)
+            download(&own, &fetcher(), &path, Some(250), |_| true),
+            Ok(250)
         );
+        assert_eq!(
+            asked.lock().unwrap().len(),
+            1 + 2 + 1,
+            "deux refus, puis tout"
+        );
+        // Une seule partie suffit : rien à lui demander de plus.
+        let small = wanted(&host, Some(500));
+        asked.lock().unwrap().clear();
+        assert_eq!(
+            download(&small, &fetcher(), &path, Some(250), |_| true),
+            Ok(250)
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
         // Refuser de compter n'empêche pas de donner une entité, qui dit le total.
         let (host, asked) = server(|line| match line.contains("hits") {
             true => (400, "<ExceptionReport/>".into()),
@@ -706,6 +775,29 @@ mod tests {
             asked.lock().unwrap()[1].contains("COUNT=1&")
                 || asked.lock().unwrap()[1].contains("COUNT=1 ")
         );
+    }
+
+    #[test]
+    fn a_table_has_no_shapes() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.gpkg");
+        let (host, _) = server(|_| {
+            let one =
+                |k| format!(r#"{{"geometry":null,"properties":{{"code":"0{k}","Code":{k}}}}}"#);
+            let all: Vec<String> = (0..3).map(one).collect();
+            (200, format!(r#"{{"features":[{}]}}"#, all.join(",")))
+        });
+        let own = wanted(&host, None);
+        assert_eq!(download(&own, &fetcher(), &path, None, |_| true), Ok(3));
+        let Ok(Contents::Layer(layer)) = read_file(&path) else {
+            panic!("{:?}", read_file(&path).map(|_| ()))
+        };
+        assert_eq!((layer.data.kind(), layer.data.features), (None, 3));
+        // Deux champs qui ne diffèrent que par leurs majuscules, et un code gardé tel quel.
+        let page = layer.attributes.page(&[1]).unwrap();
+        let names: Vec<&str> = page.columns.iter().map(|own| own.name.as_str()).collect();
+        assert_eq!(names, ["code", "Code_2"]);
+        assert_eq!(page.rows[0], [Value::Text("01".into()), Value::Number(1.0)]);
     }
 
     #[test]
@@ -731,7 +823,7 @@ mod tests {
             Some(300) => (500, String::new()),
             _ => communes(line, 1000, 100),
         };
-        assert_eq!(run(broken, |_| true), Err(Lost::Content));
+        assert_eq!(run(broken, |_| true), Err(Lost::Partial));
         assert_eq!(run(|_| (401, String::new()), |_| true), Err(Lost::Refused));
         let page = |_: &str| (200, "<ExceptionReport/>".to_owned());
         assert_eq!(run(page, |_| true), Err(Lost::Content));

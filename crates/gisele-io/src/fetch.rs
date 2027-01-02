@@ -83,8 +83,16 @@ impl HttpFetcher {
 
     /// Demande une longue réponse, à lire au fil de son arrivée. Compressée, elle est souvent dix fois
     /// plus légère.
-    pub fn stream(&self, url: &str) -> Result<Box<dyn Read + Send>, FetchError> {
-        let request = self.long.get(url).header("Accept-Encoding", "gzip");
+    /// `patience` : pour la réponse entière.
+    pub fn stream(
+        &self,
+        url: &str,
+        patience: Option<Duration>,
+    ) -> Result<Box<dyn Read + Send>, FetchError> {
+        let mut request = self.long.get(url).header("Accept-Encoding", "gzip");
+        if let Some(patience) = patience {
+            request = request.timeout(patience);
+        }
         let response = self.sign(request).send();
         let response = response.map_err(|_| FetchError::Network)?;
         match response.status().as_u16() {

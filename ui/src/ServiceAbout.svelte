@@ -5,19 +5,18 @@
   import type { Which } from './services.svelte';
 
   type Props = {
-    which: Which;
+    /** Absent : pas d'image à montrer. */
+    which?: Which;
     /** Change quand ce n'est plus la même image. */
     address: string;
     name: string;
-    /** Pas d'image à montrer. */
-    blank?: boolean;
     children: Snippet;
   };
-  let { which, address, name, blank = false, children }: Props = $props();
+  let { which, address, name, children }: Props = $props();
 </script>
 
 <div class="about">
-  {#if !blank}<ServiceImage {which} {address} />{/if}
+  {#if which}<ServiceImage {which} {address} />{/if}
   <strong>{name}</strong>
   {@render children()}
 </div>

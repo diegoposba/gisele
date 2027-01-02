@@ -1918,6 +1918,71 @@ pub mod tests {
         });
     }
 
+    /// Vérification manuelle de vrais services WFS : `cargo test -p gisele -- --ignored`.
+    #[test]
+    #[ignore = "interroge l'IGN, GéoBretagne, le Shom et le BRGM"]
+    fn real_data_services_answer() {
+        let avignon = Some([4.80, 43.94, 4.82, 43.96]);
+        thread::scope(|scope| {
+            for (address, layer, zone) in [
+                (
+                    "https://data.geopf.fr/wmts?SERVICE=WMTS",
+                    "BDTOPO_V3:batiment",
+                    avignon,
+                ),
+                (
+                    "https://geobretagne.fr/geoserver/wfs",
+                    "cd35:cantons_35",
+                    None,
+                ),
+                (
+                    "https://services.data.shom.fr/INSPIRE/wfs",
+                    "BALISAGE_BDD_WFS:boylat",
+                    None,
+                ),
+                (
+                    "https://geoservices.brgm.fr/geologie",
+                    "ms:BSS_TOTAL_SANS_LABEL",
+                    avignon,
+                ),
+            ] {
+                scope.spawn(move || {
+                    let folder = tempfile::tempdir().unwrap();
+                    let store = folder.path().join("connexions.json");
+                    let fetcher = HttpFetcher::new("Gisele/essai").ok();
+                    let drawer = Box::new(Arc::new(Drawer::default()));
+                    let services = Services::new(store, drawer, fetcher);
+                    let id = match services.list().first() {
+                        Some(own) if own.own.service.address == address => own.id,
+                        _ => services.save(&draft("", address), None).unwrap().id,
+                    };
+                    services.layers(id, Side::Data, false).unwrap();
+                    let (_, remote) = services.features(id, layer, zone).unwrap();
+                    let count = services.count(&remote).unwrap();
+                    let (wanted, fetcher) = services.wanted(&remote).unwrap();
+                    let path = folder.path().join("copie.gpkg");
+                    let start = std::time::Instant::now();
+                    let got =
+                        gisele_io::download(&wanted, &fetcher, &path, count, |_| true).unwrap();
+                    eprintln!(
+                        "{layer} : {count:?} annoncées, {got} reçues, {:?}",
+                        start.elapsed()
+                    );
+                    let Ok(gisele_io::Contents::Layer(read)) = gisele_io::read_file(&path) else {
+                        panic!("{layer} : illisible")
+                    };
+                    assert_eq!(read.data.features, got, "{layer}");
+                    assert!(got > 0 && read.crs.is_some(), "{layer}");
+                    eprintln!(
+                        "    {:?}, {} colonnes",
+                        read.crs,
+                        read.attributes.columns().unwrap().len()
+                    );
+                });
+            }
+        });
+    }
+
     /// Vérification manuelle du vrai coffre : `cargo test -p gisele -- --ignored`.
     #[test]
     #[ignore = "écrit dans le coffre du système, puis efface"]

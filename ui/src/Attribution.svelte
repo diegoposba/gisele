@@ -4,7 +4,7 @@
   import type { Basemap } from './basemaps';
   import type { Layer, LayerGroup } from './layers';
   import { m } from './paraglide/messages.js';
-  import { creditOf } from './services.svelte';
+  import { creditOf, hostOf } from './services.svelte';
 
   type Props = {
     basemap: Basemap;
@@ -20,9 +20,10 @@
   const credits = $derived.by(() => {
     const shown = ({ visible, group }: Layer) =>
       visible && groups.find(({ id }) => id === group)?.visible !== false;
-    const own = layers.flatMap((layer) =>
-      layer.images && shown(layer) ? creditOf({ ...layer.images, name: layer.name }) : [],
-    );
+    const own = layers.filter(shown).flatMap(({ images, source, name }) => {
+      if (images) return creditOf({ ...images, name });
+      return source.remote ? (source.remote.credit ?? hostOf(source.remote)) : [];
+    });
     if (typeof basemap === 'object') own.unshift(creditOf(basemap.service));
     if (basemap === 'world') own.unshift(VERSATILES);
     return [...new Set(own)];

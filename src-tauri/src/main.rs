@@ -213,6 +213,15 @@ fn zone_in_view(app: &AppHandle) -> Option<[f64; 4]> {
     })
 }
 
+/// Ce qu'il faut demander à un service. Une zone que l'on ne connaît pas n'est pas toute la couche.
+fn asked_zone(app: &AppHandle, zone: bool) -> Result<Option<[f64; 4]>, &'static str> {
+    match zone_in_view(app) {
+        _ if !zone => Ok(None),
+        None => Err("service_empty"),
+        found => Ok(found),
+    }
+}
+
 /// Nombre d'entités d'une couche de service. `zone` : seulement dans la partie visible de la carte.
 /// `None` : le service ne sait pas le dire.
 #[tauri::command(async)]
@@ -223,7 +232,7 @@ fn count_features(
     app: AppHandle,
 ) -> Result<Option<usize>, &'static str> {
     let services = app.state::<Services>();
-    let zone = zone.then(|| zone_in_view(&app)).flatten();
+    let zone = asked_zone(&app, zone)?;
     let (_, remote) = services
         .features(connection, layer, zone)
         .ok_or("service_gone")?;
@@ -238,7 +247,7 @@ fn add_features(
     zone: bool,
     app: AppHandle,
 ) -> Result<(), &'static str> {
-    let zone = zone.then(|| zone_in_view(&app)).flatten();
+    let zone = asked_zone(&app, zone)?;
     let found = app.state::<Services>().features(connection, layer, zone);
     let (name, remote) = found.ok_or("service_gone")?;
     downloads::add(app, name, remote);
@@ -254,8 +263,15 @@ fn stop_download(id: u32, downloads: tauri::State<'_, Downloads>) {
 /// carte, au lieu des mêmes.
 #[tauri::command]
 fn renew_features(id: u32, zone: bool, app: AppHandle) {
-    let zone = zone.then(|| zone_in_view(&app));
-    downloads::renew(app, id, zone);
+    match asked_zone(&app, zone) {
+        Ok(None) => downloads::renew(app, id, None),
+        Ok(zone) => downloads::renew(app, id, Some(zone)),
+        Err(code) => {
+            if let Some(layer) = app.state::<Layers>().layer(id) {
+                layers::report(&app, layer.name, code);
+            }
+        }
+    }
 }
 
 /// Garde une couche d'un service parmi les fonds de carte, ou l'en retire.

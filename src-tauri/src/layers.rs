@@ -1794,7 +1794,12 @@ fn read(app: AppHandle, again: bool, shown: Option<u32>) {
                 if gone {
                     missing = true;
                 } else {
-                    job.report(text(source.path.file_name()), code);
+                    // Le nom d'une copie ne dit rien à personne.
+                    let list = job.layers.list();
+                    let mut own = list.layers.into_iter().filter(|own| own.source == source);
+                    let name = own.next().filter(|own| own.source.remote.is_some());
+                    let file = name.map_or_else(|| text(source.path.file_name()), |own| own.name);
+                    job.report(file, code);
                 }
             }
             job.step();
