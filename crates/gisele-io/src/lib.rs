@@ -3,6 +3,7 @@
 pub mod address;
 mod attributes;
 pub mod cache;
+pub mod catalog;
 mod column;
 mod connections;
 mod csv;
@@ -19,9 +20,12 @@ mod query;
 mod shapefile;
 pub mod vector;
 mod wkb;
+mod wmts;
+mod xml;
 
 pub use attributes::{Attributes, Column, Field, Page, Value};
 pub use cache::TileCache;
+pub use catalog::{Catalog, Offer, Pyramid, Style, Unfit};
 pub use column::{
     ColumnSummary, ColumnValues, Counted, Ranked, firsts, fold, found, same_values, starts_with,
 };
@@ -38,8 +42,10 @@ pub use shapefile::without_companions;
 pub use vector::{
     Contents, Dataset, EXTENSIONS, ReadError, Table, read_again, read_file, read_table,
 };
+pub use wmts::read_wmts;
 
 use std::fmt;
+use std::sync::Arc;
 
 use gisele_core::tile::TileId;
 
@@ -59,6 +65,9 @@ pub struct TileSource {
     pub folder: String,
     /// Serveur qui vit de dons : on lui en demande peu à la fois.
     pub frail: bool,
+    /// Son propre découpage, s'il en a un : il nomme ses niveaux, et compte parfois les carrés à
+    /// partir d'un autre coin.
+    pub pyramid: Option<Arc<Pyramid>>,
 }
 
 /// Ses clés ne doivent paraître nulle part.
@@ -86,7 +95,19 @@ impl TileSource {
         }
     }
 
-    pub fn tile_url(&self, id: TileId) -> String {
-        address::of_tile(&self.url, id)
+    pub fn tile_url(&self, mut id: TileId) -> String {
+        let Some(pyramid) = &self.pyramid else {
+            return address::of_tile(&self.url, id);
+        };
+        let rank = usize::from(id.z.saturating_sub(pyramid.first));
+        if let Some([columns, rows]) = pyramid.shifts.get(rank) {
+            id.x = id.x.saturating_sub(*columns);
+            id.y = id.y.saturating_sub(*rows);
+        }
+        let level = pyramid.levels.get(rank).map_or("", |name| name);
+        address::of_tile(
+            &self.url.replace(catalog::MATRIX, &address::encode(level)),
+            id,
+        )
     }
 }

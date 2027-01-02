@@ -20,7 +20,6 @@ use gisele_core::circles::Circles;
 use gisele_core::layer::WorldBounds;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_core::tile::TileShapes;
 use gisele_io::{HttpFetcher, TileCache, TileEvent};
 use gisele_render::{
     BACKGROUND, Chosen, DARK_BACKGROUND, DrawnImages, DrawnLayer, LayerLabels, LayerMesh, Namer,
@@ -511,14 +510,20 @@ impl MapState {
         drawn
     }
 
-    /// Service du fond de carte.
+    /// Service du fond de carte, dans la projection de la carte s'il le peut.
     fn base(&self) -> Option<Arc<Online>> {
-        match self.basemap() {
+        let online = match self.basemap() {
             Basemap::OsmOriginal | Basemap::OsmDark => Some(Online::openstreetmap()),
             Basemap::World => Some(Online::world()),
             Basemap::None => None,
             Basemap::Service(_) => self.backdrop.online.clone(),
-        }
+        };
+        online.map(|online| online.on(self.camera.projection))
+    }
+
+    /// Service d'une couche d'images, lui aussi dans la projection de la carte.
+    fn online(&self, layer: &MapLayer) -> Option<Arc<Online>> {
+        Some(layer.images.as_ref()?.on(self.camera.projection))
     }
 
     /// Couches d'images à dessiner, de bas en haut : leur service, leur opacité, et le nombre de
@@ -528,9 +533,9 @@ impl MapState {
         let mut images = Vec::new();
         for layer in &self.layers {
             let id = layer.drawn.id;
-            match &layer.images {
+            match self.online(layer) {
                 Some(own) if layer.is_seen() => {
-                    images.push((own.clone(), layer.drawn.opacity, above));
+                    images.push((own, layer.drawn.opacity, above));
                 }
                 Some(_) => {}
                 None => {
@@ -544,7 +549,7 @@ impl MapState {
 
     /// Tous les services de la carte, même cachés.
     fn services(&self) -> Vec<Arc<Online>> {
-        let layers = self.layers.iter().filter_map(|layer| layer.images.clone());
+        let layers = self.layers.iter().filter_map(|layer| self.online(layer));
         self.base().into_iter().chain(layers).collect()
     }
 
@@ -552,8 +557,7 @@ impl MapState {
     fn troubles(&self, feeds: &Feeds) -> Troubles {
         let code = |online: &Arc<Online>| Some(feeds.trouble(online)?.code());
         let layers = self.layers.iter().filter(|layer| layer.is_seen());
-        let layers =
-            layers.filter_map(|layer| Some((layer.drawn.id, code(layer.images.as_ref()?)?)));
+        let layers = layers.filter_map(|layer| Some((layer.drawn.id, code(&self.online(layer)?)?)));
         Troubles {
             base: match (self.basemap(), self.base()) {
                 // Le fond choisi attend sa clé.
@@ -1090,7 +1094,6 @@ fn run(
     let mut last_orientation = map.orientation();
     let mut last_anchor: Option<Anchor> = None;
     let mut last_view = (map.camera, map.view);
-    let mut shapes = TileShapes::default();
     loop {
         let mut messages = Vec::new();
         if !map.dirty && !map.is_animating() {
@@ -1169,9 +1172,7 @@ fn run(
         let seen = images.iter().map(|(online, ..)| online.clone());
         let seen: Vec<_> = base.iter().cloned().chain(seen).collect();
         let eye = (&map.camera, map.view);
-        feeds.look(&seen, eye, &mut shapes, |source, id| {
-            renderer.has_tile(source, id)
-        });
+        feeds.look(&seen, eye, |source, id| renderer.has_tile(source, id));
         let troubles = map.troubles(&feeds);
         if troubles != last_troubles {
             last_troubles = troubles.clone();

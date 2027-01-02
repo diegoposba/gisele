@@ -8,6 +8,7 @@ pub mod circles;
 pub mod classes;
 pub mod crs;
 pub mod density;
+pub mod grid;
 pub mod hexagons;
 pub mod labels;
 pub mod layer;

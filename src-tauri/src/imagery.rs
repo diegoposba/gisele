@@ -35,6 +35,7 @@ struct State {
     visible: Vec<VisibleTile>,
     /// Nombre d'images encore attendues.
     missing: usize,
+    shapes: TileShapes,
     trouble: Option<Trouble>,
 }
 
@@ -145,13 +146,12 @@ impl Feeds {
         &mut self,
         seen: &[Arc<Online>],
         (camera, view): (&Camera, Viewport),
-        shapes: &mut TileShapes,
         loaded: impl Fn(u32, TileId) -> bool,
     ) {
         for feed in &mut self.list {
             let state = &mut feed.state;
             state.visible = if seen.iter().any(|online| **online == *feed.online) {
-                camera.visible_tiles(view, &state.tiling, shapes)
+                camera.visible_tiles(view, &state.tiling, &mut state.shapes)
             } else {
                 // Les demandes en attente sont abandonnées.
                 Vec::new()

@@ -36,6 +36,8 @@ pub struct HttpFetcher {
     client: reqwest::blocking::Client,
     referer: Option<String>,
     login: Option<(String, String)>,
+    /// Temps laissé à une réponse, si ce n'est pas celui d'une image.
+    patience: Option<Duration>,
 }
 
 impl HttpFetcher {
@@ -51,6 +53,7 @@ impl HttpFetcher {
             client,
             referer: None,
             login: None,
+            patience: None,
         })
     }
 
@@ -60,7 +63,15 @@ impl HttpFetcher {
             client: self.client.clone(),
             referer: source.referer.clone(),
             login: source.login.clone(),
+            patience: self.patience,
         }
+    }
+
+    /// Le même, qui attend plus longtemps : certains services mettent près d'une minute à donner la
+    /// liste de leurs couches.
+    pub fn patient(mut self) -> Self {
+        self.patience = Some(Duration::from_secs(120));
+        self
     }
 }
 
@@ -75,6 +86,9 @@ impl Fetch for HttpFetcher {
         }
         if let Some((name, password)) = &self.login {
             request = request.basic_auth(name, Some(password));
+        }
+        if let Some(patience) = self.patience {
+            request = request.timeout(patience);
         }
         let response = request.send().map_err(|_| FetchError::Network)?;
         let header = |name: &str| {

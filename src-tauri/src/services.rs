@@ -10,10 +10,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 
-use gisele_core::projection::lon_lat_to_mercator;
-use gisele_core::tile::{TileId, Tiling};
+use gisele_core::projection::Projection;
+use gisele_core::tile::Tiling;
 use gisele_io::address::{self, KEY, digest};
-use gisele_io::{HttpFetcher, Sample, TileSource, Trouble, read_connections, sample};
+use gisele_io::{
+    Catalog, Fetch, FetchError, HttpFetcher, Pyramid, Sample, Style, TileSource, Trouble, Unfit,
+    catalog, read_connections, read_wmts, sample,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::layers::{LayerList, LayerState};
@@ -30,14 +33,22 @@ const ZOOMS: [u8; 2] = [0, 22];
 pub struct Online {
     pub source: TileSource,
     pub tiling: Tiling,
+    /// Les mêmes images, faites pour une projection de la carte.
+    native: Vec<(Projection, Arc<Online>)>,
 }
 
 impl Online {
+    /// Ses images pour cette projection, s'il en a. Sinon, les autres, que la carte déforme.
+    pub fn on(self: &Arc<Self>, projection: Projection) -> Arc<Self> {
+        let own = self.native.iter().find(|(own, _)| *own == projection);
+        own.map_or(self, |(_, online)| online).clone()
+    }
+
     pub fn openstreetmap() -> Arc<Self> {
         static OSM: LazyLock<Arc<Online>> = LazyLock::new(|| {
             Arc::new(Online {
                 source: TileSource::openstreetmap(),
-                tiling: Tiling::default(),
+                ..Online::default()
             })
         });
         OSM.clone()
@@ -62,6 +73,7 @@ impl Online {
                     side: 512,
                     ..Tiling::default()
                 },
+                native: Vec::new(),
             })
         });
         PHOTOS.clone()
@@ -91,6 +103,15 @@ pub struct Service {
     /// Source à citer sur la carte. `None` : le nom de la connexion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credit: Option<String>,
+    /// Adresse du service dont cette couche fait partie. Ses clés sont rangées à ce nom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// Découpages propres à cette couche. Vide : celui du web.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pyramids: Vec<Pyramid>,
+    /// Ce que couvrent ses images : ouest, sud, est, nord, en degrés.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,7 +124,9 @@ pub struct Named {
 /// Photos aériennes du monde, comme un service de l'utilisateur, pour les essais.
 #[cfg(test)]
 pub fn world() -> Named {
-    let Tiling { zooms, side, dense } = Online::world().tiling;
+    let Tiling {
+        zooms, side, dense, ..
+    } = Online::world().tiling;
     Named {
         name: "VersaTiles".into(),
         service: Service {
@@ -114,6 +137,9 @@ pub fn world() -> Named {
             referer: None,
             user: None,
             credit: Some("VersaTiles".into()),
+            server: None,
+            pyramids: Vec::new(),
+            region: None,
         },
     }
 }
@@ -125,8 +151,91 @@ pub struct Connection {
     /// Toujours proposée parmi les fonds de carte.
     #[serde(default)]
     pub pinned: bool,
+    /// Couches de ce service toujours proposées, elles aussi.
+    #[serde(default)]
+    pub pins: Vec<Pin>,
     #[serde(flatten)]
     pub own: Named,
+}
+
+/// Couche d'un service, gardée parmi les fonds de carte.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pin {
+    /// Son nom pour le service.
+    pub layer: String,
+    #[serde(flatten)]
+    pub own: Named,
+}
+
+/// Fichier des connexions.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    /// Avant que Gisèle propose un service d'elle-même.
+    Old(Vec<Connection>),
+    Now {
+        connections: Vec<Connection>,
+    },
+}
+
+/// Service proposé d'office. L'utilisateur peut le supprimer comme un autre.
+fn geoplateforme(id: u32) -> Connection {
+    Connection {
+        id,
+        pinned: false,
+        pins: Vec::new(),
+        own: Named {
+            name: "Géoplateforme (IGN)".into(),
+            service: Service::new("https://data.geopf.fr/wmts?SERVICE=WMTS"),
+        },
+    }
+}
+
+/// Liste des couches d'un service.
+#[derive(Debug, Default)]
+pub struct Listed {
+    pub catalog: Catalog,
+    /// Clés que le service a mises lui-même dans l'adresse de certaines couches, et qui ne sont pas
+    /// celles de l'utilisateur. Une liste qui en a n'est pas écrite sur le disque.
+    keys: HashMap<String, Vec<String>>,
+}
+
+/// Ce que l'interface montre d'une couche.
+#[derive(Serialize)]
+pub struct Glimpse<'a> {
+    id: &'a str,
+    title: &'a str,
+    about: Option<&'a str>,
+    keywords: &'a [String],
+    styles: &'a [Style],
+    trouble: Option<Unfit>,
+}
+
+impl Listed {
+    /// Cache les clés des adresses que donne le service.
+    fn new(mut catalog: Catalog, secret: &Secret) -> Self {
+        let mut keys = HashMap::new();
+        for offer in &mut catalog.layers {
+            let (hidden, found) = address::split(&offer.address);
+            if address::join(&hidden, &secret.keys).as_ref() != Some(&offer.address) {
+                keys.insert(offer.id.clone(), found.into_iter().flatten().collect());
+            }
+            offer.address = hidden;
+        }
+        Self { catalog, keys }
+    }
+
+    pub fn glimpses(&self) -> Vec<Glimpse<'_>> {
+        let all = self.catalog.layers.iter().map(|own| Glimpse {
+            id: &own.id,
+            title: &own.title,
+            about: own.about.as_deref(),
+            keywords: &own.keywords,
+            styles: &own.styles,
+            trouble: own.trouble,
+        });
+        all.collect()
+    }
 }
 
 /// Ce que garde le coffre pour un service. Ne jamais l'afficher.
@@ -138,6 +247,26 @@ struct Secret {
 }
 
 impl Service {
+    pub fn new(address: &str) -> Self {
+        Self {
+            address: address.into(),
+            zooms: ZOOMS,
+            side: None,
+            dense: false,
+            referer: None,
+            user: None,
+            credit: None,
+            server: None,
+            pyramids: Vec::new(),
+            region: None,
+        }
+    }
+
+    /// Vrai si cette adresse est celle d'un service entier, et non d'images.
+    pub fn is_server(&self) -> bool {
+        !address::is_complete(&self.address)
+    }
+
     fn is_private(&self) -> bool {
         self.user.is_some() || self.address.contains(KEY)
     }
@@ -152,7 +281,8 @@ impl Service {
     /// Où ranger ses clés. Un projet venu d'ailleurs retrouve ainsi celles que l'on a déjà.
     fn account(&self) -> String {
         let user = self.user.as_deref().unwrap_or_default();
-        let place = digest(&format!("{}\n{user}", self.address));
+        let address = self.server.as_ref().unwrap_or(&self.address);
+        let place = digest(&format!("{address}\n{user}"));
         format!("{}/{place}", self.host())
     }
 
@@ -161,19 +291,49 @@ impl Service {
             Some(user) => Some((user.clone(), secret.password.clone()?)),
             None => None,
         };
+        let source = TileSource {
+            referer: self.referer.clone(),
+            login,
+            folder: digest(&self.address),
+            ..TileSource::new(address::join(&self.address, &secret.keys)?)
+        };
+        if !self.pyramids.is_empty() {
+            return self.open_pyramids(&source);
+        }
         let plain = Tiling::default();
         Some(Online {
-            source: TileSource {
-                referer: self.referer.clone(),
-                login,
-                folder: digest(&self.address),
-                ..TileSource::new(address::join(&self.address, &secret.keys)?)
-            },
+            source,
             tiling: Tiling {
                 zooms: self.zooms,
                 side: self.side.unwrap_or(plain.side),
                 dense: self.dense,
+                ..plain
             },
+            native: Vec::new(),
+        })
+    }
+
+    /// Le premier découpage sert partout, et les autres sur la carte qui a leur projection.
+    fn open_pyramids(&self, source: &TileSource) -> Option<Online> {
+        let all = self.pyramids.iter().filter_map(|pyramid| {
+            let online = Online {
+                source: TileSource {
+                    url: (source.url).replace(catalog::SET, &address::encode(&pyramid.set)),
+                    folder: digest(&format!("{}\n{}", self.address, pyramid.set)),
+                    pyramid: Some(Arc::new(pyramid.clone())),
+                    ..source.clone()
+                },
+                tiling: pyramid.tiling()?,
+                native: Vec::new(),
+            };
+            Some((Projection::from_code(pyramid.crs), online))
+        });
+        let mut all = all.collect::<Vec<_>>().into_iter();
+        let (own, first) = all.next()?;
+        let native = all.filter_map(|(projection, online)| Some((projection?, Arc::new(online))));
+        Some(Online {
+            native: native.filter(|(other, _)| Some(*other) != own).collect(),
+            ..first
         })
     }
 }
@@ -286,16 +446,20 @@ pub struct Spot {
 }
 
 impl Spot {
-    fn tile(&self, [least, most]: [u8; 2]) -> TileId {
+    /// Cet endroit s'il est dans la région. Sinon son milieu, d'assez loin pour la voir en entier.
+    pub fn in_region(self, region: Option<[f64; 4]>) -> Self {
+        let Some([west, south, east, north]) = region else {
+            return self;
+        };
         let (lon, lat) = self.place;
-        let z = self
-            .zoom
-            .round()
-            .clamp(f64::from(least), f64::from(most.max(least))) as u8;
-        let count = f64::from(z).exp2();
-        let [x, y] =
-            lon_lat_to_mercator(lon, lat).map(|at| (at * count).clamp(0.0, count - 1.0) as u32);
-        TileId::new(z, x, y)
+        if (west..=east).contains(&lon) && (south..=north).contains(&lat) {
+            return self;
+        }
+        let size = (east - west).max(north - south).max(1e-6);
+        Self {
+            place: ((west + east) / 2.0, (south + north) / 2.0),
+            zoom: (360.0 / size).log2().clamp(0.0, self.zoom.max(14.0)),
+        }
     }
 }
 
@@ -317,6 +481,14 @@ pub struct Services {
     connections: Mutex<Vec<Connection>>,
     /// Ce qui a déjà été lu dans le coffre. `None` : il n'a rien pour ce compte.
     secrets: Mutex<HashMap<String, Option<Secret>>>,
+    /// Listes de couches déjà lues, rangées comme les clés.
+    lists: Mutex<HashMap<String, Arc<Listed>>>,
+}
+
+/// Attend le réseau depuis un fil à part : ceux où s'exécutent les commandes de l'interface n'en ont
+/// pas le droit.
+fn apart<T: Send>(ask: impl FnOnce() -> T + Send) -> Option<T> {
+    thread::scope(|scope| scope.spawn(ask).join()).ok()
 }
 
 fn filled(text: Option<String>) -> Option<String> {
@@ -324,16 +496,29 @@ fn filled(text: Option<String>) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+fn next_id(list: &[Connection]) -> u32 {
+    list.iter().map(|own| own.id).max().unwrap_or_default() + 1
+}
+
 impl Services {
     pub fn new(store: PathBuf, vault: Box<dyn Vault>, fetcher: Option<HttpFetcher>) -> Self {
-        let list = fs::read(&store).ok();
-        let list = list.and_then(|text| serde_json::from_slice(&text).ok());
+        let stored = fs::read(&store).ok();
+        let stored = stored.and_then(|text| serde_json::from_slice(&text).ok());
+        let connections = match stored.unwrap_or(Stored::Old(Vec::new())) {
+            Stored::Now { connections } => connections,
+            // Proposée une seule fois : supprimée, elle ne revient pas.
+            Stored::Old(mut connections) => {
+                connections.insert(0, geoplateforme(next_id(&connections)));
+                connections
+            }
+        };
         Self {
             fetcher,
             vault,
             store,
-            connections: Mutex::new(list.unwrap_or_default()),
+            connections: Mutex::new(connections),
             secrets: Mutex::default(),
+            lists: Mutex::default(),
         }
     }
 
@@ -394,11 +579,18 @@ impl Services {
         kept
     }
 
-    /// Oublie les clés d'un service, si aucune connexion ne s'en sert plus.
+    /// Oublie les clés et la liste d'un service, si aucune connexion ne s'en sert plus.
     fn release(&self, service: &Service) {
         let account = service.account();
         let used = |own: &Connection| own.own.service.account() == account;
-        if service.is_private() && !self.list().iter().any(used) {
+        if self.list().iter().any(used) {
+            return;
+        }
+        if service.is_server() {
+            let _ = fs::remove_file(self.list_file(&account));
+            self.lists.lock().unwrap().remove(&account);
+        }
+        if service.is_private() {
             self.vault.forget(&account);
             self.secrets.lock().unwrap().insert(account, None);
         }
@@ -408,22 +600,156 @@ impl Services {
     fn change<T>(&self, change: impl FnOnce(&mut Vec<Connection>) -> T) -> T {
         let mut list = self.connections.lock().unwrap();
         let result = change(&mut list);
-        if let Ok(text) = serde_json::to_vec_pretty(&*list) {
+        let stored = Stored::Now {
+            connections: list.clone(),
+        };
+        if let Ok(text) = serde_json::to_vec_pretty(&stored) {
             let _ = self.store.parent().map(fs::create_dir_all);
             let _ = fs::write(&self.store, text);
         }
         result
     }
 
-    /// Première image d'un service, autour d'un endroit. Demandée depuis un fil à elle : ceux où
-    /// s'exécutent les commandes de l'interface n'ont pas le droit d'attendre le réseau.
+    /// Première image d'un service, autour d'un endroit.
     fn look(&self, online: &Online, at: Spot) -> Result<Sample, Trouble> {
         let fetcher = self.fetcher.as_ref().ok_or(Trouble::Network)?;
         let fetcher = fetcher.to(&online.source);
         let [least, _] = online.tiling.zooms;
-        let tile = at.tile(online.tiling.zooms);
-        let ask = || sample(&online.source, &fetcher, tile, least);
-        thread::scope(|scope| scope.spawn(ask).join()).unwrap_or(Err(Trouble::Network))
+        let tile = online.tiling.sample(at.place, at.zoom);
+        apart(|| sample(&online.source, &fetcher, tile, least)).unwrap_or(Err(Trouble::Network))
+    }
+
+    /// Demande à un service la liste de ses couches.
+    fn ask(&self, service: &Service, secret: &Secret) -> Result<Listed, &'static str> {
+        let network = Trouble::Network.code();
+        let source = TileSource {
+            referer: service.referer.clone(),
+            login: service.user.clone().zip(secret.password.clone()),
+            ..TileSource::default()
+        };
+        let fetcher = self.fetcher.as_ref().ok_or(network)?;
+        let fetcher = fetcher.to(&source).patient();
+        let address = address::join(&service.address, &secret.keys).ok_or("service_key")?;
+        let asked = address::of_list(&address, "WMTS", "1.0.0");
+        let read = || match fetcher.fetch(&asked, None) {
+            Ok(response) => {
+                let found = read_wmts(&response.body.unwrap_or_default(), &asked);
+                let found = found.map_err(|_| "service_list")?;
+                Ok(Listed::new(found, secret))
+            }
+            Err(FetchError::Status(401 | 403)) => Err(Trouble::Refused.code()),
+            Err(FetchError::Status(_)) => Err("service_list"),
+            Err(FetchError::Network) => Err(network),
+        };
+        apart(read).unwrap_or(Err(network))
+    }
+
+    /// Fichier où garder la liste d'un service : elle peut être longue à venir.
+    fn list_file(&self, account: &str) -> PathBuf {
+        let folder = self.store.with_file_name("flux");
+        folder.join(format!("{}.json", digest(account)))
+    }
+
+    fn keep_list(&self, service: &Service, listed: Listed) -> Arc<Listed> {
+        let account = service.account();
+        let file = self.list_file(&account);
+        if let (true, Ok(text)) = (listed.keys.is_empty(), serde_json::to_vec(&listed.catalog)) {
+            let _ = file.parent().map(fs::create_dir_all);
+            let _ = fs::write(file, text);
+        }
+        let listed = Arc::new(listed);
+        self.lists.lock().unwrap().insert(account, listed.clone());
+        listed
+    }
+
+    /// Liste déjà lue, sans rien demander au réseau.
+    fn known_list(&self, service: &Service) -> Option<Arc<Listed>> {
+        let account = service.account();
+        let known = self.lists.lock().unwrap().get(&account).cloned();
+        known.or_else(|| {
+            let text = fs::read(self.list_file(&account)).ok()?;
+            let listed = Arc::new(Listed {
+                catalog: serde_json::from_slice(&text).ok()?,
+                keys: HashMap::new(),
+            });
+            self.lists.lock().unwrap().insert(account, listed.clone());
+            Some(listed)
+        })
+    }
+
+    /// Couches d'un service. `again` : la lui redemander, même si on l'a déjà.
+    pub fn layers(&self, id: u32, again: bool) -> Result<Arc<Listed>, &'static str> {
+        let service = self.get(id).ok_or("service_gone")?.service;
+        if let Some(listed) = self.known_list(&service).filter(|_| !again) {
+            return Ok(listed);
+        }
+        if self.learn(&service) == Known::Locked {
+            return Err("service_key");
+        }
+        let secrets = self.secrets.lock().unwrap();
+        let secret = secrets.get(&service.account()).cloned().flatten();
+        drop(secrets);
+        let listed = self.ask(&service, &secret.unwrap_or_default())?;
+        Ok(self.keep_list(&service, listed))
+    }
+
+    /// Couche d'un service, prête à être montrée. `style` : `None` pour celui du service.
+    pub fn offered(&self, id: u32, layer: &str, style: Option<&str>) -> Option<Named> {
+        let server = self.get(id)?.service;
+        let listed = self.known_list(&server)?;
+        let offer = (listed.catalog.layers.iter()).find(|offer| offer.id == layer)?;
+        if offer.trouble.is_some() {
+            return None;
+        }
+        let styles = || offer.styles.iter().map(|style| style.id.as_str());
+        let style = style.and_then(|style| styles().find(|own| *own == style));
+        let pyramid = offer.pyramids.first()?;
+        let mut service = Service {
+            zooms: pyramid.tiling()?.zooms,
+            side: Some(pyramid.side),
+            referer: server.referer.clone(),
+            user: server.user.clone(),
+            credit: server.credit.or_else(|| listed.catalog.provider.clone()),
+            server: Some(server.address),
+            pyramids: offer.pyramids.clone(),
+            region: offer.region,
+            ..Service::new(&offer.address(style.or_else(|| styles().next()).unwrap_or_default()))
+        };
+        if let Some(keys) = listed.keys.get(layer) {
+            // Cette couche a ses propres clés : elle a donc sa propre place dans le coffre.
+            service.server = None;
+            let secret = Secret {
+                keys: keys.clone(),
+                password: self.reveal(id).and_then(|(_, password)| password),
+            };
+            self.keep(&service, secret).then_some(())?;
+        }
+        Some(Named {
+            name: offer.title.clone(),
+            service,
+        })
+    }
+
+    /// Garde une couche d'un service parmi les fonds de carte, ou l'en retire.
+    pub fn pin_layer(&self, id: u32, layer: &str, style: Option<&str>, pinned: bool) {
+        let offered = pinned.then(|| self.offered(id, layer, style)).flatten();
+        self.change(|list| {
+            let Some(own) = list.iter_mut().find(|own| own.id == id) else {
+                return;
+            };
+            own.pins.retain(|pin| pin.layer != layer);
+            own.pins.extend(offered.map(|own| Pin {
+                layer: layer.to_owned(),
+                own,
+            }));
+        });
+    }
+
+    pub fn pinned(&self, id: u32, layer: &str) -> Option<Named> {
+        let list = self.connections.lock().unwrap();
+        let own = list.iter().find(|own| own.id == id)?;
+        let pin = own.pins.iter().find(|pin| pin.layer == layer)?;
+        Some(pin.own.clone())
     }
 
     /// Clés et mot de passe d'une connexion, quand l'utilisateur demande à les voir.
@@ -459,7 +785,10 @@ impl Services {
             })
         });
         let keys: Option<Vec<String>> = keys.collect();
-        if !address::is_complete(&address) {
+        let partial = ["{z}", "{x}", "{y}", "{-y}"]
+            .iter()
+            .any(|part| address.contains(part));
+        if !address::is_complete(&address) && (partial || !address::is_web(&address)) {
             return Err("service_address");
         }
         let user = filled(draft.user.clone());
@@ -467,12 +796,11 @@ impl Services {
         let [least, most] = [0, 1].map(|k| draft.zooms[k].unwrap_or(ZOOMS[k]).min(ZOOMS[1]));
         let service = Service {
             dense: draft.dense || address.contains("@2x"),
-            address,
             zooms: [least, most.max(least)],
-            side: None,
             referer: filled(draft.referer.clone()),
             credit: filled(draft.credit.clone()),
             user,
+            ..Service::new(&address)
         };
         let secret = Secret {
             keys: keys.ok_or("service_key")?,
@@ -487,7 +815,11 @@ impl Services {
     /// Enregistre une connexion, après l'avoir essayée. `at` : `None` pour ne pas l'essayer.
     pub fn save(&self, draft: &Draft, at: Option<Spot>) -> Result<Connection, &'static str> {
         let (mut service, secret) = self.settle(draft)?;
-        if let Some(at) = at {
+        let mut listed = None;
+        if service.is_server() {
+            service.address = address::of_service(&service.address, "WMTS");
+            listed = at.map(|_| self.ask(&service, &secret)).transpose()?;
+        } else if let Some(at) = at {
             let online = service.open(&secret).ok_or("service_key")?;
             let found = self.look(&online, at).map_err(Trouble::code)?;
             service.side = Some(found.image.width);
@@ -495,11 +827,13 @@ impl Services {
         if !self.keep(&service, secret) {
             return Err("service_vault");
         }
-        let name = draft.name.trim();
-        let name = if name.is_empty() {
-            service.host()
-        } else {
-            name
+        let listed = listed.map(|listed| self.keep_list(&service, listed));
+        let title = listed
+            .as_ref()
+            .and_then(|listed| listed.catalog.title.as_deref());
+        let name = match draft.name.trim() {
+            "" => title.unwrap_or(service.host()),
+            name => name,
         };
         let own = Named {
             name: name.to_owned(),
@@ -508,12 +842,19 @@ impl Services {
         let before = draft.id.and_then(|id| self.get(id));
         let saved = self.change(|list| {
             if let Some(there) = list.iter_mut().find(|there| Some(there.id) == draft.id) {
+                // Les couches épinglées d'un autre service n'ont plus rien à faire là.
+                if there.own.service.account() != own.service.account() {
+                    there.pins.clear();
+                }
                 there.own = own;
                 return there.clone();
             }
-            let id = list.iter().map(|own| own.id).max().unwrap_or_default() + 1;
-            let pinned = false;
-            list.push(Connection { id, pinned, own });
+            list.push(Connection {
+                id: next_id(list),
+                pinned: false,
+                pins: Vec::new(),
+                own,
+            });
             list[list.len() - 1].clone()
         });
         if let Some(before) = before {
@@ -546,6 +887,10 @@ impl Services {
         let mut count = 0;
         for own in found {
             let (address, _) = address::split(&own.url);
+            // Une adresse incomplète n'empêche pas de prendre les autres.
+            if !address::is_complete(&address) {
+                continue;
+            }
             let twin = self.list().into_iter().find(|there| {
                 there.own.name == own.name.trim() && there.own.service.address == address
             });
@@ -564,8 +909,7 @@ impl Services {
             };
             match self.save(&draft, None) {
                 Ok(_) => count += 1,
-                // Une adresse incomplète n'empêche pas de prendre les autres.
-                Err("service_address" | "service_password") => {}
+                Err("service_password") => {}
                 Err(code) => return Err(code),
             }
         }
@@ -640,6 +984,10 @@ pub mod tests {
 
     pub fn services(folder: &tempfile::TempDir, drawer: &Arc<Drawer>) -> Services {
         let store = folder.path().join("connexions.json");
+        // Sans le service proposé d'office.
+        if !store.exists() {
+            fs::write(&store, r#"{"connections":[]}"#).unwrap();
+        }
         Services::new(store, Box::new(drawer.clone()), None)
     }
 
@@ -750,8 +1098,10 @@ pub mod tests {
         fs::write(&first.store, old).unwrap();
         let again = || Services::new(first.store.clone(), Box::new(drawer.clone()), None);
         let services = again();
-        // Il n'y a qu'une connexion.
-        let pinned = |services: &Services| services.list()[0].pinned;
+        let pinned = |services: &Services| {
+            let list = services.list();
+            list.iter().any(|own| own.id == 4 && own.pinned)
+        };
         assert!(!pinned(&services));
         services.pin(4, true);
         // Ni un changement, ni une nouvelle ouverture ne l'enlèvent.
@@ -776,7 +1126,9 @@ pub mod tests {
         let services = services(&folder, &drawer);
         let refused = |draft: Draft| services.save(&draft, None).err();
         let address = Some("service_address");
-        assert_eq!(refused(draft("", "https://a.org/carte.png")), address);
+        for partial in ["a.org/{z}/{x}/{y}", "https://a.org/{z}/carte.png", "carte"] {
+            assert_eq!(refused(draft("", partial)), address, "{partial}");
+        }
         assert_eq!(refused(draft("", "")), address);
         let login = |password: Option<&str>| Draft {
             user: Some("moi".into()),
@@ -827,8 +1179,31 @@ pub mod tests {
     /// Image d'un pixel.
     const PIXEL: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xdf\xc0\x00\x00\x04\x01\x01\x80\xc5\x2a\x18\x5d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
+    /// Une couche en deux projections, et une qui n'est pas une image.
+    const LIST: &str = r#"<Capabilities xmlns:ows="x">
+        <ows:ServiceIdentification><ows:Title>Cartes</ows:Title></ows:ServiceIdentification>
+        <ows:ServiceProvider><ows:ProviderName>Moi</ows:ProviderName></ows:ServiceProvider>
+        <Contents><Layer><ows:Title>Les bois</ows:Title><ows:Identifier>bois</ows:Identifier>
+        <Style><ows:Identifier>clair</ows:Identifier></Style>
+        <Style><ows:Identifier>sombre</ows:Identifier></Style><Format>image/png</Format>
+        <TileMatrixSetLink><TileMatrixSet>L93</TileMatrixSet></TileMatrixSetLink>
+        <TileMatrixSetLink><TileMatrixSet>PM</TileMatrixSet></TileMatrixSetLink></Layer>
+        <Layer><ows:Title>Relief</ows:Title><ows:Identifier>relief</ows:Identifier>
+        <Format>image/x-bil</Format></Layer>
+        <TileMatrixSet><ows:Identifier>PM</ows:Identifier><ows:SupportedCRS>EPSG:3857
+        </ows:SupportedCRS><TileMatrix><ows:Identifier>0</ows:Identifier><ScaleDenominator>
+        559082264.0287178</ScaleDenominator><TopLeftCorner>-20037508.3428 20037508.3428
+        </TopLeftCorner><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>1
+        </MatrixWidth><MatrixHeight>1</MatrixHeight></TileMatrix></TileMatrixSet>
+        <TileMatrixSet><ows:Identifier>L93</ows:Identifier><ows:SupportedCRS>EPSG:2154
+        </ows:SupportedCRS><TileMatrix><ows:Identifier>0</ows:Identifier><ScaleDenominator>
+        16000000</ScaleDenominator><TopLeftCorner>0 7200000</TopLeftCorner><TileWidth>256
+        </TileWidth><TileHeight>256</TileHeight><MatrixWidth>1</MatrixWidth><MatrixHeight>1
+        </MatrixHeight></TileMatrix></TileMatrixSet></Contents></Capabilities>"#;
+
     /// Petit serveur, sur cet ordinateur. Il n'a d'image que pour qui montre `login`, et garde ce
     /// qu'on lui demande.
+    /// Il donne aussi la liste de ses couches.
     fn server(login: Option<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -842,11 +1217,12 @@ pub mod tests {
                 let lines: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
                 let text = lines.join("\n");
                 let open = login.is_none_or(|login| text.contains(login));
+                let listing = text.contains("GetCapabilities");
                 kept.lock().unwrap().push(text);
-                let (status, body) = if open {
-                    ("200 OK", PIXEL)
-                } else {
-                    ("401 No", &b""[..])
+                let (status, body) = match (open, listing) {
+                    (false, _) => ("401 No", &b""[..]),
+                    (true, true) => ("200 OK", LIST.as_bytes()),
+                    (true, false) => ("200 OK", PIXEL),
                 };
                 let size = body.len();
                 let head = format!(
@@ -914,6 +1290,93 @@ pub mod tests {
     }
 
     #[test]
+    fn a_service_gives_its_layers() {
+        let folder = tempfile::tempdir().unwrap();
+        let drawer = Arc::new(Drawer::default());
+        let store = folder.path().join("connexions.json");
+        let (host, asked) = server(None);
+        let open = |fetcher| Services::new(store.clone(), Box::new(drawer.clone()), fetcher);
+        let services = Arc::new(open(HttpFetcher::new("Gisele/essai").ok()));
+        // La Géoplateforme est là d'office. Supprimée, elle ne revient pas.
+        let first = services.list().remove(0);
+        assert!(first.own.service.is_server());
+        services.remove(first.id);
+        assert!(open(None).list().is_empty());
+
+        let at = Spot {
+            place: (4.8, 43.95),
+            zoom: 12.0,
+        };
+        // Une adresse copiée avec sa demande, et sans donner de nom.
+        let address = format!("{host}/wmts?request=GetCapabilities&key=SECRET1&version=1.0.0");
+        let own = services.clone();
+        let save = move || own.save(&draft("", &address), Some(at));
+        let saved = as_a_command(save).unwrap();
+        assert_eq!(saved.own.name, "Cartes");
+        let kept = format!("{host}/wmts?key={{key}}&SERVICE=WMTS");
+        assert_eq!(saved.own.service.address, kept);
+
+        // Sa liste n'est demandée qu'une fois, même après avoir fermé Gisèle, et sans la clé.
+        let count = asked.lock().unwrap().len();
+        let listed = open(None).layers(saved.id, false).unwrap();
+        let text = serde_json::to_string(&listed.glimpses()).unwrap();
+        assert!(
+            text.contains(r#""id":"relief","title":"Relief""#) && text.contains("service_format")
+        );
+        assert_eq!(asked.lock().unwrap().len(), count);
+        for file in [
+            store.clone(),
+            services.list_file(&saved.own.service.account()),
+        ] {
+            assert!(!fs::read_to_string(file).unwrap().contains("SECRET1"));
+        }
+
+        // Une couche partage la clé du service, et prend ses images dans la projection de la carte.
+        let offered = services.offered(saved.id, "bois", Some("sombre")).unwrap();
+        assert_eq!(
+            (&*offered.name, offered.service.credit.as_deref()),
+            ("Les bois", Some("Moi"))
+        );
+        assert_eq!(services.offered(saved.id, "relief", None), None);
+        let Known::Open(online) = services.learn(&offered.service) else {
+            panic!("fermée")
+        };
+        let url = |projection| {
+            let own = online.on(projection);
+            own.source.tile_url(own.tiling.sample(at.place, 0.0))
+        };
+        let end = |set: &str| {
+            format!(
+                "{host}/wmts?key=SECRET1&SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=bois\
+                 &STYLE=sombre&FORMAT=image%2Fpng&TILEMATRIXSET={set}&TILEMATRIX=0&TILECOL=0&TILEROW=0"
+            )
+        };
+        assert_eq!(url(Projection::WebMercator), end("PM"));
+        assert_eq!(url(Projection::Wgs84), end("PM"));
+        assert_eq!(url(Projection::Lambert93), end("L93"));
+        let preview = move || services.preview(&online, at).map(|image| (image, services));
+        let (image, services) = as_a_command(preview).unwrap();
+        assert_eq!(image, PIXEL);
+
+        // Épinglée, elle reste connue sans sa liste.
+        services.pin_layer(saved.id, "bois", Some("sombre"), true);
+        services.pin_layer(saved.id, "bois", Some("sombre"), true);
+        let later = open(None);
+        assert_eq!(later.list()[0].pins.len(), 1);
+        assert_eq!(later.pinned(saved.id, "bois"), Some(offered));
+        later.pin_layer(saved.id, "bois", None, false);
+        assert!(later.list()[0].pins.is_empty());
+
+        // Une page qui n'est pas un service.
+        let wrong = draft("Rien", "https://a.org/{z}/carte");
+        assert_eq!(later.save(&wrong, None), Err("service_address"));
+        // Supprimée, il ne reste ni sa clé, ni sa liste.
+        later.remove(saved.id);
+        assert!(drawer.held.lock().unwrap().is_empty());
+        assert_eq!(fs::read_dir(folder.path().join("flux")).unwrap().count(), 0);
+    }
+
+    #[test]
     fn a_layer_waits_for_its_key() {
         let folder = tempfile::tempdir().unwrap();
         let drawer = Arc::new(Drawer::default());
@@ -957,14 +1420,14 @@ pub mod tests {
             place: (4.8, 43.95),
             zoom,
         };
-        assert_eq!(at(5.4).tile([0, 22]), TileId::new(5, 16, 11));
-        assert_eq!(at(18.0).tile([0, 5]), TileId::new(5, 16, 11));
-        assert_eq!(at(1.0).tile([5, 9]), TileId::new(5, 16, 11));
-        let edge = Spot {
-            place: (180.0, -89.0),
-            zoom: 3.0,
-        };
-        assert_eq!(edge.tile([0, 22]), TileId::new(3, 7, 7));
+        // Une couche ailleurs se montre par son milieu, d'assez loin pour la voir en entier.
+        let region = [55.0, -21.5, 56.0, -20.5];
+        let away = at(12.0).in_region(Some(region));
+        assert_eq!(away.place, (55.5, -21.0));
+        assert!((8.0..9.0).contains(&away.zoom));
+        let here = at(12.0).in_region(Some([-5.0, 41.0, 10.0, 51.0]));
+        assert_eq!((here.place, here.zoom), ((4.8, 43.95), 12.0));
+        assert_eq!(at(12.0).in_region(None).place, here.place);
     }
 
     /// Vérification manuelle du vrai coffre : `cargo test -p gisele -- --ignored`.
