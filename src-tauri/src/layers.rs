@@ -30,6 +30,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use crate::bivariate::{self, Bivariate, Crossing, Manner};
 use crate::categories::{self, Categories, Sorting};
 use crate::choropleth::{self, Choropleth, Grading, Measure, Plan};
+use crate::downloads::{self, Remote};
 use crate::filters::{self, Columns, Facts, Kept, Lost, Refusal, Sieve, behind};
 use crate::groups::LayerGroup;
 use crate::h3::{self, Gathered, Grid, Hexagons, Locating};
@@ -57,22 +58,39 @@ const COLORS: [[u8; 3]; 8] = [
 ];
 
 /// D'où vient une couche.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Source {
     pub path: PathBuf,
     /// Nom de la couche dans son fichier, si ce format permet d'en réunir plusieurs.
     pub table: Option<String>,
     /// Ce que l'utilisateur a corrigé dans la lecture d'un CSV.
     pub csv: CsvSettings,
+    /// Service d'où viennent les données. Le fichier n'en est qu'une copie.
+    pub remote: Option<Arc<Remote>>,
+}
+
+/// Ce que l'interface sait d'un service d'où viennent des données.
+#[derive(Serialize)]
+struct Origin<'a> {
+    /// Seulement une partie de la couche.
+    zone: bool,
+    address: &'a str,
+    credit: Option<&'a str>,
 }
 
 /// L'interface n'a besoin que des noms du fichier et de son dossier.
 impl Serialize for Source {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut source = serializer.serialize_struct("Source", 3)?;
+        let mut source = serializer.serialize_struct("Source", 4)?;
         source.serialize_field("file", &text(self.path.file_name()))?;
         source.serialize_field("folder", &text(self.path.parent().map(Path::as_os_str)))?;
         source.serialize_field("points", &self.csv.points)?;
+        let origin = self.remote.as_deref().map(|own| Origin {
+            zone: own.zone.is_some(),
+            address: &own.service.address,
+            credit: own.service.credit.as_deref(),
+        });
+        source.serialize_field("remote", &origin)?;
         source.end()
     }
 }
@@ -1075,7 +1093,7 @@ pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
             match guard(|| read_file(&path)) {
                 Ok(Contents::Layer(dataset)) => {
                     let name = text(path.file_stem());
-                    added.extend(receive(job, path, file, name, dataset));
+                    added.extend(receive(job, path, file, name, dataset, None));
                 }
                 Ok(Contents::Tables(tables)) => {
                     let choice = FileChoice {
@@ -1092,6 +1110,52 @@ pub fn open(app: AppHandle, paths: Vec<PathBuf>) {
         }
         job.show(added, zoom);
     });
+}
+
+/// Ajoute à la carte des données qu'un service vient de donner.
+pub fn open_copy(app: AppHandle, name: String, path: PathBuf, remote: Arc<Remote>) {
+    in_background(app, 1, move |job| {
+        let zoom = job.layers.none_yet();
+        let mut added = None;
+        match guard(|| read_file(&path)) {
+            Ok(Contents::Layer(dataset)) => {
+                added = receive(job, path, name.clone(), name, dataset, Some(remote));
+            }
+            // Une copie n'a qu'une couche.
+            Ok(Contents::Tables(_)) => job.report(name, "content"),
+            Err(code) => job.report(name, code),
+        }
+        job.step();
+        job.show(added.into_iter().collect(), zoom);
+    });
+}
+
+/// Donne un autre fichier aux couches qui venaient de celui-ci. `None` : il n'est pas arrivé.
+pub fn swap(app: AppHandle, old: &Source, new: Option<Source>) {
+    let layers = app.state::<Layers>();
+    layers.change(&app, |list| {
+        for layer in &mut list.layers {
+            if layer.source != *old {
+                continue;
+            }
+            match &new {
+                Some(new) => {
+                    layer.source = new.clone();
+                    layer.state = LayerState::Loading;
+                    if layer.is_drawn() {
+                        layer.empty();
+                        app.state::<MapView>().send(Message::RemoveLayer(layer.id));
+                    }
+                }
+                // Ce qu'elle montrait reste.
+                None if layer.is_drawn() => layer.state = LayerState::Ready,
+                None => layer.state = LayerState::Missing,
+            }
+        }
+    });
+    if new.is_some() {
+        load(app.clone());
+    }
 }
 
 /// Réponse à la question posée pour un fichier à plusieurs couches. `ranks` : rangs des couches
@@ -1122,7 +1186,7 @@ pub fn open_tables(app: AppHandle, id: u32, ranks: &[usize]) {
             let label = format!("{file}, {}", table.name);
             match guard(|| read_table(&path, &table)) {
                 Ok(dataset) => {
-                    added.extend(receive(job, path.clone(), label, table.name, dataset));
+                    added.extend(receive(job, path.clone(), label, table.name, dataset, None));
                 }
                 Err(code) => job.report(label, code),
             }
@@ -1150,7 +1214,14 @@ fn drawing_order(tables: Vec<Table>, ranks: &[usize]) -> Vec<Table> {
 }
 
 /// Ajoute une couche lue, ou demande son système de coordonnées. `file` : ce qu'un message en dira.
-fn receive(job: &Job, path: PathBuf, file: String, name: String, dataset: Dataset) -> Option<u32> {
+fn receive(
+    job: &Job,
+    path: PathBuf,
+    file: String,
+    name: String,
+    dataset: Dataset,
+    remote: Option<Arc<Remote>>,
+) -> Option<u32> {
     let read = UnplacedFile {
         id: job.layers.new_id(),
         file,
@@ -1159,6 +1230,7 @@ fn receive(job: &Job, path: PathBuf, file: String, name: String, dataset: Datase
             path,
             table: dataset.table,
             csv: CsvSettings::default(),
+            remote,
         },
         declared: dataset.crs.map(Crs::code),
         data: Arc::new(dataset.data),
@@ -1675,9 +1747,21 @@ pub fn load(app: AppHandle) {
 /// `again` : relit aussi les fichiers des autres couches. `shown` : couche à montrer ensuite.
 fn read(app: AppHandle, again: bool, shown: Option<u32>) {
     let mut sources: Vec<Source> = Vec::new();
+    let mut away: Vec<(String, Source)> = Vec::new();
     let layers = app.state::<Layers>().list().layers.into_iter();
     for layer in layers.filter(|layer| layer.images.is_none()) {
         let wanted = again || layer.state == LayerState::Loading;
+        if wanted && layer.source.remote.is_some() {
+            // La copie d'un service peut manquer : on la lui redemande.
+            if layer.source.path.is_file() {
+                downloads::touch(&layer.source.path);
+            } else {
+                if !away.iter().any(|(_, source)| *source == layer.source) {
+                    away.push((layer.name, layer.source));
+                }
+                continue;
+            }
+        }
         if wanted && !sources.contains(&layer.source) {
             // Les tableaux d'abord : les couches qui leur sont reliées en ont besoin.
             let place = if layer.kind.is_none() {
@@ -1687,6 +1771,9 @@ fn read(app: AppHandle, again: bool, shown: Option<u32>) {
             };
             sources.insert(place, layer.source);
         }
+    }
+    for (name, source) in away {
+        downloads::recover(app.clone(), name, source);
     }
     if sources.is_empty() {
         return;
@@ -2144,7 +2231,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","images":null,"features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"h3":null,"locating":null,"gathered":null,"labels":null,"lettering":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null,"remote":null},"style":STYLE,"kind":"polygons","images":null,"features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"h3":null,"locating":null,"gathered":null,"labels":null,"lettering":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

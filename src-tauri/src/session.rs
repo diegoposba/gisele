@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+use crate::downloads::Downloads;
 use crate::layers::{self, LayerList, LayerState, Layers, report, text};
 use crate::map_view::MapView;
 use crate::project::{EXTENSION, Project};
@@ -150,6 +151,7 @@ pub fn holds_window(app: &AppHandle) -> bool {
 pub fn start_new(app: &AppHandle) {
     app.state::<Session>().follow(None);
     let layers = app.state::<Layers>();
+    app.state::<Downloads>().stop_all();
     layers.replace(app, LayerList::default(), None);
 }
 
@@ -172,6 +174,7 @@ pub fn open(app: &AppHandle, path: &Path) {
     let missing = states.any(|state| state == LayerState::Missing);
     session.remember(path, true);
     session.follow(Some((path, &list)));
+    app.state::<Downloads>().stop_all();
     layers.replace(app, list, view);
     layers::load(app.clone());
     if missing {

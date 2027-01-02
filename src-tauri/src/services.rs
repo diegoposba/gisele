@@ -15,11 +15,12 @@ use gisele_core::projection::Projection;
 use gisele_core::tile::Tiling;
 use gisele_io::address::{self, KEY, digest};
 use gisele_io::{
-    Catalog, Fetch, FetchError, Field, HttpFetcher, Pyramid, Sample, Style, TileSource, Trouble,
-    Unfit, catalog, read_catalog, read_connections, read_info, sample,
+    Catalog, Fetch, FetchError, Field, HttpFetcher, Lost, Pyramid, Sample, Style, TileSource,
+    Trouble, Unfit, Wanted, catalog, read_catalog, read_connections, read_info, sample,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::downloads::Remote;
 use crate::layers::{LayerList, LayerState};
 
 /// Nom sous lequel le coffre range les clés.
@@ -130,6 +131,9 @@ pub struct Service {
     /// Adresse du service dont cette couche fait partie. Ses clés sont rangées à ce nom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// Adresse où un service donne ses données, si elle ne se déduit pas de celle de ses images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
     /// Découpages propres à cette couche. Vide : celui du web.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pyramids: Vec<Pyramid>,
@@ -197,6 +201,20 @@ enum Stored {
     },
 }
 
+/// Ses images, et ses données.
+const GEOPLATEFORME: [&str; 2] = [
+    "https://data.geopf.fr/wmts?SERVICE=WMTS",
+    "https://data.geopf.fr/wfs/ows?SERVICE=WFS",
+];
+
+/// Ce que l'on demande à un service : ses images, ou ses données.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Side {
+    Images,
+    Data,
+}
+
 /// Service proposé d'office. L'utilisateur peut le supprimer comme un autre.
 fn geoplateforme(id: u32) -> Connection {
     Connection {
@@ -205,7 +223,10 @@ fn geoplateforme(id: u32) -> Connection {
         pins: Vec::new(),
         own: Named {
             name: "Géoplateforme (IGN)".into(),
-            service: Service::new("https://data.geopf.fr/wmts?SERVICE=WMTS"),
+            service: Service {
+                data: Some(GEOPLATEFORME[1].into()),
+                ..Service::new(GEOPLATEFORME[0])
+            },
         },
     }
 }
@@ -291,9 +312,26 @@ impl Service {
             styles: Vec::new(),
             info: None,
             server: None,
+            data: None,
             pyramids: Vec::new(),
             region: None,
         }
+    }
+
+    /// Ce service, pour ses images ou pour ses données. `None` : il n'en a pas.
+    fn side(&self, side: Side) -> Option<Self> {
+        let whole = address::kind(&self.address).is_some_and(|kind| kind == "WFS");
+        let address = match side {
+            Side::Images => (!whole).then(|| self.address.clone())?,
+            Side::Data => (self.data.clone())
+                .unwrap_or_else(|| address::of_service(&self.address, Some("WFS"))),
+        };
+        // Ses clés restent rangées à son nom.
+        Some(Self {
+            server: Some(self.address.clone()),
+            address,
+            ..self.clone()
+        })
     }
 
     /// Vrai si cette adresse est celle d'un service entier, et non d'images.
@@ -310,6 +348,15 @@ impl Service {
         let rest = self.address.split_once("://").map_or("", |(_, rest)| rest);
         let host = rest.split(['/', '?']).next().unwrap_or_default();
         host.rsplit_once('@').map_or(host, |(_, host)| host)
+    }
+
+    /// Où ranger la liste de ses couches : il peut en avoir une d'images, et une de données.
+    fn list_name(&self) -> String {
+        let account = self.account();
+        match address::kind(&self.address).as_deref() {
+            Some("WFS") => format!("{account}/wfs"),
+            _ => account,
+        }
     }
 
     /// Où ranger ses clés. Un projet venu d'ailleurs retrouve ainsi celles que l'on a déjà.
@@ -558,7 +605,16 @@ impl Services {
         let stored = fs::read(&store).ok();
         let stored = stored.and_then(|text| serde_json::from_slice(&text).ok());
         let connections = match stored.unwrap_or(Stored::Old(Vec::new())) {
-            Stored::Now { connections } => connections,
+            Stored::Now { mut connections } => {
+                // Ses données sont venues après ses images.
+                for own in &mut connections {
+                    let service = &mut own.own.service;
+                    if service.address == GEOPLATEFORME[0] && service.data.is_none() {
+                        service.data = Some(GEOPLATEFORME[1].into());
+                    }
+                }
+                connections
+            }
             // Proposée une seule fois : supprimée, elle ne revient pas.
             Stored::Old(mut connections) => {
                 connections.insert(0, geoplateforme(next_id(&connections)));
@@ -639,9 +695,13 @@ impl Services {
         if self.list().iter().any(used) {
             return;
         }
-        if service.is_server() {
-            let _ = fs::remove_file(self.list_file(&account));
-            self.lists.lock().unwrap().remove(&account);
+        for side in [Side::Images, Side::Data] {
+            let Some(own) = service.side(side).filter(|_| service.is_server()) else {
+                continue;
+            };
+            let name = own.list_name();
+            let _ = fs::remove_file(self.list_file(&name));
+            self.lists.lock().unwrap().remove(&name);
         }
         if service.is_private() {
             self.vault.forget(&account);
@@ -700,11 +760,10 @@ impl Services {
                 Err(FetchError::Network) => Err(network),
             }
         };
-        let mut kinds = vec![("WMS", "1.3.0"), ("WMTS", "1.0.0")];
+        let mut kinds = vec![("WMS", "1.3.0"), ("WMTS", "1.0.0"), ("WFS", "2.0.0")];
         // Le plus probable d'abord, ou seulement celui que nomme l'adresse.
-        if address.to_ascii_lowercase().contains("wmts") {
-            kinds.reverse();
-        }
+        let plain = address.to_ascii_lowercase();
+        kinds.sort_by_key(|(kind, _)| !plain.contains(&kind.to_ascii_lowercase()));
         if let Some(kind) = address::kind(&address) {
             kinds.retain(|(own, _)| *own == kind);
         }
@@ -729,7 +788,7 @@ impl Services {
     }
 
     fn keep_list(&self, service: &Service, listed: Listed) -> Arc<Listed> {
-        let account = service.account();
+        let account = service.list_name();
         let file = self.list_file(&account);
         if let (true, Ok(text)) = (listed.keys.is_empty(), serde_json::to_vec(&listed.catalog)) {
             let _ = file.parent().map(fs::create_dir_all);
@@ -742,7 +801,7 @@ impl Services {
 
     /// Liste déjà lue, sans rien demander au réseau.
     fn known_list(&self, service: &Service) -> Option<Arc<Listed>> {
-        let account = service.account();
+        let account = service.list_name();
         let known = self.lists.lock().unwrap().get(&account).cloned();
         known.or_else(|| {
             let text = fs::read(self.list_file(&account)).ok()?;
@@ -756,8 +815,9 @@ impl Services {
     }
 
     /// Couches d'un service. `again` : la lui redemander, même si on l'a déjà.
-    pub fn layers(&self, id: u32, again: bool) -> Result<Arc<Listed>, &'static str> {
+    pub fn layers(&self, id: u32, side: Side, again: bool) -> Result<Arc<Listed>, &'static str> {
         let service = self.get(id).ok_or("service_gone")?.service;
+        let service = service.side(side).ok_or("service_no_images")?;
         if let Some(listed) = self.known_list(&service).filter(|_| !again) {
             return Ok(listed);
         }
@@ -767,14 +827,73 @@ impl Services {
         let secrets = self.secrets.lock().unwrap();
         let secret = secrets.get(&service.account()).cloned().flatten();
         drop(secrets);
-        let (listed, _) = self.ask(&service, &secret.unwrap_or_default())?;
+        let (listed, _) =
+            self.ask(&service, &secret.unwrap_or_default())
+                .map_err(|code| match (side, code) {
+                    (Side::Data, "service_list") => "service_no_data",
+                    _ => code,
+                })?;
         Ok(self.keep_list(&service, listed))
+    }
+
+    /// Entités d'une couche d'un service, à télécharger. `zone` : voir [`Remote::zone`].
+    pub fn features(
+        &self,
+        id: u32,
+        layer: &str,
+        zone: Option<[f64; 4]>,
+    ) -> Option<(String, Remote)> {
+        let server = self.get(id)?.service;
+        let listed = self.known_list(&server.side(Side::Data)?)?;
+        let offer = (listed.catalog.layers.iter()).find(|offer| offer.id == layer)?;
+        let parts = offer.parts.filter(|_| offer.trouble.is_none())?;
+        // Une clé que le service a mise lui-même dans ses adresses : rien ne dit qu'elle dure.
+        if listed.keys.contains_key(layer) {
+            return None;
+        }
+        let service = Service {
+            referer: server.referer,
+            user: server.user,
+            credit: server.credit.or_else(|| listed.catalog.provider.clone()),
+            server: Some(server.address),
+            region: offer.region,
+            ..Service::new(&offer.address)
+        };
+        let remote = Remote {
+            service,
+            parts,
+            zone,
+        };
+        Some((offer.title.clone(), remote))
+    }
+
+    /// De quoi télécharger une couche, ou compter ses entités.
+    pub fn wanted(&self, remote: &Remote) -> Result<(Wanted, HttpFetcher), Lost> {
+        let Known::Open(online) = self.learn(&remote.service) else {
+            return Err(Lost::Refused);
+        };
+        let fetcher = self.fetcher.as_ref().ok_or(Lost::Network)?;
+        let wanted = Wanted {
+            address: online.source.url.clone(),
+            parts: remote.parts,
+            zone: remote.zone,
+        };
+        Ok((wanted, fetcher.to(&online.source)))
+    }
+
+    /// Nombre d'entités d'une couche. `None` : le service ne sait pas les compter.
+    pub fn count(&self, remote: &Remote) -> Result<Option<usize>, &'static str> {
+        let (wanted, fetcher) = self.wanted(remote).map_err(Lost::code)?;
+        let count = apart(|| wanted.count(&fetcher));
+        count
+            .unwrap_or(Ok(None))
+            .map_err(|error| Lost::from(error).code())
     }
 
     /// Couche d'un service, prête à être montrée. `style` : `None` pour celui du service.
     pub fn offered(&self, id: u32, layer: &str, style: Option<&str>) -> Option<Named> {
         let server = self.get(id)?.service;
-        let listed = self.known_list(&server)?;
+        let listed = self.known_list(&server.side(Side::Images)?)?;
         let offer = (listed.catalog.layers.iter()).find(|offer| offer.id == layer)?;
         if offer.trouble.is_some() {
             return None;
@@ -1366,6 +1485,12 @@ pub mod tests {
         <Layer queryable="1"><Name>sols</Name><Title>Les sols</Title><Style><Name>a</Name>
         <LegendURL><OnlineResource href="http://localhost/legende?style=a"/></LegendURL></Style>
         <Style><Name>b</Name></Style></Layer></Layer></Capability></WMS_Capabilities>"#;
+    /// La même chose en WFS.
+    const GIVEN: &str = r#"<WFS_Capabilities version="2.0.0"><OperationsMetadata>
+        <Operation name="GetFeature"><Parameter name="outputFormat"><AllowedValues>
+        <Value>application/json</Value></AllowedValues></Parameter></Operation>
+        </OperationsMetadata><FeatureTypeList><FeatureType><Name>sols</Name><Title>Les sols</Title>
+        </FeatureType></FeatureTypeList></WFS_Capabilities>"#;
     const CLICK: &[u8] = br#"{"features":[{"properties":{"code":"Cb"}}]}"#;
 
     /// Petit serveur, sur cet ordinateur. Il n'a d'image que pour qui montre `login`, et garde ce
@@ -1386,11 +1511,13 @@ pub mod tests {
                 let open = login.is_none_or(|login| text.contains(login));
                 let listing = text.contains("GetCapabilities");
                 let drawn = text.contains("SERVICE=WMS");
+                let given = text.contains("SERVICE=WFS");
                 let clicked = text.contains("GetFeatureInfo");
                 kept.lock().unwrap().push(text);
                 let (status, body) = match (open, listing) {
                     (false, _) => ("401 No", &b""[..]),
                     (true, true) if drawn => ("200 OK", DRAWN.as_bytes()),
+                    (true, true) if given => ("200 OK", GIVEN.as_bytes()),
                     (true, true) => ("200 OK", LIST.as_bytes()),
                     (true, false) if clicked => ("200 OK", CLICK),
                     (true, false) => ("200 OK", PIXEL),
@@ -1471,6 +1598,8 @@ pub mod tests {
         // La Géoplateforme est là d'office. Supprimée, elle ne revient pas.
         let first = services.list().remove(0);
         assert!(first.own.service.is_server());
+        let data = first.own.service.side(Side::Data).unwrap();
+        assert_eq!(data.address, GEOPLATEFORME[1]);
         services.remove(first.id);
         assert!(open(None).list().is_empty());
 
@@ -1489,7 +1618,7 @@ pub mod tests {
 
         // Sa liste n'est demandée qu'une fois, même après avoir fermé Gisèle, et sans la clé.
         let count = asked.lock().unwrap().len();
-        let listed = open(None).layers(saved.id, false).unwrap();
+        let listed = open(None).layers(saved.id, Side::Images, false).unwrap();
         let text = serde_json::to_string(&listed.glimpses()).unwrap();
         assert!(
             text.contains(r#""id":"relief","title":"Relief""#) && text.contains("service_format")
@@ -1616,6 +1745,23 @@ pub mod tests {
             last(1)
         );
         assert!(last(2).contains("QUERY_LAYERS=sols") && last(2).contains("CRS=EPSG:2154"));
+        // Le même service donne aussi ses données, avec la même clé, et garde deux listes.
+        let own = services.clone();
+        let listed = as_a_command(move || own.layers(saved.id, Side::Data, false)).unwrap();
+        assert_eq!(listed.catalog.layers[0].title, "Les sols");
+        let (name, remote) = services.features(saved.id, "sols", None).unwrap();
+        assert_eq!((&*name, remote.parts.page), ("Les sols", None));
+        let (wanted, _) = services.wanted(&remote).unwrap();
+        assert!(
+            wanted
+                .address
+                .contains("/ows?key=SECRET1&SERVICE=WFS&REQUEST=GetFeature")
+        );
+        let text = serde_json::to_string(&remote).unwrap();
+        assert!(!text.contains("SECRET1"), "{text}");
+        assert_eq!(serde_json::from_str::<Remote>(&text).unwrap(), remote);
+        let lists = || fs::read_dir(folder.path().join("flux")).unwrap().count();
+        assert_eq!(lists(), 2);
         // Un autre style a d'autres images, et pas de légende ici.
         offered.service.style = Some("b".into());
         let Known::Open(other) = services.learn(&offered.service) else {
@@ -1624,6 +1770,8 @@ pub mod tests {
         assert_ne!(other.source.folder, online.source.folder);
         assert!(other.source.url.contains("STYLES=b&"));
         assert_eq!(services.legend(&offered.service), Err("service_nothing"));
+        services.remove(saved.id);
+        assert_eq!(lists(), 0);
     }
 
     #[test]
@@ -1689,7 +1837,7 @@ pub mod tests {
         let fetcher = HttpFetcher::new("Gisele/essai").ok();
         let services = Services::new(store, Box::new(Arc::new(Drawer::default())), fetcher);
         let id = services.list()[0].id;
-        let listed = services.layers(id, false).unwrap();
+        let listed = services.layers(id, Side::Images, false).unwrap();
         let good = listed
             .glimpses()
             .iter()

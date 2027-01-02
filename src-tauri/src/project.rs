@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::bivariate::Bivariate;
 use crate::categories::Categories;
 use crate::choropleth::Choropleth;
+use crate::downloads::Remote;
 use crate::filters::Sieve;
 use crate::groups::LayerGroup;
 use crate::h3::Hexagons;
@@ -94,6 +95,9 @@ struct SavedLayer {
     file: SavedPath,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     images: Option<Service>,
+    /// Service d'où vient son fichier, qui n'en est qu'une copie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<Remote>,
     /// Nom de la couche dans son fichier. Voir [`Source::table`].
     table: Option<String>,
     crs: u16,
@@ -212,6 +216,7 @@ impl Project {
             name: layer.name.clone(),
             file: SavedPath::new(&layer.source.path, folder),
             images: layer.images.as_ref().map(|own| own.service.clone()),
+            remote: layer.source.remote.as_deref().cloned(),
             table: layer.source.table.clone(),
             crs: layer.crs,
             kind: layer.kind,
@@ -330,7 +335,8 @@ impl Project {
             list.layers.push(LayerInfo {
                 id: new_id(),
                 name: layer.name,
-                state: if path.is_file() {
+                // Une copie qui manque se retrouve auprès de son service.
+                state: if path.is_file() || layer.remote.is_some() {
                     LayerState::Loading
                 } else {
                     LayerState::Missing
@@ -339,6 +345,7 @@ impl Project {
                     path,
                     table: layer.table,
                     csv: layer.csv,
+                    remote: layer.remote.map(Arc::new),
                 },
                 style: layer.style.settled(),
                 kind: layer.kind,
@@ -707,6 +714,29 @@ mod tests {
             recent.basemap = Some(basemap);
             assert_eq!(Project::new(&recent, None, None).version, VERSION);
         }
+    }
+
+    #[test]
+    fn data_from_a_service_remembers_where_it_comes_from() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut before = list(&["bâtiments"]);
+        let remote = Remote {
+            service: Service::new("https://a.org/ows?SERVICE=WFS&key={key}"),
+            parts: gisele_io::Parts {
+                page: Some(5000),
+                recent: true,
+            },
+            zone: Some([4.5, 43.5, 5.5, 44.5]),
+        };
+        let source = &mut before.layers[0].source;
+        source.path = folder.path().join("ailleurs").join("copie.gpkg");
+        source.remote = Some(Arc::new(remote.clone()));
+        let text = serde_json::to_string(&Project::new(&before, None, None)).unwrap();
+        // Sur un autre ordinateur, la copie manque : la couche l'attend, au lieu d'être perdue.
+        let after = open(Project::parse(&text).unwrap(), folder.path());
+        let layer = &after.layers[0];
+        assert_eq!(layer.source.remote.as_deref(), Some(&remote));
+        assert_eq!(layer.state, LayerState::Loading);
     }
 
     #[test]
