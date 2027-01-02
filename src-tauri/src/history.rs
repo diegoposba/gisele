@@ -75,7 +75,7 @@ fn light(list: &LayerList) -> LayerList {
         layers: layers.collect(),
         groups: list.groups.clone(),
         wanted: list.wanted,
-        basemap: list.basemap,
+        basemap: list.basemap.clone(),
         ..LayerList::default()
     }
 }
@@ -178,6 +178,14 @@ impl LayerList {
         let mut follow = Followup::default();
         let now = std::mem::take(&mut self.layers);
         for then in then.layers {
+            if then.images.is_some() {
+                // Aucune donnée à retrouver.
+                self.layers.push(LayerInfo {
+                    edition: then.edition + 1,
+                    ..then
+                });
+                continue;
+            }
             let layer = if let Some(layer) = now.iter().find(|layer| layer.id == then.id) {
                 let (crs, declared) = (then.crs, then.declared);
                 let (csv, kind) = (then.source.csv.clone(), then.kind);
@@ -312,6 +320,27 @@ mod tests {
         desk.go(true);
         desk.act(0, None, |list| list.rename(1, "bourgs"));
         assert_eq!(desk.history.reach(), reach(true, false));
+    }
+
+    #[test]
+    fn images_come_back_without_being_read() {
+        let mut desk = Desk::new(&["a"]);
+        desk.act(0, None, |list| {
+            list.add_images(LayerInfo::of_images(5, crate::services::world()));
+        });
+        desk.act(0, None, |list| list.set_opacity(5, 30));
+        desk.act(0, None, |list| {
+            list.remove(5);
+        });
+        assert_eq!(desk.names(), ["a"]);
+        let back = desk.go(true).unwrap();
+        assert_eq!(back, Followup::default(), "rien à lire ni à copier");
+        assert_eq!(desk.names(), ["VersaTiles", "a"]);
+        assert_eq!(desk.list.layers[0].opacity, 30);
+        desk.go(true);
+        assert_eq!(desk.list.layers[0].opacity, 100);
+        // Repartie, la carte l'oublie.
+        assert_eq!(desk.go(true).unwrap().removed, [5]);
     }
 
     #[test]

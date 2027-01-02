@@ -30,7 +30,7 @@ Les 11 emplacements choisis par Diego en M2.2, dans l'ordre (le douzième, « In
 | Rétablir | `retablir` | |
 | Rafraîchir | `actualiser` | |
 
-S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand la fenêtre est trop étroite.
+S'y ajoutent `epingler`, au bout de la barre (et sur chaque connexion de la fenêtre Flux), et `options` (trois points) quand la fenêtre est trop étroite.
 
 ### M1, coquille de l'application
 
@@ -106,7 +106,7 @@ S'y ajoutent `epingler`, au bout de la barre, et `options` (trois points) quand 
 | `jointure` | Relier un tableau à une couche | B |
 | `colonne` | Choisir les colonnes | B |
 | `etiquette` | Étiquettes | B |
-| `flux` | Service en ligne (WMS, WMTS, WFS) | B |
+| `flux` | Flux, services en ligne (XYZ, WMS, WMTS, WFS) | B |
 | `catalogue` | Catalogue Géoplateforme | B |
 | `actualiser` | Recharger | B |
 | `hors-ligne` | Sans connexion | B |

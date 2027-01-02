@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use blocks::BlockLayer;
 use gisele_core::block::LocalBlock;
-use gisele_core::camera::{GroundView, VisibleTile};
+use gisele_core::camera::GroundView;
 use gisele_core::style::srgb_to_linear;
 use gisele_core::tile::{TileId, TileImage};
 use names::NameLayer;
@@ -32,7 +32,7 @@ pub use mesh::LayerMesh;
 pub use naming::{
     LayerLabels, Name, NameKey, Namer, Naming, Request, Shapes, Span, Symbols, Wording,
 };
-pub use tiles::TileFilter;
+pub use tiles::{TileFilter, Tiles};
 pub use vector::{Chosen, Classes, DrawnLayer, MARKED, Sizes, Tint};
 
 /// Couleur de la carte vide, en sRGB 8 bits, selon le thème.
@@ -49,13 +49,33 @@ pub struct Scene<'a> {
     pub matrix: [[f32; 4]; 4],
     /// Couleur là où rien n'est dessiné, en sRGB.
     pub background: [u8; 3],
+    /// Fond de carte, et ses teintes.
+    pub base: Tiles<'a>,
     pub filter: TileFilter,
-    pub tiles: &'a [VisibleTile],
     pub ground: &'a GroundView,
     /// Couches vecteur, de bas en haut.
     pub layers: &'a [DrawnLayer],
+    /// Couches d'images, de bas en haut.
+    pub images: &'a [DrawnImages<'a>],
     pub chosen: Option<Chosen>,
     pub blocks: &'a [LocalBlock],
+}
+
+/// Couche d'images à dessiner.
+#[derive(Debug, Clone, Copy)]
+pub struct DrawnImages<'a> {
+    pub tiles: Tiles<'a>,
+    /// Nombre de couches de [`Scene::layers`] qui sont dessous.
+    pub above: usize,
+    /// En pour cent.
+    pub opacity: u8,
+}
+
+/// Couche à dessiner, d'après son rang parmi celles de son genre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Item {
+    Images(usize),
+    Vector(usize),
 }
 
 /// Tampon de positions, une entrée par objet dessiné.
@@ -133,7 +153,11 @@ pub struct Renderer {
 
 impl Renderer {
     /// `target_format` est le format des vues dans lesquelles on dessinera.
-    pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+    ) -> Self {
         let matrix = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("caméra"),
             size: 64,
@@ -141,7 +165,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         Self {
-            tiles: TileLayer::new(device, target_format, &matrix),
+            tiles: TileLayer::new(device, queue, target_format, &matrix),
             vectors: VectorLayers::new(device, target_format),
             veil: Veil::new(device, target_format),
             blocks: BlockLayer::new(device, target_format, &matrix),
@@ -151,19 +175,26 @@ impl Renderer {
         }
     }
 
-    /// Envoie une tuile à la carte graphique, en remplaçant l'éventuelle version précédente.
+    /// Envoie une tuile d'un service à la carte graphique, en remplaçant l'éventuelle version
+    /// précédente.
     pub fn add_tile(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        source: u32,
         id: TileId,
         image: &TileImage,
     ) {
-        self.tiles.add(device, queue, id, image);
+        self.tiles.add(device, queue, (source, id), image);
     }
 
-    pub fn has_tile(&self, id: TileId) -> bool {
-        self.tiles.contains(id)
+    pub fn has_tile(&self, source: u32, id: TileId) -> bool {
+        self.tiles.contains(source, id)
+    }
+
+    /// Oublie les images d'un service.
+    pub fn forget_tiles(&mut self, source: u32) {
+        self.tiles.forget(source);
     }
 
     /// Ajoute une couche vecteur, ou remplace ses géométries. Elles partent vers la carte
@@ -240,7 +271,9 @@ impl Renderer {
         scene: &Scene,
     ) {
         queue.write_buffer(&self.matrix, 0, &vector::bytes(&scene.matrix));
-        self.tiles.prepare(device, queue, scene.tiles, scene.filter);
+        let images = scene.images.iter().map(|images| images.tiles);
+        let services = std::iter::once(scene.base).chain(images);
+        self.tiles.prepare(device, queue, services, scene.filter);
         let size = view.texture().size();
         self.vectors.prepare(device, queue, scene, size);
         self.blocks.prepare(device, queue, scene.blocks);
@@ -248,9 +281,9 @@ impl Renderer {
         let depth = self.depth_view(device, size);
         let [r, g, b] = srgb_to_linear(scene.background);
         let background = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
-        let opacities = self.vectors.opacities();
-        let faded: Vec<usize> = (0..opacities.len())
-            .filter(|rank| opacities[*rank] < 100)
+        let items = self.items(scene);
+        let faded: Vec<usize> = (0..items.len())
+            .filter(|rank| items[*rank].1 < 100)
             .collect();
         if faded.is_empty() {
             self.veil.forget();
@@ -266,7 +299,7 @@ impl Renderer {
                 let sheet = self.veil.sheet(device, size);
                 let empty = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
                 let mut pass = begin_pass(&mut encoder, &sheet, &depth, empty);
-                self.vectors.draw(&mut pass, rank..rank + 1);
+                self.draw(&mut pass, &items[rank..=rank]);
             }
             let load = if step == 0 {
                 background
@@ -275,20 +308,45 @@ impl Renderer {
             };
             let mut pass = begin_pass(&mut encoder, view, &depth, load);
             if step == 0 {
-                self.tiles.draw(&mut pass);
+                self.tiles.draw(&mut pass, 0);
             }
             if let Some(rank) = rank {
-                self.vectors.draw(&mut pass, next..rank);
-                self.veil.draw(&mut pass, opacities[rank]);
+                self.draw(&mut pass, &items[next..rank]);
+                self.veil.draw(&mut pass, items[rank].1);
                 next = rank + 1;
             }
             if step + 1 >= faded.len() {
-                self.vectors.draw(&mut pass, next..opacities.len());
+                self.draw(&mut pass, &items[next..]);
                 self.blocks.draw(&mut pass);
                 self.names.draw(&mut pass);
             }
         }
         queue.submit([encoder.finish()]);
+    }
+
+    /// Couches de la scène, de bas en haut, et leur opacité. Celles qui sont hors de l'écran n'y sont
+    /// pas.
+    fn items(&self, scene: &Scene) -> Vec<(Item, u8)> {
+        let mut items = Vec::new();
+        // Le fond de carte est le premier service.
+        let mut images = (1..).zip(scene.images).peekable();
+        for (rank, (place, opacity)) in self.vectors.order().enumerate() {
+            while let Some((sheet, own)) = images.next_if(|(_, own)| own.above <= place) {
+                items.push((Item::Images(sheet), own.opacity));
+            }
+            items.push((Item::Vector(rank), opacity));
+        }
+        items.extend(images.map(|(sheet, own)| (Item::Images(sheet), own.opacity)));
+        items
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass, items: &[(Item, u8)]) {
+        for (item, _) in items {
+            match item {
+                Item::Images(sheet) => self.tiles.draw(pass, *sheet),
+                Item::Vector(rank) => self.vectors.draw(pass, *rank),
+            }
+        }
     }
 }
 

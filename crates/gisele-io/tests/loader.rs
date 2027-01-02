@@ -8,6 +8,7 @@ use std::time::Duration;
 use gisele_core::tile::TileId;
 use gisele_io::{
     Fetch, FetchError, HttpFetcher, Response, TileCache, TileEvent, TileLoader, TileSource,
+    Trouble, sample,
 };
 
 const ID: TileId = TileId::new(5, 16, 11);
@@ -42,6 +43,7 @@ fn answer(body: Option<Vec<u8>>) -> Result<Response, FetchError> {
         body,
         etag: Some("\"v2\"".into()),
         max_age: HOUR,
+        kept: true,
     })
 }
 
@@ -73,7 +75,7 @@ fn first_pixel(event: TileEvent) -> ([u8; 4], bool) {
             from_network,
             ..
         } => (image.rgba[..4].try_into().unwrap(), from_network),
-        TileEvent::Failed { id } => panic!("échec inattendu de {id:?}"),
+        other => panic!("échec inattendu : {other:?}"),
     }
 }
 
@@ -145,13 +147,152 @@ fn failure_is_reported_and_not_hammered() {
     loader.request(&[ID], &[ID]);
     assert_eq!(
         events.recv_timeout(WAIT).unwrap(),
-        TileEvent::Failed { id: ID }
+        TileEvent::Failed {
+            id: ID,
+            why: Trouble::Network
+        }
     );
     for _ in 0..10 {
         loader.request(&[ID], &[ID]);
     }
     assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
     assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn each_refusal_has_its_reason() {
+    let folder = tempfile::tempdir().unwrap();
+    let cache = TileCache::new(folder.path());
+    let text = Ok(Response {
+        // ArcGIS répond ainsi, sans code d'erreur, quand la clé manque.
+        body: Some(br#"{"error":{"code":499,"message":"Token Required."}}"#.to_vec()),
+        ..answer(None).unwrap()
+    });
+    let failed = |why| TileEvent::Failed { id: ID, why };
+    let cases = [
+        (Err(FetchError::Status(403)), failed(Trouble::Refused)),
+        (Err(FetchError::Status(401)), failed(Trouble::Refused)),
+        (text, failed(Trouble::NotImage)),
+        (Err(FetchError::Status(404)), TileEvent::Absent { id: ID }),
+    ];
+    for (answer, expected) in cases {
+        let (loader, events, calls) = start(&cache, answer);
+        loader.request(&[ID], &[ID]);
+        assert_eq!(events.recv_timeout(WAIT).unwrap(), expected);
+        // Ni l'une ni l'autre n'est redemandée aussitôt, et rien n'est gardé.
+        loader.request(&[ID], &[ID]);
+        assert!(events.recv_timeout(Duration::from_millis(100)).is_err());
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(cache.read(ID), None);
+    }
+}
+
+/// Un service qui n'a d'images que de loin.
+struct Coarse;
+
+impl Fetch for Coarse {
+    fn fetch(&self, url: &str, _: Option<&str>) -> Result<Response, FetchError> {
+        match url {
+            "https://un/3/4/2" => answer(Some(png([5; 4]))),
+            _ => Err(FetchError::Status(404)),
+        }
+    }
+}
+
+#[test]
+fn a_sample_is_found_further_away() {
+    let source = TileSource::new("https://un/{z}/{x}/{y}");
+    let found = sample(&source, &Coarse, ID, 0).ok().unwrap();
+    assert_eq!(found.id, TileId::new(3, 4, 2));
+    assert_eq!(
+        (found.image.width, &found.image.rgba[..4]),
+        (2, &[5; 4][..])
+    );
+    let nothing = sample(&source, &Coarse, ID, 4).err();
+    assert_eq!(nothing, Some(Trouble::Nothing));
+}
+
+#[test]
+fn a_refusal_after_an_image_is_an_absence() {
+    /// Comme beaucoup d'entrepôts de fichiers : refuse ce qu'il n'a pas.
+    struct Store;
+    impl Fetch for Store {
+        fn fetch(&self, url: &str, _: Option<&str>) -> Result<Response, FetchError> {
+            match url {
+                "https://un/5/16/11" => answer(Some(png([5; 4]))),
+                _ => Err(FetchError::Status(403)),
+            }
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let (sender, events) = channel();
+    let source = TileSource::new("https://un/{z}/{x}/{y}");
+    let cache = TileCache::new(folder.path());
+    let loader = TileLoader::new(source, cache, Box::new(Store), move |event| {
+        let _ = sender.send(event);
+    });
+    let other = TileId::new(5, 0, 0);
+    let refused = TileEvent::Failed {
+        id: other,
+        why: Trouble::Refused,
+    };
+    loader.request(&[other], &[other]);
+    assert_eq!(
+        events.recv_timeout(WAIT).unwrap(),
+        refused,
+        "la clé ne va pas"
+    );
+    loader.request(&[ID], &[ID]);
+    first_pixel(events.recv_timeout(WAIT).unwrap());
+    let third = TileId::new(5, 1, 1);
+    loader.request(&[third], &[third]);
+    let absent = TileEvent::Absent { id: third };
+    assert_eq!(
+        events.recv_timeout(WAIT).unwrap(),
+        absent,
+        "elle va, l'image manque"
+    );
+}
+
+#[test]
+fn what_a_server_wants_forgotten_is_not_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let cache = TileCache::new(folder.path());
+    let secret = Response {
+        kept: false,
+        ..answer(Some(png([7; 4]))).unwrap()
+    };
+    let (loader, events, _) = start(&cache, Ok(secret));
+    loader.request(&[ID], &[ID]);
+    assert_eq!(first_pixel(events.recv_timeout(WAIT).unwrap()).0, [7; 4]);
+    assert_eq!(cache.read(ID), None);
+}
+
+#[test]
+fn another_service_helps_when_the_first_is_down() {
+    /// Seul le second répond.
+    struct Half;
+    impl Fetch for Half {
+        fn fetch(&self, url: &str, _: Option<&str>) -> Result<Response, FetchError> {
+            match url {
+                "https://deux/5/16/11" => answer(Some(png([3; 4]))),
+                _ => Err(FetchError::Status(502)),
+            }
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let cache = TileCache::new(folder.path());
+    let source = TileSource {
+        spare: Some("https://deux/{z}/{x}/{y}".into()),
+        ..TileSource::new("https://un/{z}/{x}/{y}")
+    };
+    let (sender, events) = channel();
+    let loader = TileLoader::new(source, cache.clone(), Box::new(Half), move |event| {
+        let _ = sender.send(event);
+    });
+    loader.request(&[ID], &[ID]);
+    assert_eq!(first_pixel(events.recv_timeout(WAIT).unwrap()).0, [3; 4]);
+    assert_eq!(cache.read(ID), None, "le premier peut revenir");
 }
 
 /// Vérification manuelle du vrai service : `cargo test -p gisele-io -- --ignored`.

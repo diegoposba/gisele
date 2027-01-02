@@ -13,6 +13,7 @@ tauri-build.workspace = true
 gisele-core.workspace = true
 gisele-io.workspace = true
 gisele-render.workspace = true
+keyring-core.workspace = true
 pollster.workspace = true
 rfd.workspace = true
 serde.workspace = true
@@ -23,6 +24,12 @@ sysinfo.workspace = true
 tauri = { workspace = true, features = ["macos-private-api"] }
 tauri-plugin-opener.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

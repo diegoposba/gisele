@@ -38,7 +38,8 @@ use crate::history::{History, Reach, Series};
 use crate::joins::{Basis, Join, Junction, Late};
 use crate::labels::{Anchored, Labels, Lettering, Words};
 use crate::legend::{Arrangement, Entry, Look};
-use crate::map_view::{Basemap, MapView, Message};
+use crate::map_view::{Backdrop, Basemap, MapView, Message};
+use crate::services::{Images, Known, Named, Service, Services};
 use crate::size::{self, Arranged, Ground, Scale, Size, Sizing};
 use crate::{project, session};
 
@@ -91,6 +92,8 @@ pub enum LayerState {
     Missing,
     /// Fichier présent, mais illisible.
     Unreadable,
+    /// Images d'un service dont la clé ou le mot de passe manque.
+    Locked,
 }
 
 /// Ce que l'interface sait d'une couche.
@@ -102,8 +105,10 @@ pub struct LayerInfo {
     pub state: LayerState,
     pub source: Source,
     pub style: LayerStyle,
-    /// `None` : un tableau, sans géométrie.
+    /// `None` : un tableau, sans géométrie, ou des images.
     pub kind: Option<GeometryKind>,
+    /// Service dont elle montre les images. Elle n'a alors ni fichier, ni entités.
+    pub images: Option<Images>,
     pub features: usize,
     pub visible: bool,
     /// En pour cent.
@@ -280,6 +285,56 @@ pub struct LayerList {
 }
 
 impl LayerInfo {
+    /// Couche qui montre les images d'un service.
+    pub fn of_images(id: u32, own: Named) -> Self {
+        Self {
+            id,
+            name: own.name,
+            state: LayerState::Loading,
+            source: Source::default(),
+            style: LayerStyle::new(COLORS[0]),
+            kind: None,
+            images: Some(own.service.into()),
+            features: 0,
+            visible: true,
+            opacity: 100,
+            group: None,
+            crs: Crs::WGS_84.code(),
+            declared: None,
+            edition: 0,
+            off_map: false,
+            sieve: Sieve::default(),
+            joins: Vec::new(),
+            look: Look::default(),
+            categories: None,
+            sorting: None,
+            choropleth: None,
+            grading: None,
+            bivariate: None,
+            crossing: None,
+            size: None,
+            sizing: None,
+            arranged: None,
+            heatmap: None,
+            weighing: None,
+            melted: None,
+            hexagons: None,
+            locating: None,
+            gathered: None,
+            labels: None,
+            lettering: None,
+            anchored: None,
+            open: true,
+            kept: None,
+            shown: None,
+            data: Arc::default(),
+            own: Arc::default(),
+            attributes: Arc::default(),
+            basis: Basis::default(),
+            index: Arc::default(),
+        }
+    }
+
     /// Son fichier est introuvable ou illisible.
     pub fn is_lost(&self) -> bool {
         matches!(self.state, LayerState::Missing | LayerState::Unreadable)
@@ -390,6 +445,34 @@ pub fn prepare(
     catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err("content"))
 }
 
+/// De quoi montrer un fond de carte.
+fn backdrop(app: &AppHandle, basemap: Option<Basemap>) -> Backdrop {
+    let online = match &basemap {
+        Some(Basemap::Service(own)) => match app.state::<Services>().known(&own.service) {
+            Known::Open(online) => Some(online),
+            Known::Locked => None,
+            Known::Unread => {
+                open_vault(app.clone(), vec![own.service.clone()]);
+                None
+            }
+        },
+        _ => None,
+    };
+    Backdrop { basemap, online }
+}
+
+/// Lit les clés de ces services dans le coffre du système, à part : il peut demander l'accord de
+/// l'utilisateur.
+fn open_vault(app: AppHandle, unread: Vec<Service>) {
+    thread::spawn(move || {
+        let services = app.state::<Services>();
+        for service in &unread {
+            services.learn(service);
+        }
+        app.state::<Layers>().reopen(&app);
+    });
+}
+
 impl Layers {
     pub fn list(&self) -> LayerList {
         self.list.lock().unwrap().clone()
@@ -408,19 +491,23 @@ impl Layers {
 
     /// Modifie la liste, puis prévient la carte et l'interface.
     fn change<T>(&self, app: &AppHandle, change: impl FnOnce(&mut LayerList) -> T) -> T {
-        let (result, list) = {
+        let (result, unread, list) = {
             let mut list = self.list.lock().unwrap();
             let result = change(&mut list);
+            let unread = list.unlock(&app.state::<Services>());
             // Une couche a pu arriver, ou se mettre à suivre le zoom.
             let scale = list.scale;
             list.zoomed(scale);
             list.history = self.history.lock().unwrap().reach();
             let placed = list.placed();
             app.state::<MapView>().send(Message::ArrangeLayers(placed));
-            (result, list.clone())
+            (result, unread, list.clone())
         };
         let _ = app.emit("layers-changed", list);
         session::refresh(app);
+        if !unread.is_empty() {
+            open_vault(app.clone(), unread);
+        }
         result
     }
 
@@ -447,7 +534,7 @@ impl Layers {
             *self.history.lock().unwrap() = History::default();
             map.send(Message::Open {
                 projection: next.projection,
-                basemap: next.basemap,
+                backdrop: backdrop(app, next.basemap.clone()),
                 view,
             });
             *list = LayerList {
@@ -460,8 +547,29 @@ impl Layers {
 
     pub fn show_basemap(&self, app: &AppHandle, basemap: Basemap) {
         self.act(app, None, |list| list.basemap = Some(basemap));
+        self.show_backdrop(app);
+    }
+
+    /// Envoie le fond de carte à la carte, avec ce qu'il faut pour l'interroger.
+    fn show_backdrop(&self, app: &AppHandle) {
+        let basemap = self.list.lock().unwrap().basemap.clone();
         app.state::<MapView>()
-            .send(Message::ShowBasemap(Some(basemap)));
+            .send(Message::ShowBasemap(backdrop(app, basemap)));
+    }
+
+    /// Les clés d'un service ont changé : ce qui s'en sert les reprend.
+    pub fn reopen(&self, app: &AppHandle) {
+        self.change(app, |_| ());
+        self.show_backdrop(app);
+    }
+
+    /// Ajoute les images d'un service, sous les couches de données.
+    pub fn add_images(&self, app: &AppHandle, own: Named) {
+        let id = self.new_id();
+        let layer = LayerInfo::of_images(id, own);
+        self.act(app, None, |list| list.add_images(layer));
+        let (ids, zoom) = (vec![id], false);
+        let _ = app.emit("layers-added", Added { ids, zoom });
     }
 
     /// Système actuel d'une couche, et systèmes probables d'après ses coordonnées.
@@ -1452,6 +1560,7 @@ fn add(job: &Job, file: UnplacedFile, crs: Crs) -> Option<u32> {
             source,
             style,
             kind,
+            images: None,
             features: data.features,
             visible: true,
             opacity: 100,
@@ -1520,11 +1629,12 @@ pub fn travel(app: AppHandle, back: bool) {
     let layers = app.state::<Layers>();
     let found = layers.change(&app, |list| {
         let then = layers.history.lock().unwrap().step(back, list)?;
-        let (basemap, wanted) = (list.basemap, list.wanted);
+        let (basemap, wanted) = (list.basemap.clone(), list.wanted);
         let follow = list.restore(then);
         let map = app.state::<MapView>();
         if list.basemap != basemap {
-            map.send(Message::ShowBasemap(list.basemap));
+            let backdrop = backdrop(&app, list.basemap.clone());
+            map.send(Message::ShowBasemap(backdrop));
         }
         for (id, copy) in follow.copies {
             map.send(Message::DuplicateLayer { id, copy });
@@ -1551,7 +1661,8 @@ pub fn load(app: AppHandle) {
 /// `again` : relit aussi les fichiers des autres couches. `shown` : couche à montrer ensuite.
 fn read(app: AppHandle, again: bool, shown: Option<u32>) {
     let mut sources: Vec<Source> = Vec::new();
-    for layer in app.state::<Layers>().list().layers {
+    let layers = app.state::<Layers>().list().layers.into_iter();
+    for layer in layers.filter(|layer| layer.images.is_none()) {
         let wanted = again || layer.state == LayerState::Loading;
         if wanted && !sources.contains(&layer.source) {
             // Les tableaux d'abord : les couches qui leur sont reliées en ont besoin.
@@ -1812,6 +1923,7 @@ pub mod tests {
             },
             style: LayerStyle::new(COLORS[0]),
             kind: Some(GeometryKind::Polygons),
+            images: None,
             features: 151,
             visible: true,
             opacity: 100,
@@ -2018,7 +2130,7 @@ pub mod tests {
             }],
             ..LayerList::default()
         };
-        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"h3":null,"locating":null,"gathered":null,"labels":null,"lettering":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
+        let expected = r#"{"layers":[{"id":0,"name":"communes","state":"ready","source":{"file":"communes.shp","folder":"données","points":null},"style":STYLE,"kind":"polygons","images":null,"features":151,"visible":true,"opacity":100,"group":3,"crs":2154,"edition":0,"offMap":false,"filters":[],"query":null,"joins":[{"table":7,"field":"insee","key":"code","columns":null}],"look":"simple","categories":null,"sorting":null,"choropleth":null,"grading":null,"bivariate":null,"crossing":null,"size":null,"sizing":null,"heatmap":null,"weighing":null,"h3":null,"locating":null,"gathered":null,"labels":null,"lettering":null,"open":true,"kept":null}],"groups":[{"id":3,"name":"limites","visible":true,"open":false}],"loading":1,"unplaced":[{"id":1,"file":"cc44.geojson"}],"choices":[{"id":2,"file":"ville.gpkg","tables":[{"name":"rues","kind":"lines","features":3},{"name":"divers","kind":null,"features":3}]}],"history":{"undo":false,"redo":false}}"#;
         // Le détail d'un style est figé dans gisele-core.
         let style = serde_json::to_string(&LayerStyle::new(COLORS[0])).unwrap();
         let expected = expected.replace("STYLE", &style);

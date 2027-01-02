@@ -1,4 +1,4 @@
-import type { BasemapId } from './basemaps';
+import type { Basemap } from './basemaps';
 
 /** Orientation de la carte, en degrés, envoyée par Rust à chaque image où elle change. */
 export type Orientation = {
@@ -22,7 +22,7 @@ export type RenderStats = Orientation & {
   scale: number;
   pendingTiles: number;
   networkError: boolean;
-  basemap: BasemapId;
+  basemap: Basemap;
   /** Code EPSG de la projection de la carte. */
   crs: number;
   is3d: boolean;

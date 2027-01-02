@@ -92,6 +92,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Options** : retoucher les tuiles à leur arrivée, ou régler les teintes au moment de dessiner.
 - **Décision** : au moment de dessiner, dans le programme de la carte graphique. Trois nombres suffisent (saturation, facteur, décalage) pour reproduire les filtres de la planche.
 - **Conséquences** : changer de thème ou de fond est immédiat, sans recharger ni garder deux versions des tuiles. Le cache contient les images d'origine. Ce réglage vaut pour les images ; les fonds vectoriels auront leurs propres styles clair et sombre.
+- **Changé le 2027-01-02** : Diego ne veut plus de la version claire adoucie. Restent « D'origine » et « Sombre », proposés quel que soit le thème. Un projet qui portait l'ancien fond (`osm`) s'ouvre avec celui du thème.
 
 ## D015. Organisation de l'interface (validée, 2026-12-24)
 - **Contexte** : les menus de la planche (Projet, Données, Analyse, Mise en page) n'étaient pas décidés. Diego reproche à QGIS trop de boutons et d'informations, et prend Felt comme modèle.
@@ -548,3 +549,26 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
 - **Limites** :
   - Deux tronçons ne sont réunis que si leurs bouts ont exactement les mêmes coordonnées.
   - Un polygone a une seule étiquette, au centre de son plus grand morceau, même si ce centre est hors de l'écran.
+
+## D040. Flux d'images : connexions XYZ, clés et couches (première partie de M3.10, validée, 2027-01-02)
+- **Contexte** : prendre les images de n'importe quel service, comme dans QGIS, clés comprises. Diego ne veut aucun fournisseur proposé : on écrit l'adresse soi-même, et l'on reprend ses connexions de QGIS.
+- **Options** : pour la clé, un champ à part, ou dans l'adresse. Diego a choisi l'adresse. Pour les mots de passe, attendre PostGIS, ou les faire tout de suite : sans clé, ce serait une vraie limite.
+- **Clés** (`gisele-io/src/address.rs`, `src-tauri/src/services.rs`) :
+  - Retirées de l'adresse dès qu'elle est écrite, et remplacées par `{key}`. On les reconnaît à leur nom (`key`, `token`…) ou à leur forme, où qu'elles soient.
+  - Gardées dans le coffre du système, par `keyring-core` (MIT ou Apache-2.0) : Gestionnaire d'identification de Windows, Trousseau de macOS. Ni la liste des connexions, ni un projet ne les reçoivent. L'interface ne les demande que si l'utilisateur clique sur l'œil pour les voir.
+  - Rangées d'après l'adresse : un projet reçu de quelqu'un retrouve la clé que l'on a déjà. Sinon, la couche dit « Clé manquante » et un clic droit permet de la saisir.
+- **Connexions** : une liste propre à l'ordinateur (`connexions.json`), et non au projet. Chacune est essayée avant d'être enregistrée ; muette, elle peut l'être quand même. Le fichier XML que QGIS exporte se lit avec `quick-xml` (MIT). Diego préfère « Importer un XML » à « Importer de QGIS ».
+- **Épingler** : une connexion épinglée reste parmi les fonds de carte, même quand un autre est affiché. L'épingle est gardée avec la connexion, donc propre à l'ordinateur, et non au projet. Demande de Diego.
+- **Piège** : les commandes lentes de Tauri (`command(async)`) s'exécutent là où `reqwest::blocking` s'arrête net, sans que l'interface le sache. L'aperçu et l'essai d'une connexion demandent donc leur image depuis un fil à eux, ce qu'un essai vérifie avec un petit serveur local.
+- **Adresses** : `{z}`, `{x}`, `{y}`, `{-y}`, `{q}`, `{s}` et `{switch:a,b}`, comme QGIS.
+- **Images** :
+  - Un service a son numéro, son chargement et son dossier de cache (`src-tauri/src/imagery.rs`). Le cache reste limité à 500 Mo, tous services réunis.
+  - La taille des images se lit sur la première : des images de 512 px se prennent un zoom plus loin. Celles qui portent « @2x » restent à leur taille, sans quoi leurs textes seraient trop gros.
+  - Là où un service n'a rien d'aussi détaillé, son image la plus proche est agrandie. Une image absente n'est demandée qu'une fois.
+  - Une couche d'images s'ajoute sous les couches de données, qu'elle ne cache donc pas. Elle a son œil, son opacité, son groupe ; ses couleurs ne se règlent pas.
+- **Photos du monde** : un fond de carte proposé d'office, et non un flux : Diego ne les veut pas deux fois. VersaTiles, sans clé, sous licences libres : le monde par satellite jusqu'au zoom 12, et des photos détaillées dans une quarantaine de pays et de régions, dont la France. Son serveur ne promet rien : s'il ne répond pas, celles de l'IGN le remplacent. Google, Bing et Esri sont propriétaires : ils ne sont contactés que si l'utilisateur ajoute leur adresse.
+- **Projet** : version 3 du format, seulement s'il contient un service, les photos du monde ou le fond OpenStreetMap sombre.
+- **Limites** :
+  - Une clé écrite dans le chemin de l'adresse, courte et sans forme connue, n'est pas reconnue : elle resterait visible.
+  - Hors Web Mercator, les images sont déformées, comme celles d'OpenStreetMap.
+  - Les configurations d'authentification de QGIS (`authcfg`) ne sont pas dans son fichier : le mot de passe est à saisir de nouveau.

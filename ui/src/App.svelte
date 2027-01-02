@@ -39,6 +39,8 @@
   import PointsDialog from './PointsDialog.svelte';
   import Preferences from './Preferences.svelte';
   import { followProject, project } from './project.svelte';
+  import ServicesDialog from './ServicesDialog.svelte';
+  import { followServices, type Named } from './services.svelte';
   import SidePanel from './SidePanel.svelte';
   import { shownLayers } from './stack';
   import type { CursorPlace, Orientation, RenderStats } from './stats';
@@ -96,6 +98,8 @@
   /** Clic droit sur une couche ou un groupe. */
   let layerClick = $state<{ id: number; x: number; y: number } | null>(null);
   let mapCrsOpen = $state(false);
+  /** Fenêtre des flux. `locked` : service dont il manque la clé. */
+  let servicesOpen = $state.raw<{ locked: Named | null } | null>(null);
   /** Couche dont on change le système de coordonnées. */
   let layerCrsId = $state<number | null>(null);
   /** Tableau dont on règle la lecture. */
@@ -151,6 +155,7 @@
       selectedId = id;
       table.open = true;
     },
+    openServices: (locked) => (servicesOpen = { locked: locked ?? null }),
     chooseMapCrs: () => (mapCrsOpen = true),
     chooseLayerCrs: (layer) => (layerCrsId = layer.id),
     chooseCsv: (layer) => (csvId = layer.id),
@@ -249,6 +254,8 @@
 
   $effect(followProject);
 
+  $effect(followServices);
+
   $effect(() => {
     void [locale];
     void invoke('set_title', { title: project.title });
@@ -324,9 +331,9 @@
     else if (feature.chosen) unselect();
   }
 
-  async function openCopyright() {
+  async function openCredit(source: 'osm' | 'versatiles') {
     try {
-      await invoke('open_osm_copyright');
+      await invoke('open_credit', { source });
       linkError = false;
     } catch {
       linkError = true;
@@ -379,15 +386,19 @@
       bind:renaming={renamingId}
       {styleOpen}
       ontogglestyle={context.toggleStyle}
+      onservices={context.openServices}
       onselect={select}
       onstyle={openMargin}
       onmenu={openLayerMenu}
     />
   {/if}
   <ZoomControls {orientation} />
-  {#if stats?.basemap !== 'none'}
-    <Attribution onclick={openCopyright} />
-  {/if}
+  <Attribution
+    basemap={stats?.basemap ?? 'osm-original'}
+    layers={layerList.layers}
+    groups={layerList.groups}
+    onclick={openCredit}
+  />
   <div class="side" style:top="{PANEL_TOP}px">
     {#if preferencesOpen}
       <Preferences {version} {stats} onlocale={chooseLocale} onclose={closePreferences} />
@@ -396,6 +407,8 @@
       <SidePanel id="symbology" title={m.layer_style()} onclose={closeStyle}>
         {#if selected && isTable(selected)}
           <p>{m.style_table()}</p>
+        {:else if selected?.images}
+          <p>{m.style_images()}</p>
         {:else if selected}
           {#key selected.id}<StylePanel layer={selected} scale={stats?.scale ?? 0} />{/key}
         {:else}
@@ -406,7 +419,7 @@
   </div>
   {#if tableZone}
     <AttributeTable
-      layer={selected}
+      layer={selected?.images ? undefined : selected}
       choices={layerChoices(
         layerList.layers,
         layerList.groups,
@@ -483,6 +496,8 @@
     />
   {:else if join.layer && join.table}
     <JoinDialog layer={join.layer} table={join.table} onclose={() => (joinIds = null)} />
+  {:else if servicesOpen}
+    <ServicesDialog locked={servicesOpen.locked} onclose={() => (servicesOpen = null)} />
   {:else if mapCrsOpen}
     <MapCrsDialog current={stats?.crs ?? 3857} onclose={() => (mapCrsOpen = false)} />
   {/if}

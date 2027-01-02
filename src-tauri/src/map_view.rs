@@ -15,27 +15,27 @@ use crate::measure::{Recorder, now_ms};
 use crate::selection::{highlight, highlight_sized};
 use crate::size::Own;
 use gisele_core::block::{Block, DEMO_CENTER, demo_blocks};
-use gisele_core::camera::{
-    Camera, MAX_PITCH, TurnAnimation, View, Viewport, ZoomAnimation, unique_ids,
-};
+use gisele_core::camera::{Camera, MAX_PITCH, TurnAnimation, View, Viewport, ZoomAnimation};
 use gisele_core::circles::Circles;
 use gisele_core::layer::WorldBounds;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_core::tile::{TileId, TileShapes};
-use gisele_io::{HttpFetcher, TileCache, TileEvent, TileLoader, TileSource};
+use gisele_core::tile::TileShapes;
+use gisele_io::{HttpFetcher, TileCache, TileEvent};
 use gisele_render::{
-    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnLayer, LayerLabels, LayerMesh, Namer, Naming,
-    Renderer, Request, Scene, TileFilter,
+    BACKGROUND, Chosen, DARK_BACKGROUND, DrawnImages, DrawnLayer, LayerLabels, LayerMesh, Namer,
+    Naming, Renderer, Request, Scene, TileFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
+use crate::imagery::{Feeds, Troubles};
 use crate::labels::Caption;
 use crate::legend::Paint;
+use crate::services::{Named, Online};
 
 /// Identifie Gisèle auprès des serveurs, comme l'exige OpenStreetMap.
-const USER_AGENT: &str = concat!(
+pub const USER_AGENT: &str = concat!(
     "Gisele/",
     env!("CARGO_PKG_VERSION"),
     " (+https://github.com/diegoposba/gisele)"
@@ -72,11 +72,10 @@ pub enum Message {
     /// Autre projet : la carte repart de ses réglages, une fois ses anciennes couches retirées.
     Open {
         projection: Projection,
-        basemap: Option<Basemap>,
+        backdrop: Backdrop,
         view: Option<View>,
     },
-    /// `None` : celui du thème.
-    ShowBasemap(Option<Basemap>),
+    ShowBasemap(Backdrop),
     /// Thème de l'interface : la carte le suit.
     SetDark(bool),
     /// Rotation et inclinaison à la souris, en pixels, autour d'un point de l'écran.
@@ -107,7 +106,8 @@ pub enum Message {
     ShowDemo {
         anchor: [f64; 2],
     },
-    Tile(TileEvent),
+    /// Réponse d'un service, d'après son numéro : voir `imagery`.
+    Tile(u32, TileEvent),
     /// Nouvelle couche, dessinée par-dessus les autres.
     AddLayer {
         id: u32,
@@ -176,6 +176,8 @@ pub struct Placed {
     pub visible: bool,
     /// En pour cent.
     pub opacity: u8,
+    /// Service dont elle montre les images, au lieu d'entités.
+    pub images: Option<Arc<Online>>,
 }
 
 impl Placed {
@@ -186,7 +188,7 @@ impl Placed {
 
 /// Ce qui doit partir vers la carte graphique.
 enum Upload {
-    Tile(TileEvent),
+    Tile(u32, TileEvent),
     Layer(u32, LayerMesh),
     Names(Naming),
     DuplicateLayer { id: u32, copy: u32 },
@@ -194,21 +196,38 @@ enum Upload {
 }
 
 /// Fonds de carte proposés. Même liste que `ui/src/basemaps.ts`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Basemap {
-    /// OpenStreetMap adouci, sombre avec le thème sombre.
-    Osm,
-    /// OpenStreetMap avec ses couleurs d'origine, dans les deux thèmes.
+    /// OpenStreetMap avec ses couleurs d'origine.
     #[default]
     OsmOriginal,
+    /// OpenStreetMap assombri par le moteur.
+    OsmDark,
+    /// Photos aériennes du monde entier.
+    World,
     None,
+    /// Service choisi par l'utilisateur.
+    Service(Named),
+}
+
+/// Fond de carte à montrer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Backdrop {
+    /// `None` : celui du thème.
+    pub basemap: Option<Basemap>,
+    /// De quoi interroger le service choisi. `None` : sa clé manque, ou ce n'en est pas un.
+    pub online: Option<Arc<Online>>,
 }
 
 impl Basemap {
     /// Fond montré tant que l'utilisateur n'a rien choisi.
     fn for_theme(dark: bool) -> Self {
-        if dark { Self::Osm } else { Self::OsmOriginal }
+        if dark {
+            Self::OsmDark
+        } else {
+            Self::OsmOriginal
+        }
     }
 }
 
@@ -289,7 +308,13 @@ impl MapView {
     }
 }
 
-pub fn start(app: AppHandle, window: WebviewWindow, cache_folder: PathBuf) -> MapView {
+/// `folder` : où garder les images, avec un dossier par service.
+pub fn start(
+    app: AppHandle,
+    window: WebviewWindow,
+    folder: PathBuf,
+    fetcher: Option<HttpFetcher>,
+) -> MapView {
     let (sender, receiver) = mpsc::channel();
     let stats = Arc::new(Mutex::new(RenderStats::default()));
     let recorder = Arc::new(Mutex::new(None));
@@ -305,9 +330,9 @@ pub fn start(app: AppHandle, window: WebviewWindow, cache_folder: PathBuf) -> Ma
     thread::Builder::new()
         .name("rendu".into())
         .spawn(move || {
-            let result = start_loader(cache_folder, tile_sender).and_then(|loader| {
+            let result = start_feeds(folder, fetcher, tile_sender).and_then(|feeds| {
                 let away = Away { scales, views };
-                run(&app, window, &receiver, &loader, &shared, &frames, &away)
+                run(&app, window, &receiver, feeds, &shared, &frames, &away)
             });
             if let Err(code) = result {
                 eprintln!("Rendu arrêté : {code}");
@@ -345,19 +370,15 @@ fn choose_names(requests: &Receiver<Request>, names: &Sender<Message>) {
     }
 }
 
-fn start_loader(folder: PathBuf, sender: Sender<Message>) -> Result<TileLoader, &'static str> {
-    let cache = TileCache::new(folder);
-    let to_prune = cache.clone();
-    thread::spawn(move || to_prune.prune(CACHE_LIMIT));
-    let fetcher = HttpFetcher::new(USER_AGENT).map_err(|_| "http_client")?;
-    Ok(TileLoader::new(
-        TileSource::openstreetmap(),
-        cache,
-        Box::new(fetcher),
-        move |event| {
-            let _ = sender.send(Message::Tile(event));
-        },
-    ))
+fn start_feeds(
+    folder: PathBuf,
+    fetcher: Option<HttpFetcher>,
+    sender: Sender<Message>,
+) -> Result<Feeds, &'static str> {
+    let to_prune = folder.clone();
+    thread::spawn(move || TileCache::prune_all(&to_prune, CACHE_LIMIT));
+    let fetcher = fetcher.ok_or("http_client")?;
+    Ok(Feeds::new(folder, fetcher, sender))
 }
 
 /// Couche vecteur, telle que la carte la connaît.
@@ -371,9 +392,29 @@ struct MapLayer {
     /// `None` : la couche est entièrement hors de la carte.
     bounds: Option<WorldBounds>,
     visible: bool,
+    /// Elle montre les images d'un service : rien d'autre n'y sert, à part son opacité.
+    images: Option<Arc<Online>>,
 }
 
 impl MapLayer {
+    fn of_images(id: u32) -> Self {
+        Self {
+            drawn: DrawnLayer {
+                id,
+                style: LayerStyle::new([0; 3]),
+                classes: None,
+                sizes: None,
+                heat: None,
+                opacity: 100,
+            },
+            cells: None,
+            labels: None,
+            bounds: None,
+            visible: true,
+            images: None,
+        }
+    }
+
     fn is_seen(&self) -> bool {
         self.visible && self.drawn.opacity > 0
     }
@@ -410,10 +451,8 @@ struct MapState {
     /// Taille de la fenêtre en pixels physiques.
     pixels: (u32, u32),
     cursor: Option<[f64; 2]>,
-    /// Fond choisi par l'utilisateur. `None` : celui du thème.
-    chosen_basemap: Option<Basemap>,
+    backdrop: Backdrop,
     dark: bool,
-    network_error: bool,
     /// Heures des gestes pas encore visibles à l'écran.
     gestures: Vec<f64>,
     /// Quelque chose a changé à l'écran : il faut redessiner.
@@ -436,9 +475,8 @@ impl MapState {
             },
             pixels: (0, 0),
             cursor: None,
-            chosen_basemap: None,
+            backdrop: Backdrop::default(),
             dark: false,
-            network_error: false,
             gestures: Vec::new(),
             dirty: true,
         }
@@ -446,7 +484,7 @@ impl MapState {
 
     /// Couches à dessiner, de bas en haut.
     fn drawn_layers(&self) -> Vec<DrawnLayer> {
-        let layers = self.layers.iter();
+        let layers = self.layers.iter().filter(|layer| layer.images.is_none());
         // Des cercles rangés pour une autre projection attendent les bons.
         let placed = |layer: &&MapLayer| {
             let sizes = layer.drawn.sizes.as_ref();
@@ -471,6 +509,59 @@ impl MapState {
             drawn.push(layer.drawn.clone());
         }
         drawn
+    }
+
+    /// Service du fond de carte.
+    fn base(&self) -> Option<Arc<Online>> {
+        match self.basemap() {
+            Basemap::OsmOriginal | Basemap::OsmDark => Some(Online::openstreetmap()),
+            Basemap::World => Some(Online::world()),
+            Basemap::None => None,
+            Basemap::Service(_) => self.backdrop.online.clone(),
+        }
+    }
+
+    /// Couches d'images à dessiner, de bas en haut : leur service, leur opacité, et le nombre de
+    /// couches de [`Self::drawn_layers`] qui sont dessous.
+    fn drawn_images(&self, drawn: &[DrawnLayer]) -> Vec<(Arc<Online>, u8, usize)> {
+        let mut above = 0;
+        let mut images = Vec::new();
+        for layer in &self.layers {
+            let id = layer.drawn.id;
+            match &layer.images {
+                Some(own) if layer.is_seen() => {
+                    images.push((own.clone(), layer.drawn.opacity, above));
+                }
+                Some(_) => {}
+                None => {
+                    let own = |drawn: &&DrawnLayer| drawn.id == id || drawn.id == beneath(id);
+                    above += drawn.iter().filter(own).count();
+                }
+            }
+        }
+        images
+    }
+
+    /// Tous les services de la carte, même cachés.
+    fn services(&self) -> Vec<Arc<Online>> {
+        let layers = self.layers.iter().filter_map(|layer| layer.images.clone());
+        self.base().into_iter().chain(layers).collect()
+    }
+
+    /// Ce qui ne va pas avec eux.
+    fn troubles(&self, feeds: &Feeds) -> Troubles {
+        let code = |online: &Arc<Online>| Some(feeds.trouble(online)?.code());
+        let layers = self.layers.iter().filter(|layer| layer.is_seen());
+        let layers =
+            layers.filter_map(|layer| Some((layer.drawn.id, code(layer.images.as_ref()?)?)));
+        Troubles {
+            base: match (self.basemap(), self.base()) {
+                // Le fond choisi attend sa clé.
+                (Basemap::Service(_), None) => Some("service_key"),
+                (_, base) => base.as_ref().and_then(code),
+            },
+            layers: layers.collect(),
+        }
     }
 
     /// Étiquettes à choisir pour la vue actuelle.
@@ -599,15 +690,17 @@ impl MapState {
     }
 
     fn basemap(&self) -> Basemap {
-        self.chosen_basemap.unwrap_or(Basemap::for_theme(self.dark))
+        let chosen = self.backdrop.basemap.clone();
+        chosen.unwrap_or(Basemap::for_theme(self.dark))
     }
 
     /// Couleur de la carte vide et teintes du fond, selon le fond choisi et le thème.
     fn colors(&self) -> ([u8; 3], TileFilter) {
         match (self.basemap(), self.dark) {
             (Basemap::OsmOriginal, _) => (BACKGROUND, TileFilter::None),
-            (_, false) => (BACKGROUND, TileFilter::Soft),
-            (_, true) => (DARK_BACKGROUND, TileFilter::SoftDark),
+            (Basemap::OsmDark, _) => (DARK_BACKGROUND, TileFilter::Dark),
+            (_, false) => (BACKGROUND, TileFilter::None),
+            (_, true) => (DARK_BACKGROUND, TileFilter::None),
         }
     }
 
@@ -692,18 +785,18 @@ impl MapState {
             }
             Message::Open {
                 projection,
-                basemap,
+                backdrop,
                 view,
             } => {
                 self.zoom = ZoomAnimation::default();
                 self.turn = None;
-                self.chosen_basemap = basemap;
+                self.backdrop = backdrop;
                 self.camera = view.map_or(Camera::new(projection), |view| {
                     Camera::from_view(projection, view)
                 });
                 self.camera.constrain(self.view);
             }
-            Message::ShowBasemap(basemap) => self.chosen_basemap = basemap,
+            Message::ShowBasemap(backdrop) => self.backdrop = backdrop,
             Message::SetDark(dark) => self.dark = dark,
             Message::Turn { dx, dy, anchor, at } => {
                 self.gestures.extend(at);
@@ -768,16 +861,7 @@ impl MapState {
                     self.zoom.add(&self.camera, g.zoom, [g.x, g.y]);
                 }
             }
-            Message::Tile(event) => {
-                match &event {
-                    TileEvent::Failed { .. } => self.network_error = true,
-                    TileEvent::Loaded { from_network, .. } if *from_network => {
-                        self.network_error = false;
-                    }
-                    TileEvent::Loaded { .. } => {}
-                }
-                upload(Upload::Tile(event));
-            }
+            Message::Tile(source, event) => upload(Upload::Tile(source, event)),
             Message::AddLayer { id, style, mesh } => {
                 self.layers.push(MapLayer {
                     drawn: DrawnLayer {
@@ -792,6 +876,7 @@ impl MapState {
                     labels: None,
                     bounds: mesh.bounds,
                     visible: true,
+                    images: None,
                 });
                 upload(Upload::Layer(id, mesh));
             }
@@ -840,7 +925,23 @@ impl MapState {
             }
             Message::Names(naming) => upload(Upload::Names(naming)),
             Message::ArrangeLayers(placed) => {
-                let before = self.drawn_layers();
+                let state = |map: &Self| {
+                    let drawn = map.drawn_layers();
+                    (map.drawn_images(&drawn), drawn)
+                };
+                let before = state(self);
+                // Une couche d'images n'a rien à envoyer à la carte graphique : elle va et vient avec
+                // cette liste.
+                let of_images = |id| {
+                    let mut placed = placed.iter();
+                    placed.any(|place| place.id == id && place.images.is_some())
+                };
+                (self.layers).retain(|layer| layer.images.is_none() || of_images(layer.drawn.id));
+                for place in placed.iter().filter(|place| place.images.is_some()) {
+                    if !self.layers.iter().any(|layer| layer.drawn.id == place.id) {
+                        self.layers.push(MapLayer::of_images(place.id));
+                    }
+                }
                 let (circles, cells) = (self.chosen_circles(), self.chosen_cells());
                 let rank = |id| placed.iter().position(|place| place.id == id);
                 self.layers.sort_by_key(|layer| rank(layer.drawn.id));
@@ -852,6 +953,7 @@ impl MapState {
                     let place = placed[rank].clone();
                     layer.visible = place.visible;
                     layer.drawn.opacity = place.opacity;
+                    layer.images = place.images;
                     match place.labels {
                         Caption::None => layer.labels = None,
                         Caption::Shown(labels) => layer.labels = Some(labels),
@@ -881,7 +983,7 @@ impl MapState {
                 if self.chosen_circles() != circles || !same {
                     self.unselect(&mut upload);
                 }
-                self.dirty |= self.drawn_layers() != before;
+                self.dirty |= state(self) != before;
             }
             Message::ShowLayers { ids, area } => {
                 let shown = self.layers.iter();
@@ -933,7 +1035,7 @@ fn run(
     app: &AppHandle,
     window: WebviewWindow,
     receiver: &Receiver<Message>,
-    loader: &TileLoader,
+    mut feeds: Feeds,
     stats: &Mutex<RenderStats>,
     recorder: &Mutex<Option<Recorder>>,
     away: &Away,
@@ -967,7 +1069,7 @@ fn run(
     config.present_mode = wgpu::PresentMode::AutoVsync;
     surface.configure(&device, &config);
 
-    let mut renderer = Renderer::new(&device, view_format);
+    let mut renderer = Renderer::new(&device, &queue, view_format);
     let info = adapter.get_info();
     {
         let mut s = stats.lock().unwrap();
@@ -979,7 +1081,7 @@ fn run(
     map.resize(size.width.max(1), size.height.max(1), scale);
 
     // On ne dessine que si quelque chose change : message reçu ou zoom en cours.
-    let mut missing: Vec<TileId> = Vec::new();
+    let mut last_troubles = Troubles::default();
     let mut last_step = Instant::now();
     let mut last_stats: Option<Instant> = None;
     let mut last_cursor: Option<[f64; 2]> = None;
@@ -992,7 +1094,7 @@ fn run(
     loop {
         let mut messages = Vec::new();
         if !map.dirty && !map.is_animating() {
-            let received = if missing.is_empty() {
+            let received = if feeds.missing() == 0 {
                 receiver.recv().map_err(RecvTimeoutError::from)
             } else {
                 receiver.recv_timeout(RETRY_INTERVAL)
@@ -1009,10 +1111,11 @@ fn run(
         messages.extend(receiver.try_iter());
         for message in messages {
             map.apply(message, |upload| match upload {
-                Upload::Tile(TileEvent::Loaded { id, image, .. }) => {
-                    renderer.add_tile(&device, &queue, id, &image);
+                Upload::Tile(source, event) => {
+                    if let Some((id, image)) = feeds.receive(source, event) {
+                        renderer.add_tile(&device, &queue, source, id, &image);
+                    }
                 }
-                Upload::Tile(_) => {}
                 Upload::Layer(id, mesh) => renderer.add_layer(&device, id, mesh),
                 Upload::Names(naming) => renderer.show_names(&device, &queue, naming, true),
                 Upload::DuplicateLayer { id, copy } => renderer.duplicate_layer(&device, id, copy),
@@ -1057,19 +1160,23 @@ fn run(
         }
         map.dirty = false;
 
-        // Fond masqué : rien à dessiner, et les demandes en attente sont abandonnées.
-        let tiles = if map.basemap() == Basemap::None {
-            Vec::new()
-        } else {
-            map.camera.visible_tiles(map.view, &mut shapes)
-        };
-        let visible = unique_ids(&tiles);
-        missing = visible
-            .iter()
-            .copied()
-            .filter(|id| !renderer.has_tile(*id))
-            .collect();
-        loader.request(&missing, &visible);
+        for source in feeds.follow(&map.services()) {
+            renderer.forget_tiles(source);
+        }
+        let base = map.base();
+        let drawn = map.drawn_layers();
+        let images = map.drawn_images(&drawn);
+        let seen = images.iter().map(|(online, ..)| online.clone());
+        let seen: Vec<_> = base.iter().cloned().chain(seen).collect();
+        let eye = (&map.camera, map.view);
+        feeds.look(&seen, eye, &mut shapes, |source, id| {
+            renderer.has_tile(source, id)
+        });
+        let troubles = map.troubles(&feeds);
+        if troubles != last_troubles {
+            last_troubles = troubles.clone();
+            let _ = app.emit("services-trouble", troubles);
+        }
 
         let (width, height) = map.pixels;
         if width == 0 || height == 0 {
@@ -1094,13 +1201,19 @@ fn run(
             ..Default::default()
         });
         let (background, filter) = map.colors();
+        let images = images.iter().map(|(online, opacity, above)| DrawnImages {
+            tiles: feeds.tiles(Some(online)),
+            above: *above,
+            opacity: *opacity,
+        });
         let scene = Scene {
             background,
             filter,
             matrix: map.camera.matrix(map.view),
-            tiles: &tiles,
+            base: feeds.tiles(base.as_deref()),
+            images: &images.collect::<Vec<_>>(),
             ground: &map.camera.ground_view(map.view),
-            layers: &map.drawn_layers(),
+            layers: &drawn,
             chosen: map.chosen(),
             blocks: &map.camera.local_blocks(&map.blocks),
         };
@@ -1122,8 +1235,8 @@ fn run(
             s.zoom = map.camera.zoom;
             s.meters_per_pixel = map.camera.meters_per_pixel();
             s.scale = map.camera.scale();
-            s.pending_tiles = missing.len();
-            s.network_error = map.network_error && !missing.is_empty();
+            s.pending_tiles = feeds.missing();
+            s.network_error = last_troubles.is_offline();
             s.basemap = map.basemap();
             s.crs = map.camera.projection.code();
             s.orientation = orientation;
@@ -1244,6 +1357,7 @@ mod tests {
                 labels: Caption::None,
                 visible,
                 opacity,
+                images: None,
             });
             map.apply(Message::ArrangeLayers(placed.into()), |_| {
                 panic!("ranger les couches n'envoie rien à la carte graphique")
@@ -1283,6 +1397,7 @@ mod tests {
             labels: Caption::None,
             visible: true,
             opacity: 100,
+            images: None,
         });
         let placed = placed.collect();
         map.dirty = false;
@@ -1378,6 +1493,7 @@ mod tests {
                 labels,
                 visible,
                 opacity: 100,
+                images: None,
             });
             map.apply(Message::ArrangeLayers(placed.into()), |_| {});
             map.wanted_names().layers.len()
@@ -1456,6 +1572,7 @@ mod tests {
                 labels: Caption::None,
                 visible: true,
                 opacity: 100,
+                images: None,
             });
             let mut sent = Vec::new();
             map.apply(Message::ArrangeLayers(placed.collect()), |upload| {
@@ -1463,7 +1580,7 @@ mod tests {
                     Upload::Layer(id, _) => ("new", id),
                     Upload::DuplicateLayer { copy, .. } => ("copy", copy),
                     Upload::RemoveLayer(id) => ("gone", id),
-                    Upload::Tile(_) | Upload::Names(_) => panic!("rien d'autre"),
+                    Upload::Tile(..) | Upload::Names(_) => panic!("rien d'autre"),
                 });
             });
             let drawn = map.drawn_layers();
@@ -1644,7 +1761,10 @@ mod tests {
         };
         let open = |basemap, view| Message::Open {
             projection: Projection::Lambert93,
-            basemap,
+            backdrop: Backdrop {
+                basemap,
+                online: None,
+            },
             view,
         };
         map.apply(open(Some(Basemap::None), Some(view)), |_| {});
@@ -1657,7 +1777,19 @@ mod tests {
 
         map.apply(open(None, None), |_| {});
         assert_eq!(map.camera, Camera::new(Projection::Lambert93));
-        assert_eq!(map.basemap(), Basemap::Osm, "celui du thème");
+        assert_eq!(map.basemap(), Basemap::OsmDark, "celui du thème");
+
+        // Choisi, un fond garde ses teintes dans les deux thèmes.
+        for (basemap, filter) in [
+            (Basemap::OsmOriginal, TileFilter::None),
+            (Basemap::OsmDark, TileFilter::Dark),
+        ] {
+            map.apply(open(Some(basemap), None), |_| {});
+            let before = map.colors();
+            map.apply(Message::SetDark(!map.dark), |_| {});
+            assert_eq!(map.colors(), before);
+            assert_eq!(before.1, filter);
+        }
     }
 
     #[test]
@@ -1677,6 +1809,7 @@ mod tests {
             labels: Caption::None,
             visible,
             opacity: 100,
+            images: None,
         };
         map.apply(
             Message::AddLayer {
@@ -1824,8 +1957,89 @@ mod tests {
             labels: Caption::None,
             visible: false,
             opacity: 100,
+            images: None,
         };
         map.apply(Message::ArrangeLayers(vec![hidden]), |_| {});
         assert!(map.anchor().is_some() && map.drawn_layers().is_empty());
+    }
+
+    #[test]
+    fn images_take_their_place_among_the_layers() {
+        let mut map = MapState::new(1.0);
+        let style = LayerStyle::new([0; 3]);
+        for id in [1, 2] {
+            let data = VectorData {
+                points: vec![[2.0, 46.0]],
+                ..VectorData::default()
+            };
+            let mesh = mesh(&data, Projection::WebMercator);
+            map.apply(Message::AddLayer { id, style, mesh }, |_| {});
+        }
+        let photos = Online::world();
+        let placed = |id: u32, images: Option<&Arc<Online>>, visible| Placed {
+            id,
+            style,
+            paint: Paint::Plain,
+            labels: Caption::None,
+            visible,
+            opacity: 60,
+            images: images.cloned(),
+        };
+        let arrange = |map: &mut MapState, list: &[Placed]| {
+            map.dirty = false;
+            map.apply(Message::ArrangeLayers(list.to_vec()), |_| {
+                panic!("rien à envoyer")
+            });
+            map.dirty
+        };
+        // Entre deux couches, sans qu'on l'ait ajoutée autrement.
+        let all = [
+            placed(1, None, true),
+            placed(9, Some(&photos), true),
+            placed(2, None, true),
+        ];
+        assert!(arrange(&mut map, &all));
+        let drawn = map.drawn_layers();
+        let ids: Vec<u32> = drawn.iter().map(|layer| layer.id).collect();
+        assert_eq!(ids, [1, 2]);
+        let images = map.drawn_images(&drawn);
+        assert_eq!(images, [(photos.clone(), 60, 1)]);
+        assert!(!arrange(&mut map, &all), "rien n'a changé");
+        // Le fond et la couche : deux services.
+        assert_eq!(map.services().len(), 2);
+
+        // Cachée, son service est gardé ; sans sa clé, ou retirée, elle quitte la carte.
+        let hidden = [all[0].clone(), placed(9, Some(&photos), false)];
+        assert!(arrange(&mut map, &hidden));
+        assert!(map.drawn_images(&map.drawn_layers()).is_empty());
+        assert_eq!(map.services().len(), 2);
+        let locked = [all[0].clone(), placed(9, None, true)];
+        arrange(&mut map, &locked);
+        assert_eq!((map.layers.len(), map.services().len()), (2, 1));
+    }
+
+    #[test]
+    fn a_service_can_be_the_basemap() {
+        let mut map = MapState::new(1.0);
+        let source = |map: &MapState| map.base().map(|online| online.source.folder.clone());
+        assert_eq!(source(&map).as_deref(), Some("osm"));
+        let own = crate::services::world();
+        let choose = |map: &mut MapState, basemap, online| {
+            let backdrop = Backdrop {
+                basemap: Some(basemap),
+                online,
+            };
+            map.apply(Message::ShowBasemap(backdrop), |_| {});
+        };
+        choose(&mut map, Basemap::World, None);
+        assert_eq!(source(&map).as_deref(), Some("monde"));
+        assert_eq!(map.colors().1, TileFilter::None);
+        // Sans sa clé, il n'y a rien à montrer.
+        choose(&mut map, Basemap::Service(own.clone()), None);
+        assert_eq!(source(&map), None);
+        choose(&mut map, Basemap::Service(own), Some(Online::world()));
+        assert_eq!(source(&map).as_deref(), Some("monde"));
+        choose(&mut map, Basemap::None, None);
+        assert!(map.services().is_empty());
     }
 }

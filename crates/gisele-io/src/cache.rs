@@ -69,16 +69,30 @@ impl TileCache {
     pub fn prune(&self, max_bytes: u64) {
         let mut tiles = Vec::new();
         collect(&self.root, 0, &mut tiles);
-        let mut total: u64 = tiles.iter().map(|(_, size, _)| size).sum();
-        tiles.sort_by_key(|(modified, _, _)| *modified);
-        for (_, size, path) in tiles {
-            if total <= max_bytes {
-                break;
-            }
-            if fs::remove_file(&path).is_ok() {
-                let _ = fs::remove_file(path.with_extension("info"));
-                total -= size;
-            }
+        lighten(tiles, max_bytes);
+    }
+
+    /// La même chose pour tous les caches d'un dossier à la fois.
+    pub fn prune_all(folder: &Path, max_bytes: u64) {
+        let mut tiles = Vec::new();
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            collect(&entry.path(), 0, &mut tiles);
+        }
+        lighten(tiles, max_bytes);
+    }
+}
+
+/// Supprime les tuiles les plus anciennes, jusqu'à passer sous `max_bytes`.
+fn lighten(mut tiles: Vec<(SystemTime, u64, PathBuf)>, max_bytes: u64) {
+    let mut total: u64 = tiles.iter().map(|(_, size, _)| size).sum();
+    tiles.sort_by_key(|(modified, _, _)| *modified);
+    for (_, size, path) in tiles {
+        if total <= max_bytes {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            let _ = fs::remove_file(path.with_extension("info"));
+            total -= size;
         }
     }
 }

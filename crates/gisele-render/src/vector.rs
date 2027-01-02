@@ -709,6 +709,8 @@ struct Pipelines {
 /// Ce qu'il y a d'une couche à l'écran.
 struct Ready {
     layer: DrawnLayer,
+    /// Son rang parmi toutes celles de la scène.
+    place: usize,
     shown: Vec<Shown>,
     /// Copies du monde où ses cercles sont à l'écran, et place qu'y prend le plus grand, en unités
     /// entières.
@@ -1004,7 +1006,7 @@ impl VectorLayers {
         let Scene { matrix, ground, .. } = scene;
         let (layers, chosen) = (scene.layers, scene.chosen);
         for tolerance in TOLERANCES {
-            let known = layers.iter().filter_map(|layer| {
+            let known = layers.iter().enumerate().filter_map(|(place, layer)| {
                 let geometry = &self.geometries[&self.layers.get(&layer.id)?.geometry];
                 let side = geometry.side * ground.fixed_size / 32f64.exp2();
                 let mut shown = geometry.shown(ground, &layer.style, tolerance);
@@ -1026,6 +1028,7 @@ impl VectorLayers {
                 });
                 Some(Ready {
                     layer: layer.clone(),
+                    place,
                     shown,
                     circles: circles.collect(),
                     heat: layer.heat.as_ref().and_then(|heat| heat.seen(ground)),
@@ -1146,16 +1149,16 @@ impl VectorLayers {
         self.layers.get(&ready.layer.id)?.heat.as_ref()
     }
 
-    /// Opacité des couches à dessiner, de bas en haut.
-    pub fn opacities(&self) -> Vec<u8> {
-        let layers = self.order.iter().map(|ready| &ready.layer);
-        layers.map(|layer| layer.opacity).collect()
+    /// Couches à dessiner, de bas en haut : leur rang dans la scène, et leur opacité.
+    pub fn order(&self) -> impl Iterator<Item = (usize, u8)> {
+        let order = self.order.iter();
+        order.map(|ready| (ready.place, ready.layer.opacity))
     }
 
-    /// Dessine des couches, désignées par leur rang dans [`Self::opacities`], sans tenir compte
-    /// de leur opacité.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass, ranks: Range<usize>) {
-        for ready in &self.order[ranks] {
+    /// Dessine une couche, désignée par sa place dans [`Self::order`], sans tenir compte de son
+    /// opacité.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass, rank: usize) {
+        if let Some(ready) = self.order.get(rank) {
             let Ready { layer, shown, .. } = ready;
             if let Some(heat) = self.heat_of(ready) {
                 self.heat.lay(pass, &self.view_group, heat);
