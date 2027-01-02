@@ -401,18 +401,21 @@ impl Set {
             y1.min(whole[3]),
         ];
         let shifts = self.shifts.get(from..=to).unwrap_or_default();
-        (within[0] < within[2] && within[1] < within[3]).then(|| Pyramid {
-            set: name.to_owned(),
-            crs: self.grid.crs.code(),
-            corner: self.grid.corner,
-            span: self.grid.span,
-            first: self.first + from as u8,
-            levels: self.levels[from..=to].to_vec(),
-            depth: 0,
-            shifts: shifts.to_vec(),
-            north_first: false,
-            side: self.side,
-            within,
+        (within[0] < within[2] && within[1] < within[3]).then(|| {
+            Pyramid {
+                set: name.to_owned(),
+                crs: self.grid.crs.code(),
+                corner: self.grid.corner,
+                span: self.grid.span,
+                first: self.first + from as u8,
+                levels: self.levels[from..=to].to_vec(),
+                depth: 0,
+                shifts: shifts.to_vec(),
+                north_first: false,
+                side: self.side,
+                within,
+            }
+            .tidy()
         })
     }
 }

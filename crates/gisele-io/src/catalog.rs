@@ -102,7 +102,7 @@ impl Offer {
                 pyramid.within = [x0 - dx, y0 - dy, x1 + dx, y1 + dy].map(limit);
             }
             let [x0, y0, x1, y1] = pyramid.within;
-            (x0 < x1 && y0 < y1).then_some(pyramid)
+            (x0 < x1 && y0 < y1).then(|| pyramid.tidy())
         });
         self.pyramids.iter().cloned().chain(own).collect()
     }
@@ -209,7 +209,20 @@ pub(crate) fn info_rank(format: &str) -> Option<u8> {
     }
 }
 
+/// Nombre arrondi à quinze chiffres. Au-delà, il changerait parfois d'un rien en étant écrit dans un
+/// fichier puis relu, et la même couche passerait pour une autre.
+fn tidy(value: f64) -> f64 {
+    format!("{value:.14e}").parse().unwrap_or(value)
+}
+
 impl Pyramid {
+    pub(crate) fn tidy(mut self) -> Self {
+        self.corner = self.corner.map(tidy);
+        self.span = self.span.map(tidy);
+        self.within = self.within.map(tidy);
+        self
+    }
+
     /// Bords d'une partie de ce découpage, en tuiles du niveau 0, dans l'ordre que veut le service.
     pub(crate) fn sides(&self, [x0, y0, x1, y1]: [f64; 4]) -> String {
         let east = |x: f64| self.corner[0] + x * self.span[0];
@@ -255,5 +268,36 @@ impl Pyramid {
                 Some(self.grid()?)
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pyramid_reads_back_as_it_was_written() {
+        // Un peu de tout, dont des nombres qui changeaient d'un rien.
+        for k in 1..2000 {
+            let odd = 1.0 / f64::from(k);
+            let pyramid = Pyramid {
+                set: "L93".into(),
+                crs: 2154,
+                corner: [-378_305.81 * odd, 12e6 * odd.sqrt()],
+                span: [odd * 53_687_091.2, odd * 360.0],
+                first: 0,
+                levels: Vec::new(),
+                depth: 22,
+                shifts: Vec::new(),
+                north_first: false,
+                side: 256,
+                within: [0.374_926_024_281_575_2 * odd, odd / 3.0, odd.cbrt(), 1.0],
+            };
+            let tidy = pyramid.clone().tidy();
+            let text = serde_json::to_string(&tidy).unwrap();
+            assert_eq!(serde_json::from_str::<Pyramid>(&text).unwrap(), tidy);
+            // Sur toute la Terre, c'est bien moins qu'un millimètre.
+            assert!((tidy.span[0] - pyramid.span[0]).abs() < 1e-6);
+        }
     }
 }
