@@ -47,6 +47,8 @@ pub struct Picked {
     pub place: [f64; 2],
     /// De la mieux placée à celle du dessous.
     pub hits: Vec<Hit>,
+    /// Couches dont il faut demander au service ce qu'elles ont là, dans le même ordre.
+    pub images: Vec<u32>,
 }
 
 /// Aspect de l'entité choisie : celui de sa couche, dans d'autres couleurs.
@@ -87,7 +89,16 @@ impl LayerList {
         let spot = Spot::new(camera, view, position);
         let place = camera.screen_to_world(view, position);
         let mut hits = Vec::new();
+        let mut images = Vec::new();
         for (layer, placed) in self.layers.iter().zip(self.placed()).rev() {
+            if let Some(online) = &placed.images {
+                let own = online.on(camera.projection);
+                let covers = || camera.place_in(&own.tiling, place).is_some();
+                if placed.is_seen() && own.source.info.is_some() && covers() {
+                    images.push(layer.id);
+                }
+                continue;
+            }
             // Une couche en train d'être replacée n'est plus là où on la voit.
             let ready =
                 layer.state == LayerState::Ready && layer.index.projection == camera.projection;
@@ -136,7 +147,11 @@ impl LayerList {
             // Ses entités sont dessinées par-dessus ses hexagones.
             hits.extend(found.into_iter().map(hit).chain(hexagon));
         }
-        Picked { place, hits }
+        Picked {
+            place,
+            hits,
+            images,
+        }
     }
 }
 
@@ -190,6 +205,18 @@ impl Layers {
             focus: None,
         });
         guard(|| layer.attributes.read(feature))
+    }
+
+    /// Accroche la fiche d'une couche d'images au lieu du clic. Elle n'a rien à montrer sur la carte.
+    pub fn select_place(&self, view: &MapView, id: u32, place: [f64; 2]) {
+        view.send(Message::Select {
+            layer: id,
+            hexagon: false,
+            place: Some(place),
+            mesh: LayerMesh::default(),
+            own: None,
+            focus: None,
+        });
     }
 
     /// Montre un hexagone d'une couche, et dit ce qu'il contient.
@@ -380,8 +407,10 @@ mod tests {
                 feature: 42,
                 hexagon: false,
             }],
+            images: Vec::new(),
         };
-        let expected = r#"{"place":[0.5,0.25],"hits":[{"layer":3,"feature":42,"hexagon":false}]}"#;
+        let expected =
+            r#"{"place":[0.5,0.25],"hits":[{"layer":3,"feature":42,"hexagon":false}],"images":[]}"#;
         assert_eq!(serde_json::to_string(&picked).unwrap(), expected);
     }
 

@@ -638,6 +638,21 @@ impl Camera {
         tiles.into_iter().map(|(_, tile)| tile).collect()
     }
 
+    /// Place d'un endroit du monde dans le découpage d'un service, en tuiles du niveau 0, et largeur
+    /// d'un pixel de l'écran dans la même unité. `None` : il n'a pas d'images là.
+    pub fn place_in(&self, tiling: &Tiling, world: [f64; 2]) -> Option<([f64; 2], f64)> {
+        let (lon, lat) = self.projection.lon_lat(world)?;
+        let place = match &tiling.grid {
+            Some(grid) => grid.find(lon, lat)?,
+            None => crate::projection::lon_lat_to_mercator(lon, lat),
+        };
+        let inside = tiling.within.is_none_or(|[west, north, east, south]| {
+            (west..east).contains(&place[0]) && (north..south).contains(&place[1])
+        });
+        let pixel = 1.0 / (self.world_size() * tiling.stretch(self.projection, world));
+        inside.then_some((place, pixel))
+    }
+
     /// Place des blocs autour du centre de la vue.
     pub fn local_blocks(&self, blocks: &[Block]) -> Vec<LocalBlock> {
         if self.zoom < MIN_BLOCK_ZOOM {

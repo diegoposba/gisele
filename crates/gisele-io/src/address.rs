@@ -132,12 +132,25 @@ fn is_file(address: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".xml")
 }
 
+/// Type que nomme l'adresse d'un service : « WMS » ou « WMTS ». `None` : elle ne le dit pas.
+pub fn kind(address: &str) -> Option<String> {
+    let (_, query) = address.split_once('?')?;
+    let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+    let (_, value) = pairs.find(|(name, _)| name.eq_ignore_ascii_case("service"))?;
+    Some(value.to_ascii_uppercase()).filter(|value| !value.is_empty())
+}
+
 /// Adresse d'un service, telle qu'on la garde : sans la demande que l'on a pu copier avec elle.
-pub fn of_service(address: &str, kind: &str) -> String {
+/// `kind` : son type, si on le connaît.
+pub fn of_service(address: &str, kind: Option<&str>) -> String {
     if is_file(address) {
         return address.to_owned();
     }
-    with_parameters(&endpoint(address, address), [("SERVICE", kind.to_owned())])
+    let plain = endpoint(address, address);
+    match kind {
+        Some(kind) => with_parameters(&plain, [("SERVICE", kind.to_owned())]),
+        None => plain,
+    }
 }
 
 /// Adresse où demander à un service la liste de ses couches.
@@ -165,15 +178,15 @@ pub fn reachable(told: &str, asked: &str) -> String {
     };
     let (scheme, host, path) = parts(asked);
     let (told_scheme, told_host, told_path) = parts(if is_web(told) { told } else { asked });
-    let inner = |host: &str| {
+    let starts = |host: &str, starts: &[&str]| {
         let host = host.rsplit('@').next().unwrap_or_default();
-        ["localhost", "127.", "10.", "192.168."]
-            .iter()
-            .any(|start| host.starts_with(start))
+        starts.iter().any(|start| host.starts_with(start))
     };
+    let itself = ["localhost", "127."];
+    let inner = ["localhost", "127.", "10.", "192.168."];
     let (_, query) = path.split_once('?').unwrap_or((&path, ""));
     // Beaucoup de serveurs, derrière un autre, donnent une adresse qui ne vaut que chez eux.
-    let lost = inner(&told_host) && !inner(&host);
+    let lost = starts(&told_host, &itself) || starts(&told_host, &inner) && !starts(&host, &inner);
     let whole = if lost || told_host == host {
         format!("{scheme}://{host}{told_path}")
     } else {
@@ -291,7 +304,7 @@ mod tests {
         // Une demande entière, copiée du navigateur.
         let copied = "https://a.fr/wmts?request=GetCapabilities&key={key}&version=1.0.0";
         assert_eq!(
-            of_service(copied, "WMTS"),
+            of_service(copied, Some("WMTS")),
             "https://a.fr/wmts?key={key}&SERVICE=WMTS"
         );
         assert_eq!(

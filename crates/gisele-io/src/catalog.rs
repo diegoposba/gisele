@@ -6,6 +6,9 @@ use gisele_core::projection::{EARTH_CIRCUMFERENCE, Projection};
 use gisele_core::tile::Tiling;
 use serde::{Deserialize, Serialize};
 
+use crate::ReadError;
+use crate::xml::Node;
+
 /// Places du style, du découpage et du niveau dans l'adresse d'une image. Celles du carré sont les
 /// mêmes que pour toute adresse : voir [`crate::address`].
 pub const STYLE: &str = "{style}";
@@ -15,6 +18,16 @@ pub const MATRIX: &str = "{matrix}";
 pub const BOX: &str = "{bbox}";
 /// Niveaux d'un tel service : il n'en a pas lui-même.
 const DEPTH: u8 = 22;
+
+/// Lit la liste que donne un service, WMTS ou WMS. `asked` : l'adresse où elle a été demandée.
+pub fn read_catalog(bytes: &[u8], asked: &str) -> Result<Catalog, ReadError> {
+    let root = Node::read(bytes)?;
+    match &*root.name {
+        "Capabilities" => crate::wmts::read(&root, asked),
+        "WMS_Capabilities" | "WMT_MS_Capabilities" => crate::wms::read(&root, asked),
+        _ => Err(ReadError::Content),
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

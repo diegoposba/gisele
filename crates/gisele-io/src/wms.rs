@@ -38,11 +38,7 @@ struct Heritage<'a> {
 }
 
 /// Lit la liste des couches. `asked` : l'adresse où elle a été demandée.
-pub fn read_wms(bytes: &[u8], asked: &str) -> Result<Catalog, ReadError> {
-    let root = Node::read(bytes)?;
-    if !["WMS_Capabilities", "WMT_MS_Capabilities"].contains(&&*root.name) {
-        return Err(ReadError::Content);
-    }
+pub(crate) fn read(root: &Node, asked: &str) -> Result<Catalog, ReadError> {
     let request = root.get("Capability/Request").ok_or(ReadError::Content)?;
     let images = request.get("GetMap").ok_or(ReadError::Content)?;
     let address = |operation: &Node| {
@@ -265,7 +261,7 @@ mod tests {
     use gisele_core::tile::TileId;
 
     use super::*;
-    use crate::TileSource;
+    use crate::{TileSource, read_catalog};
 
     /// Dans la forme des vrais : un groupe à la façon de MapServer, et des couches qui héritent.
     const RECENT: &str = r#"<WMS_Capabilities version="1.3.0" xmlns="x" xmlns:xlink="y">
@@ -327,7 +323,7 @@ mod tests {
     #[test]
     fn layers_take_what_their_groups_say() {
         let asked = "https://cartes.fr/geo?key=CLE&SERVICE=WMS&REQUEST=GetCapabilities";
-        let catalog = read_wms(RECENT.as_bytes(), asked).unwrap();
+        let catalog = read_catalog(RECENT.as_bytes(), asked).unwrap();
         assert_eq!(catalog.provider.as_deref(), Some("BRGM"));
         let found: Vec<_> = (catalog.layers.iter())
             .map(|own| (&*own.id, &*own.title, own.group.as_deref()))
@@ -367,7 +363,7 @@ mod tests {
 
     #[test]
     fn images_are_asked_in_the_projection_of_the_map() {
-        let catalog = read_wms(RECENT.as_bytes(), "https://cartes.fr/geo").unwrap();
+        let catalog = read_catalog(RECENT.as_bytes(), "https://cartes.fr/geo").unwrap();
         let soils = &catalog.layers[1];
         let web = url(soils, 3857, 10);
         assert!(web.starts_with(
@@ -400,7 +396,7 @@ mod tests {
             .replace("WMS_Capabilities", "WMT_MS_Capabilities")
             .replace("1.3.0", "1.1.1")
             .replace("CRS>", "SRS>");
-        let catalog = read_wms(old.as_bytes(), "https://cartes.fr/geo").unwrap();
+        let catalog = read_catalog(old.as_bytes(), "https://cartes.fr/geo").unwrap();
         let degrees = url(&catalog.layers[1], 4326, 10);
         assert!(degrees.contains("VERSION=1.1.1") && degrees.contains("&SRS=EPSG:4326&"));
         holds(numbers(&degrees), [4.8, 43.95], 360.0 / 1024.0);
@@ -408,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_click_asks_about_its_place() {
-        let catalog = read_wms(RECENT.as_bytes(), "https://cartes.fr/geo").unwrap();
+        let catalog = read_catalog(RECENT.as_bytes(), "https://cartes.fr/geo").unwrap();
         let soils = &catalog.layers[1];
         let pyramid = soils.pyramids().into_iter().find(|own| own.crs == 2154);
         let pyramid = pyramid.unwrap();

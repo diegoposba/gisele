@@ -20,12 +20,8 @@ const FINEST: f64 = 0.02;
 const MAX_PYRAMIDS: usize = 4;
 
 /// Lit la liste des couches. `asked` : l'adresse où elle a été demandée.
-pub fn read_wmts(bytes: &[u8], asked: &str) -> Result<Catalog, ReadError> {
-    let root = Node::read(bytes)?;
+pub(crate) fn read(root: &Node, asked: &str) -> Result<Catalog, ReadError> {
     let contents = root.get("Contents").ok_or(ReadError::Content)?;
-    if root.name != "Capabilities" {
-        return Err(ReadError::Content);
-    }
     let layers: Vec<&Node> = contents.all("Layer").collect();
     // Un même découpage sert à des centaines de couches.
     let sets: HashMap<&str, Option<Set>> = (contents.all("TileMatrixSet"))
@@ -485,7 +481,7 @@ mod tests {
     use gisele_core::tile::TileId;
 
     use super::*;
-    use crate::TileSource;
+    use crate::{TileSource, read_catalog};
 
     /// Service réduit à l'essentiel, dans la forme des vrais : la Géoplateforme, puis GeoServer.
     fn capabilities(layers: &str, sets: &str) -> String {
@@ -541,7 +537,7 @@ mod tests {
     }
 
     fn read(text: &str) -> Catalog {
-        read_wmts(
+        read_catalog(
             text.as_bytes(),
             "https://cartes.fr/wmts?apikey=SECRET&request=x",
         )
@@ -682,7 +678,7 @@ mod tests {
         assert_eq!(troubles, [Some(Unfit::Format), Some(Unfit::Grid)]);
         // Une page d'erreur, ou un autre service.
         for other in ["<html><body/></html>", "<ExceptionReport/>", "rien"] {
-            assert!(read_wmts(other.as_bytes(), "https://a.fr").is_err());
+            assert!(read_catalog(other.as_bytes(), "https://a.fr").is_err());
         }
     }
 }

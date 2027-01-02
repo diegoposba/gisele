@@ -239,6 +239,51 @@ fn service_preview(which: Which, app: AppHandle) -> Result<Response, &'static st
     Ok(Response::new(image))
 }
 
+/// Image de la légende d'un service.
+#[tauri::command(async)]
+fn service_legend(which: Which, app: AppHandle) -> Result<Response, &'static str> {
+    let service = which.find(&app)?.service;
+    app.state::<Services>().legend(&service).map(Response::new)
+}
+
+/// Demande au service d'une couche d'images ce qu'il y a à un endroit du monde de la carte.
+#[tauri::command(async)]
+fn ask_images(
+    layer: u32,
+    place: [f64; 2],
+    app: AppHandle,
+) -> Result<Vec<Vec<Field>>, &'static str> {
+    let (camera, _) = app.state::<MapView>().camera().ok_or("content")?;
+    let images = app
+        .state::<Layers>()
+        .layer(layer)
+        .and_then(|layer| layer.images);
+    let online = images
+        .and_then(|images| images.online)
+        .ok_or("service_key")?;
+    let online = online.on(camera.projection);
+    match camera.place_in(&online.tiling, place) {
+        Some(at) => app.state::<Services>().identify(&online, at),
+        None => Ok(Vec::new()),
+    }
+}
+
+#[tauri::command]
+fn select_place(
+    layer: u32,
+    place: [f64; 2],
+    layers: tauri::State<'_, Layers>,
+    view: tauri::State<'_, MapView>,
+) {
+    layers.select_place(&view, layer, place);
+}
+
+/// Montre une couche d'images dans un autre style de son service.
+#[tauri::command]
+fn set_images_style(id: u32, style: &str, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_images_style(&app, id, style);
+}
+
 /// Ajoute les images d'un service à la carte.
 #[tauri::command]
 fn add_images(which: Which, app: AppHandle) -> Result<(), &'static str> {
@@ -1128,6 +1173,10 @@ fn main() {
             pin_connection,
             service_layers,
             pin_layer,
+            service_legend,
+            ask_images,
+            select_place,
+            set_images_style,
             remove_connection,
             import_connections,
             service_preview,

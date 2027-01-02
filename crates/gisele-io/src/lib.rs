@@ -27,7 +27,7 @@ mod xml;
 
 pub use attributes::{Attributes, Column, Field, Page, Value};
 pub use cache::TileCache;
-pub use catalog::{Catalog, Offer, Pyramid, Style, System, Unfit};
+pub use catalog::{Catalog, Offer, Pyramid, Style, System, Unfit, read_catalog};
 pub use column::{
     ColumnSummary, ColumnValues, Counted, Ranked, firsts, fold, found, same_values, starts_with,
 };
@@ -45,8 +45,6 @@ pub use shapefile::without_companions;
 pub use vector::{
     Contents, Dataset, EXTENSIONS, ReadError, Table, read_again, read_file, read_table,
 };
-pub use wms::read_wms;
-pub use wmts::read_wmts;
 
 use std::fmt;
 use std::sync::Arc;
