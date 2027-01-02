@@ -550,7 +550,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Deux tronçons ne sont réunis que si leurs bouts ont exactement les mêmes coordonnées.
   - Un polygone a une seule étiquette, au centre de son plus grand morceau, même si ce centre est hors de l'écran.
 
-## D040. Flux d'images : connexions XYZ, clés et couches (première partie de M3.10, à valider par Diego, 2027-01-02)
+## D040. Flux d'images : connexions XYZ, clés et couches (première partie de M3.10, validée, 2027-01-02)
 - **Contexte** : prendre les images de n'importe quel service, comme dans QGIS, clés comprises. Diego ne veut aucun fournisseur proposé : on écrit l'adresse soi-même, et l'on reprend ses connexions de QGIS.
 - **Options** : pour la clé, un champ à part, ou dans l'adresse. Diego a choisi l'adresse. Pour les mots de passe, attendre PostGIS, ou les faire tout de suite : sans clé, ce serait une vraie limite.
 - **Clés** (`gisele-io/src/address.rs`, `src-tauri/src/services.rs`) :
