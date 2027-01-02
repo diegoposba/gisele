@@ -604,3 +604,23 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Un nom peut encore être coupé ou répété à la limite de deux carrés.
   - Pas d'images par date : un service qui en propose montre sa date par défaut.
   - La légende n'est pas gardée : hors ligne, elle ne s'affiche pas.
+
+## D043. WFS : des données en ligne, gardées dans une copie (M3.11, à essayer par Diego, 2027-01-02)
+- **Contexte** : un WFS donne des entités, et non des images. Une couche peut en avoir cent, ou cinquante millions : les bâtiments de l'IGN.
+- **Images ou données** : un interrupteur dans chaque service, Géoplateforme comprise. Choix de Diego. L'adresse des données se déduit de celle des images ; chaque côté garde sa propre liste de couches, avec la même clé.
+- **Que télécharger** : la zone affichée ou toute la couche, au choix en l'ajoutant, avec le nombre d'entités de chacune. Choix de Diego. Toute la couche est proposée d'abord jusqu'à 20 000 entités, la zone au-delà ; un avertissement paraît après 500 000. La couche ne change plus ensuite quand la carte bouge.
+- **Une copie en GeoPackage** (`gisele-io/src/copy.rs`) : Gisèle la relit comme n'importe quel fichier, donc table, filtres, jointures, cartes et étiquettes marchent sans rien de particulier. Le projet se rouvre tout de suite, même hors ligne. Choix de Diego. Les copies sont dans le dossier de Gisèle ; au-delà de 5 Go, celles qui n'ont pas servi depuis le plus longtemps sont effacées.
+- **Copie absente** : sur un autre ordinateur par exemple, elle est retéléchargée à l'ouverture du projet, sans rien demander. Le projet garde l'adresse, sans la clé, et la zone.
+- **Téléchargement** (`gisele-io/src/wfs.rs`) : en GeoJSON, compressé, lu et écrit au fil de son arrivée, donc sans tenir en mémoire. Quatre parties à la fois, loin des 30 requêtes par seconde que permet l'IGN. Une partie sans réponse est redemandée une fois.
+- **Services capricieux** :
+  - GeoServer refuse de donner « la suite » d'une table sans numéro de ligne, comme celles du Shom : tout est alors demandé d'un coup.
+  - S'il n'en donne qu'une partie, Gisèle refuse la couche et propose une zone plus petite, plutôt que de montrer une couche trouée.
+  - Un comptage trop long, au-delà de 30 secondes, n'empêche pas de télécharger.
+- **Champs** : tels que le service les donne, même un « fid » à lui. Le numéro de ligne de la copie ne se montre pas.
+- **Dépendance** : flate2 (MIT ou Apache-2.0), déjà présente par d'autres, pour lire les réponses compressées.
+- **Mesuré** dans Gisèle, à l'IGN : 6 566 bâtiments en 2,4 s, 18 régions très détaillées en 11 s, réouverture du projet en 1,8 s. Téléchargement seul : 26 265 bâtiments en 2,9 s, les 101 départements en 13 s.
+- **Vérifié** sur la Géoplateforme, GéoBretagne, le Shom et le BRGM : autant d'entités reçues que d'annoncées, en WGS 84 et en Lambert 93.
+- **Limites** :
+  - GeoJSON obligatoire : une couche donnée seulement en GML est annoncée comme telle.
+  - Actualiser ne s'annule pas.
+  - Pas de modification des données en ligne.

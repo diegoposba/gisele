@@ -116,6 +116,22 @@ mod tests {
     }
 
     #[test]
+    fn data_services_from_qgis_say_what_they_are() {
+        let text = r#"<qgsWFSConnections version="1.1">
+            <wfs name="Nu" url="https://a.org/geoserver/ows" version="auto" username="moi" password="b"/>
+            <wfs name="Dit" url="https://b.org/wfs?map=c&amp;SERVICE=WFS&amp;VERSION=2.0.0"/>
+            </qgsWFSConnections>"#;
+        let found = read_connections(text).unwrap_or_default();
+        let services = found.iter().map(|own| (&*own.url, own.whole));
+        let expected = [
+            ("https://a.org/geoserver/ows?SERVICE=WFS", true),
+            ("https://b.org/wfs?map=c&SERVICE=WFS", true),
+        ];
+        assert_eq!(services.collect::<Vec<_>>(), expected);
+        assert!(found[0].login.is_some());
+    }
+
+    #[test]
     fn another_file_is_refused() {
         for text in ["", "<html><body/></html>", "{}", "<qgsPgConnections/>"] {
             assert!(read_connections(text).is_err(), "{text}");
