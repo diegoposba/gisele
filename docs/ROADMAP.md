@@ -4,7 +4,7 @@ Systèmes visés : Windows et macOS. Linux est mis de côté pour le moment.
 
 Une fonctionnalité = une branche = un essai par Diego. Les jalons après M3 sont indicatifs et seront réajustés. Statuts : `[ ]` à faire, `[~]` en cours, `[x]` validé.
 
-> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.9 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 2 janvier 2027, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#40](https://github.com/diegoposba/gisele/pull/40)), chaque branche étant gardée. En cours : M3.10, les flux d'images. Sa première partie, XYZ et clés, est validée et fusionnée ([#41](https://github.com/diegoposba/gisele/pull/41)). Sa seconde partie, WMTS et WMS, est validée par Diego ([#42](https://github.com/diegoposba/gisele/pull/42), à fusionner). Ensuite : M3.11, le WFS, écrit et à essayer par Diego (branche `feat/m3-11-wfs`). Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
+> **Où reprendre** : M0, M1 et M2 sont terminés. Tout, jusqu'à M3.10 compris (`docs/M3.md`), est validé par Diego et fusionné dans `main` depuis le 2 janvier 2027, une demande de fusion par étape ([#14](https://github.com/diegoposba/gisele/pull/14) à [#42](https://github.com/diegoposba/gisele/pull/42)), chaque branche étant gardée. En cours : M3.11, le WFS, écrit et à essayer par Diego (branche `feat/m3-11-wfs`). Ensuite : M3.12, l'export SVG. Il ne manque que l'essai macOS pour clore M0 : `docs/ESSAI_MAC.md` ([#5](https://github.com/diegoposba/gisele/issues/5), [#6](https://github.com/diegoposba/gisele/issues/6)).
 
 ## M0. Preuve de concept technique
 
