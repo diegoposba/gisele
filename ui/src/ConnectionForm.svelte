@@ -19,17 +19,21 @@
   type Props = {
     /** Sans numéro : une nouvelle, peut-être déjà remplie. */
     connection: Partial<Connection>;
+    /** Sa clé ou son mot de passe manque : rien à masquer, tout à écrire. */
+    locked?: boolean;
     onsaved: (connection: Connection) => void;
     onclose: () => void;
   };
-  let { connection, onsaved, onclose }: Props = $props();
+  let { connection, locked = false, onsaved, onclose }: Props = $props();
   const form = $props.id();
 
   // Au départ seulement : ensuite, c'est l'utilisateur qui écrit.
   // svelte-ignore state_referenced_locally
   const first = connection;
+  // svelte-ignore state_referenced_locally
+  const stored = first.id !== undefined && !locked;
   /** L'adresse, quand ses clés ont été masquées pour la dernière fois. */
-  let shown = $state.raw(masked(first.address ?? '', first.id !== undefined));
+  let shown = $state.raw(masked(first.address ?? '', stored));
   let name = $state(first.name ?? '');
   // svelte-ignore state_referenced_locally
   let address = $state(shown.text);
@@ -163,9 +167,9 @@
         <SecretField
           id="{form}-password"
           bind:value={password}
-          secret={Boolean(password || first.user)}
+          secret={Boolean(password || (stored && first.user))}
           dots
-          placeholder={first.user ? '••••••••' : ''}
+          placeholder={stored && first.user ? '••••••••' : ''}
           show={m.service_password_show()}
           hide={m.service_password_hide()}
           onreveal={showPassword}

@@ -32,7 +32,7 @@
   });
 </script>
 
-<span class="frame">
+<span class={['frame', { missing: small && error }]}>
   <canvas bind:this={canvas} width="1" height="1" aria-hidden="true"></canvas>
   {#if error && !small}<span class="error" role="status">{error}</span>{/if}
 </span>
@@ -43,6 +43,11 @@
     display: block;
     background: rgb(233 228 216);
     overflow: hidden;
+  }
+
+  /* Laisse voir ce que la page a mis dessous. */
+  .missing {
+    background: none;
   }
 
   canvas {

@@ -162,14 +162,20 @@ fn reveal_connection(id: u32, app: AppHandle) -> Option<(Vec<String>, Option<Str
     app.state::<Services>().reveal(id)
 }
 
+/// Garde une connexion parmi les fonds de carte, ou l'en retire.
+#[tauri::command]
+fn pin_connection(id: u32, pinned: bool, services: tauri::State<'_, Services>) {
+    services.pin(id, pinned);
+}
+
 #[tauri::command(async)]
 fn remove_connection(id: u32, app: AppHandle) {
     app.state::<Services>().remove(id);
     app.state::<Layers>().reopen(&app);
 }
 
-/// Ajoute les connexions d'un fichier de QGIS, que l'utilisateur choisit. Renvoie leur nombre, ou
-/// `None` s'il renonce.
+/// Ajoute les connexions d'un fichier XML que l'utilisateur choisit. Renvoie leur nombre, ou `None`
+/// s'il renonce.
 #[tauri::command(async)]
 fn import_connections(
     title: String,
@@ -1092,6 +1098,7 @@ fn main() {
             hide_keys,
             save_connection,
             reveal_connection,
+            pin_connection,
             remove_connection,
             import_connections,
             service_preview,

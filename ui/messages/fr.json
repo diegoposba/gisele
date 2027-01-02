@@ -551,9 +551,9 @@
   "services_world_detail": "Monde entier, VersaTiles",
   "services_world_text": "Le monde par satellite, et des photos détaillées là où un pays les publie, comme en France.",
   "services_new": "Nouvelle connexion…",
-  "services_import": "Importer de QGIS…",
-  "services_import_title": "Importer des connexions XYZ de QGIS",
-  "services_import_filter": "Connexions de QGIS",
+  "services_import": "Importer un XML…",
+  "services_import_title": "Importer des connexions XYZ",
+  "services_import_filter": "Fichier XML",
   "services_edit": "Modifier…",
   "services_remove": "Supprimer",
   "services_remove_ask": "Supprimer cette connexion ?",
@@ -596,5 +596,7 @@
   "service_key_show": "Voir la clé",
   "service_key_hide": "Masquer la clé",
   "service_password_show": "Voir le mot de passe",
-  "service_password_hide": "Masquer le mot de passe"
+  "service_password_hide": "Masquer le mot de passe",
+  "services_pin": "Épingler aux fonds de carte",
+  "services_unpin": "Retirer des fonds de carte"
 }

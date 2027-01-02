@@ -556,7 +556,8 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Retirées de l'adresse dès qu'elle est écrite, et remplacées par `{key}`. On les reconnaît à leur nom (`key`, `token`…) ou à leur forme, où qu'elles soient.
   - Gardées dans le coffre du système, par `keyring-core` (MIT ou Apache-2.0) : Gestionnaire d'identification de Windows, Trousseau de macOS. Ni la liste des connexions, ni un projet ne les reçoivent. L'interface ne les demande que si l'utilisateur clique sur l'œil pour les voir.
   - Rangées d'après l'adresse : un projet reçu de quelqu'un retrouve la clé que l'on a déjà. Sinon, la couche dit « Clé manquante » et un clic droit permet de la saisir.
-- **Connexions** : une liste propre à l'ordinateur (`connexions.json`), et non au projet. Chacune est essayée avant d'être enregistrée ; muette, elle peut l'être quand même. Le fichier que QGIS exporte se lit avec `quick-xml` (MIT).
+- **Connexions** : une liste propre à l'ordinateur (`connexions.json`), et non au projet. Chacune est essayée avant d'être enregistrée ; muette, elle peut l'être quand même. Le fichier XML que QGIS exporte se lit avec `quick-xml` (MIT). Diego préfère « Importer un XML » à « Importer de QGIS ».
+- **Épingler** : une connexion épinglée reste parmi les fonds de carte, même quand un autre est affiché. L'épingle est gardée avec la connexion, donc propre à l'ordinateur, et non au projet. Demande de Diego.
 - **Piège** : les commandes lentes de Tauri (`command(async)`) s'exécutent là où `reqwest::blocking` s'arrête net, sans que l'interface le sache. L'aperçu et l'essai d'une connexion demandent donc leur image depuis un fil à eux, ce qu'un essai vérifie avec un petit serveur local.
 - **Adresses** : `{z}`, `{x}`, `{y}`, `{-y}`, `{q}`, `{s}` et `{switch:a,b}`, comme QGIS.
 - **Images** :

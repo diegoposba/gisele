@@ -121,6 +121,9 @@ pub fn world() -> Named {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Connection {
     pub id: u32,
+    /// Toujours proposée parmi les fonds de carte.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(flatten)]
     pub own: Named,
 }
@@ -508,13 +511,23 @@ impl Services {
                 return there.clone();
             }
             let id = list.iter().map(|own| own.id).max().unwrap_or_default() + 1;
-            list.push(Connection { id, own });
+            let pinned = false;
+            list.push(Connection { id, pinned, own });
             list[list.len() - 1].clone()
         });
         if let Some(before) = before {
             self.release(&before.service);
         }
         Ok(saved)
+    }
+
+    /// Garde une connexion parmi les fonds de carte, ou l'en retire.
+    pub fn pin(&self, id: u32, pinned: bool) {
+        self.change(|list| {
+            if let Some(own) = list.iter_mut().find(|own| own.id == id) {
+                own.pinned = pinned;
+            }
+        });
     }
 
     pub fn remove(&self, id: u32) {
@@ -525,7 +538,7 @@ impl Services {
         }
     }
 
-    /// Ajoute les connexions d'un fichier de QGIS, et dit combien. Une connexion de même nom et de
+    /// Ajoute les connexions d'un fichier XML, tel que QGIS les exporte, et dit combien. Une connexion de même nom et de
     /// même adresse est remplacée.
     pub fn import(&self, text: &str) -> Result<usize, &'static str> {
         let found = read_connections(text).map_err(|_| "service_file")?;
@@ -723,6 +736,33 @@ pub mod tests {
             ..other
         };
         assert_eq!(services.save(&lost, None), Err("service_key"));
+    }
+
+    #[test]
+    fn a_pinned_connection_stays_so() {
+        let folder = tempfile::tempdir().unwrap();
+        let drawer = Arc::new(Drawer::default());
+        let first = services(&folder, &drawer);
+        // Une liste d'avant les épingles se lit toujours.
+        let old =
+            r#"[{"id":4,"name":"Rues","address":"https://a.org/{z}/{x}/{y}","zooms":[0,22]}]"#;
+        fs::write(&first.store, old).unwrap();
+        let again = || Services::new(first.store.clone(), Box::new(drawer.clone()), None);
+        let services = again();
+        // Il n'y a qu'une connexion.
+        let pinned = |services: &Services| services.list()[0].pinned;
+        assert!(!pinned(&services));
+        services.pin(4, true);
+        // Ni un changement, ni une nouvelle ouverture ne l'enlèvent.
+        let other = Draft {
+            id: Some(4),
+            ..draft("Rues claires", PLAIN)
+        };
+        services.save(&other, None).unwrap();
+        let services = again();
+        assert!(pinned(&services));
+        services.pin(4, false);
+        assert!(!pinned(&again()));
     }
 
     #[test]

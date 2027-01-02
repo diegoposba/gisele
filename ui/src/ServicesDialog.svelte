@@ -2,6 +2,7 @@
   // Flux : services en ligne que l'on peut ajouter à la carte, ou mettre en fond.
   import ConnectionForm from './ConnectionForm.svelte';
   import Dialog from './Dialog.svelte';
+  import Icon from './Icon.svelte';
   import { counted } from './layers';
   import { m } from './paraglide/messages.js';
   import ServiceImage from './ServiceImage.svelte';
@@ -10,8 +11,9 @@
     explainTrouble,
     hostOf,
     importConnections,
-    readConnections,
+    pinConnection,
     removeConnection,
+    services,
     showService,
     type Connection,
     type Named,
@@ -25,28 +27,23 @@
   };
   let { locked = null, onclose }: Props = $props();
 
-  let connections = $state.raw<Connection[]>([]);
   /** Connexion choisie. `null` : les photos du monde. */
   let chosen = $state<number | null>(null);
   /** Connexion que l'on écrit : une nouvelle si elle n'a pas de numéro. */
   // svelte-ignore state_referenced_locally (au départ seulement)
   let editing = $state.raw<Partial<Connection> | null>(locked);
   let message = $state<{ text: string; failed: boolean } | null>(null);
-  let removing = $state(false);
+  /** Connexion à supprimer si l'utilisateur le confirme, et où on le lui demande. */
+  let removing = $state.raw<{ id: number; where: 'list' | 'about' } | null>(null);
 
+  const connections = $derived(services.connections);
   const current = $derived(connections.find(({ id }) => id === chosen));
   const which = $derived<Which>(current ? { connection: current.id } : 'world');
-
-  async function reload() {
-    connections = await readConnections();
-  }
-
-  void reload();
 
   function choose(id: number | null) {
     chosen = id;
     message = null;
-    removing = false;
+    removing = null;
   }
 
   function fail(code: unknown) {
@@ -55,11 +52,10 @@
 
   async function bring() {
     message = null;
+    const known = new Set(connections.map(({ id }) => id));
     try {
       const count = await importConnections();
       if (count === null) return;
-      const known = new Set(connections.map(({ id }) => id));
-      await reload();
       choose(connections.find(({ id }) => !known.has(id))?.id ?? chosen);
       const text = counted(count, m.services_imported_one, m.services_imported_many);
       message = { text, failed: false };
@@ -70,12 +66,10 @@
 
   async function remove(id: number) {
     await removeConnection(id);
-    await reload();
-    choose(null);
+    choose(id === chosen ? null : chosen);
   }
 
-  async function saved(connection: Connection) {
-    await reload();
+  function saved(connection: Connection) {
     choose(connection.id);
     editing = null;
     // Il ne manquait que la clé : la couche ou le fond se montre déjà.
@@ -92,9 +86,20 @@
   }
 </script>
 
+{#snippet confirm(id: number)}
+  <div class="change">
+    <span>{m.services_remove_ask()}</span>
+    <button {@attach (button) => button.focus()} onclick={() => remove(id)}>
+      {m.services_remove()}
+    </button>
+    <button onclick={() => (removing = null)}>{m.cancel()}</button>
+  </div>
+{/snippet}
+
 {#if editing}
   <ConnectionForm
     connection={editing}
+    locked={Boolean(locked)}
     onsaved={saved}
     onclose={() => (locked ? onclose() : (editing = null))}
   />
@@ -104,21 +109,48 @@
       <div class="list">
         <ul>
           <li>
-            <button aria-pressed={!current} onclick={() => choose(null)}>
+            <button class="row" aria-pressed={!current} onclick={() => choose(null)}>
               <strong>{m.basemap_world()}</strong>
               <span class="detail">{m.services_world_detail()}</span>
             </button>
           </li>
           {#each connections as connection (connection.id)}
+            {const { id, name, pinned } = $derived(connection)}
+            {const pin = $derived(pinned ? m.services_unpin() : m.services_pin())}
             <li>
-              <button
-                aria-pressed={connection.id === chosen}
-                onclick={() => choose(connection.id)}
-                ondblclick={() => (editing = connection)}
-              >
-                <strong title={connection.name}>{connection.name}</strong>
-                <span class="detail">{hostOf(connection)}</span>
-              </button>
+              {#if removing?.id === id && removing.where === 'list'}
+                <div class="row">
+                  <strong>{name}</strong>
+                  {@render confirm(id)}
+                </div>
+              {:else}
+                <button
+                  class="row own"
+                  aria-pressed={id === chosen}
+                  onclick={() => choose(id)}
+                  ondblclick={() => (editing = connection)}
+                >
+                  <strong title={name}>{name}</strong>
+                  <span class="detail">{hostOf(connection)}</span>
+                </button>
+                <div class="tools">
+                  <button
+                    aria-label={m.services_remove()}
+                    title={m.services_remove()}
+                    onclick={() => (removing = { id, where: 'list' })}
+                  >
+                    <Icon name="supprimer" />
+                  </button>
+                  <button
+                    class={{ pinned }}
+                    aria-label={pin}
+                    title={pin}
+                    onclick={() => pinConnection(id, !pinned)}
+                  >
+                    <Icon name="epingler" />
+                  </button>
+                </div>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -132,16 +164,16 @@
         <strong>{current?.name ?? m.basemap_world()}</strong>
         {#if current}
           <p class="address">{current.address}</p>
-          <div class="change">
-            {#if removing}
-              <span>{m.services_remove_ask()}</span>
-              <button onclick={() => remove(current.id)}>{m.services_remove()}</button>
-              <button onclick={() => (removing = false)}>{m.cancel()}</button>
-            {:else}
+          {#if removing?.id === current.id && removing.where === 'about'}
+            {@render confirm(current.id)}
+          {:else}
+            <div class="change">
               <button onclick={() => (editing = current)}>{m.services_edit()}</button>
-              <button onclick={() => (removing = true)}>{m.services_remove()}</button>
-            {/if}
-          </div>
+              <button onclick={() => (removing = { id: current.id, where: 'about' })}>
+                {m.services_remove()}
+              </button>
+            </div>
+          {/if}
         {:else}
           <p>{m.services_world_text()}</p>
         {/if}
@@ -183,22 +215,60 @@
   }
 
   li {
+    position: relative;
     border-bottom: 1px solid var(--couleur-filet);
   }
 
-  li button {
+  .row {
     display: grid;
     width: 100%;
     padding: 8px 22px 9px;
     text-align: left;
   }
 
-  li button:hover {
+  /* Place des deux icônes, même cachées : le nom ne bouge pas. */
+  .own {
+    padding-right: 86px;
+  }
+
+  button.row:hover,
+  li:hover .own {
     background: var(--couleur-retrait);
   }
 
-  li [aria-pressed='true'] {
+  li .row[aria-pressed='true'] {
     background: var(--couleur-choix);
+  }
+
+  .tools {
+    position: absolute;
+    inset: 0 12px 0 auto;
+    display: flex;
+    align-items: center;
+  }
+
+  /* Elles paraissent au passage de la souris ou du clavier. Une épingle posée se voit toujours. */
+  .tools button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: var(--couleur-texte-2);
+    opacity: 0;
+  }
+
+  li:hover .tools button,
+  li:has(:focus-visible) .tools button,
+  .tools .pinned {
+    opacity: 1;
+  }
+
+  .tools button:hover {
+    color: var(--couleur-texte);
+  }
+
+  .tools .pinned {
+    color: var(--couleur-accent-texte);
   }
 
   button:focus-visible {

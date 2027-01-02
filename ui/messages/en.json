@@ -551,9 +551,9 @@
   "services_world_detail": "Whole world, VersaTiles",
   "services_world_text": "The world from satellite, and detailed photos where a country publishes them, as in France.",
   "services_new": "New connection…",
-  "services_import": "Import from QGIS…",
-  "services_import_title": "Import XYZ connections from QGIS",
-  "services_import_filter": "QGIS connections",
+  "services_import": "Import an XML…",
+  "services_import_title": "Import XYZ connections",
+  "services_import_filter": "XML file",
   "services_edit": "Edit…",
   "services_remove": "Delete",
   "services_remove_ask": "Delete this connection?",
@@ -596,5 +596,7 @@
   "service_key_show": "Show the key",
   "service_key_hide": "Hide the key",
   "service_password_show": "Show the password",
-  "service_password_hide": "Hide the password"
+  "service_password_hide": "Hide the password",
+  "services_pin": "Pin to basemaps",
+  "services_unpin": "Unpin from basemaps"
 }

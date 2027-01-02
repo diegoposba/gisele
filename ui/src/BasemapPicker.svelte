@@ -4,7 +4,14 @@
   import { PANEL_TOP, showBasemap } from './map';
   import { m } from './paraglide/messages.js';
   import ServiceImage from './ServiceImage.svelte';
-  import { describeTrouble, services, type Named } from './services.svelte';
+  import {
+    describeTrouble,
+    isSame,
+    services,
+    showService,
+    type Named,
+    type Which,
+  } from './services.svelte';
 
   type Props = {
     selected: Basemap;
@@ -20,6 +27,13 @@
   const service = $derived(typeof selected === 'object' ? selected.service : null);
   const current = $derived(basemaps.find(({ id }) => id === selected) ?? basemaps[0]);
   const trouble = $derived(services.base);
+  const pinned = $derived(services.connections.filter((own) => own.pinned));
+  /** Celle des épinglées qui est affichée. Deux connexions au même service se distinguent au nom. */
+  const shown = $derived.by(() => {
+    if (!service) return undefined;
+    const same = pinned.filter((own) => isSame(own, service));
+    return same.find(({ name }) => name === service.name) ?? same[0];
+  });
 
   function close() {
     open = false;
@@ -42,6 +56,11 @@
 
   function choose(id: BasemapId) {
     showBasemap(id);
+    close();
+  }
+
+  function chooseService(which: Which) {
+    void showService(which);
     close();
   }
 
@@ -69,10 +88,24 @@
   </span>
 {/snippet}
 
-{#snippet own({ address }: Named)}
-  <span class="thumbnail">
-    {#if trouble !== 'service_key'}<ServiceImage which="basemap" {address} small />{/if}
+{#snippet photo({ address }: Named, which: Which, locked: boolean)}
+  <span class="thumbnail other">
+    <!-- Se voit à la place d'une image qui ne vient pas. -->
+    <Icon name="flux" />
+    {#if !locked}<ServiceImage {which} {address} small />{/if}
   </span>
+{/snippet}
+
+{#snippet own(named: Named, which: Which, active: boolean)}
+  {const locked = $derived(active && trouble === 'service_key')}
+  <button
+    aria-pressed={active}
+    onclick={() => (locked ? openServices(named) : chooseService(which))}
+  >
+    {@render photo(named, which, locked)}
+    <span class="name free" title={named.name}>{named.name}</span>
+    <span class="detail">{locked ? m.layer_unlock() : m.basemap_service_detail()}</span>
+  </button>
 {/snippet}
 
 <svelte:window onpointerdown={pointerdown} />
@@ -86,7 +119,11 @@
     aria-controls="basemap-choices"
     onclick={() => (open = !open)}
   >
-    {#if service}{@render own(service)}{:else}{@render thumbnail(current)}{/if}
+    {#if service}
+      {@render photo(service, 'basemap', trouble === 'service_key')}
+    {:else}
+      {@render thumbnail(current)}
+    {/if}
     <span class="text">
       <span class={['detail', { trouble }]}>
         {trouble ? describeTrouble(trouble) : m.basemap_title()}
@@ -114,18 +151,11 @@
           <span class="detail">{basemap.detail()}</span>
         </button>
       {/each}
-      {#if service}
-        <button
-          aria-pressed="true"
-          onclick={() => (trouble === 'service_key' ? openServices(service) : close())}
-        >
-          {@render own(service)}
-          <span class="name free">{service.name}</span>
-          <span class="detail">
-            {trouble === 'service_key' ? m.layer_unlock() : m.basemap_service_detail()}
-          </span>
-        </button>
-      {/if}
+      {#each pinned as connection (connection.id)}
+        {@render own(connection, { connection: connection.id }, connection === shown)}
+      {/each}
+      <!-- Affiché sans être épinglé : il ne reste là que tant qu'il est choisi. -->
+      {#if service && !shown}{@render own(service, 'basemap', true)}{/if}
       <button onclick={() => openServices()}>
         <span class="thumbnail other"><Icon name="flux" /></span>
         <span class="name">{m.basemap_other()}</span>
@@ -230,7 +260,8 @@
     width: 1024%;
   }
 
-  /* À droite du panneau : rien ne bouge à l'ouverture. Sa place en hauteur : voir `place`. */
+  /* À droite du panneau : rien ne bouge à l'ouverture. Sa place en hauteur : voir `place`. Trois
+     rangées sans défiler, si la fenêtre a la place entre ses deux barres. */
   .choices {
     position: absolute;
     bottom: 0;
@@ -238,8 +269,8 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 14px 8px;
-    width: 320px;
-    max-height: 340px;
+    width: 344px;
+    max-height: min(430px, 100vh - 124px);
     padding: 14px;
     overflow: auto;
     scrollbar-width: thin;
@@ -283,10 +314,15 @@
       0 0 0 4px var(--couleur-accent);
   }
 
-  /* Un nom sans espace ne doit pas élargir sa colonne. */
+  /* Un nom écrit par l'utilisateur ne doit ni élargir sa colonne, ni allonger sa rangée. */
   .choices .free {
+    display: -webkit-box;
     max-width: 100%;
+    overflow: hidden;
     overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .choices [aria-pressed='true'] .name {

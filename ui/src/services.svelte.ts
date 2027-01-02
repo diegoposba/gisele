@@ -19,7 +19,8 @@ export type Service = {
   credit?: string;
 };
 export type Named = Service & { name: string };
-export type Connection = Named & { id: number };
+/** `pinned` : toujours proposée parmi les fonds de carte. */
+export type Connection = Named & { id: number; pinned: boolean };
 
 /** Service dont on parle à Rust : photos du monde, fond de carte, connexion ou couche. */
 export type Which = 'world' | 'basemap' | { connection: number } | { layer: number };
@@ -53,7 +54,13 @@ let troubles = $state.raw<{ base: string | null; layers: Record<number, string> 
   layers: {},
 });
 
+let connections = $state.raw<Connection[]>([]);
+
 export const services = {
+  /** Connexions de l'utilisateur. */
+  get connections() {
+    return connections;
+  },
   /** Code de ce qui ne va pas avec le fond de carte. */
   get base() {
     return troubles.base;
@@ -65,12 +72,14 @@ export const services = {
 
 /** À garder branché tant que l'application est ouverte. */
 export function followServices() {
+  void renew();
   const off = listen<typeof troubles>('services-trouble', (e) => (troubles = e.payload));
   return () => void off.then((stop) => stop());
 }
 
-export function readConnections(): Promise<Connection[]> {
-  return invoke('connections');
+/** Relit la liste des connexions, qui vient de changer. */
+async function renew() {
+  connections = await invoke('connections');
 }
 
 /** Adresse telle qu'elle se montre : ses clés y sont masquées. */
@@ -109,8 +118,11 @@ export async function hideKeys(text: string, before: Shown): Promise<Shown> {
 }
 
 /** `test` : seulement si le service répond. Échoue avec un code : voir [`describeTrouble`]. */
-export function saveConnection(draft: Draft, test: boolean): Promise<Connection> {
-  return invoke('save_connection', { draft: { ...draft, address: unmasked(draft.address) }, test });
+export async function saveConnection(draft: Draft, test: boolean): Promise<Connection> {
+  const written = { ...draft, address: unmasked(draft.address) };
+  const saved = await invoke<Connection>('save_connection', { draft: written, test });
+  await renew();
+  return saved;
 }
 
 /** Clés et mot de passe d'une connexion, pour les montrer. */
@@ -128,16 +140,25 @@ export function revealed({ text, held }: Shown, stored: string[]): string {
   });
 }
 
-export function removeConnection(id: number): Promise<void> {
-  return invoke('remove_connection', { id });
+export async function removeConnection(id: number) {
+  await invoke('remove_connection', { id });
+  await renew();
 }
 
-/** Nombre de connexions reprises d'un fichier de QGIS. `null` : l'utilisateur a renoncé. */
-export function importConnections(): Promise<number | null> {
-  return invoke('import_connections', {
+/** Garde une connexion parmi les fonds de carte, ou l'en retire. */
+export async function pinConnection(id: number, pinned: boolean) {
+  await invoke('pin_connection', { id, pinned });
+  await renew();
+}
+
+/** Nombre de connexions reprises d'un fichier XML. `null` : l'utilisateur a renoncé. */
+export async function importConnections(): Promise<number | null> {
+  const count = await invoke<number | null>('import_connections', {
     title: m.services_import_title(),
     filter: m.services_import_filter(),
   });
+  await renew();
+  return count;
 }
 
 /** Les photos du monde prennent leur nom dans la langue de l'interface. */
@@ -165,6 +186,9 @@ export function preview(which: Which, address: string): Promise<ImageBitmap> {
   }
   return image;
 }
+
+/** Le même service, quel que soit le nom qu'on lui donne. */
+export const isSame = (a: Service, b: Service) => a.address === b.address && a.user === b.user;
 
 /** Nom du serveur, sans ce qui l'entoure. */
 export function hostOf({ address }: Service): string {
