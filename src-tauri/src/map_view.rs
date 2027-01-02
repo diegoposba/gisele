@@ -199,11 +199,11 @@ enum Upload {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Basemap {
-    /// OpenStreetMap adouci, sombre avec le thème sombre.
-    Osm,
-    /// OpenStreetMap avec ses couleurs d'origine, dans les deux thèmes.
+    /// OpenStreetMap avec ses couleurs d'origine.
     #[default]
     OsmOriginal,
+    /// OpenStreetMap assombri par le moteur.
+    OsmDark,
     /// Photos aériennes du monde entier.
     World,
     None,
@@ -223,7 +223,11 @@ pub struct Backdrop {
 impl Basemap {
     /// Fond montré tant que l'utilisateur n'a rien choisi.
     fn for_theme(dark: bool) -> Self {
-        if dark { Self::Osm } else { Self::OsmOriginal }
+        if dark {
+            Self::OsmDark
+        } else {
+            Self::OsmOriginal
+        }
     }
 }
 
@@ -510,7 +514,7 @@ impl MapState {
     /// Service du fond de carte.
     fn base(&self) -> Option<Arc<Online>> {
         match self.basemap() {
-            Basemap::Osm | Basemap::OsmOriginal => Some(Online::openstreetmap()),
+            Basemap::OsmOriginal | Basemap::OsmDark => Some(Online::openstreetmap()),
             Basemap::World => Some(Online::world()),
             Basemap::None => None,
             Basemap::Service(_) => self.backdrop.online.clone(),
@@ -694,10 +698,9 @@ impl MapState {
     fn colors(&self) -> ([u8; 3], TileFilter) {
         match (self.basemap(), self.dark) {
             (Basemap::OsmOriginal, _) => (BACKGROUND, TileFilter::None),
-            (Basemap::World | Basemap::Service(_), true) => (DARK_BACKGROUND, TileFilter::None),
-            (Basemap::World | Basemap::Service(_), false) => (BACKGROUND, TileFilter::None),
-            (_, false) => (BACKGROUND, TileFilter::Soft),
-            (_, true) => (DARK_BACKGROUND, TileFilter::SoftDark),
+            (Basemap::OsmDark, _) => (DARK_BACKGROUND, TileFilter::Dark),
+            (_, false) => (BACKGROUND, TileFilter::None),
+            (_, true) => (DARK_BACKGROUND, TileFilter::None),
         }
     }
 
@@ -1774,7 +1777,19 @@ mod tests {
 
         map.apply(open(None, None), |_| {});
         assert_eq!(map.camera, Camera::new(Projection::Lambert93));
-        assert_eq!(map.basemap(), Basemap::Osm, "celui du thème");
+        assert_eq!(map.basemap(), Basemap::OsmDark, "celui du thème");
+
+        // Choisi, un fond garde ses teintes dans les deux thèmes.
+        for (basemap, filter) in [
+            (Basemap::OsmOriginal, TileFilter::None),
+            (Basemap::OsmDark, TileFilter::Dark),
+        ] {
+            map.apply(open(Some(basemap), None), |_| {});
+            let before = map.colors();
+            map.apply(Message::SetDark(!map.dark), |_| {});
+            assert_eq!(map.colors(), before);
+            assert_eq!(before.1, filter);
+        }
     }
 
     #[test]

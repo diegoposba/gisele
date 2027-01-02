@@ -82,8 +82,8 @@
   }
 </script>
 
-{#snippet thumbnail({ image, soft, cropped }: Choice)}
-  <span class={['thumbnail', { soft }]}>
+{#snippet thumbnail({ image, dark, cropped }: Choice)}
+  <span class={['thumbnail', { dark, empty: !image }]}>
     {#if image}<img class={{ cropped }} src={image} alt="" draggable="false" />{/if}
   </span>
 {/snippet}
@@ -284,16 +284,12 @@
     scrollbar-width: thin;
   }
 
-  :global([data-theme='sombre']) .soft {
+  :global([data-theme='sombre']) .empty {
     background: rgb(48 42 37);
   }
 
   /* Mêmes teintes que le moteur : voir TileFilter, dans gisele-render. */
-  .soft img {
-    filter: saturate(0.38) brightness(1.06) contrast(0.92);
-  }
-
-  :global([data-theme='sombre']) .soft img {
+  .dark img {
     filter: invert(0.9) hue-rotate(180deg) saturate(0.3) brightness(0.92) contrast(0.88);
   }
 

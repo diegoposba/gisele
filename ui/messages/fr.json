@@ -46,7 +46,7 @@
   "zoom_label": "Navigation",
   "scale_label": "Échelle : {value}",
   "layers_title": "Couches",
-  "basemap_osm_detail": "Adouci",
+  "basemap_dark_detail": "Sombre",
   "basemap_original_detail": "D’origine",
   "layers_empty_title": "Pas encore de données",
   "layers_empty_text": "Ajoutez un fichier GeoJSON, GeoPackage, Shapefile ou CSV, ou déposez-le sur la carte.",

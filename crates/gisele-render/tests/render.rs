@@ -245,7 +245,7 @@ fn a_missing_tile_shows_the_enlarged_parent() {
 }
 
 #[test]
-fn the_basemap_can_be_softened_and_darkened() {
+fn the_basemap_can_be_darkened() {
     let Some(mut gpu) = Gpu::new() else { return };
     let id = TileId::new(1, 0, 0);
     // Teintes d'OpenStreetMap : eau, forêt, et deux gris clairs.
@@ -259,15 +259,12 @@ fn the_basemap_can_be_softened_and_darkened() {
     let original = draw(TileFilter::None, BACKGROUND);
     assert!(original.is(20, 20, water) && original.is(80, 20, wood));
 
-    let soft = draw(TileFilter::Soft, BACKGROUND);
-    assert!(soft.is(20, 80, [244; 3]), "un gris clair reste clair");
-    let spread = |c: [u8; 3]| c.iter().max().unwrap() - c.iter().min().unwrap();
-    assert!(spread(soft.at(80, 20)) < spread(wood) / 2, "forêt atténuée");
-
     // Valeurs calculées à la main depuis les filtres de la planche.
-    let dark = draw(TileFilter::SoftDark, DARK_BACKGROUND);
+    let dark = draw(TileFilter::Dark, DARK_BACKGROUND);
     assert!(dark.is(20, 80, [46; 3]), "un gris clair devient sombre");
     assert!(dark.is(20, 20, [63, 71, 73]), "l'eau reste bleutée");
+    let spread = |c: [u8; 3]| c.iter().max().unwrap() - c.iter().min().unwrap();
+    assert!(spread(dark.at(80, 20)) < spread(wood) / 2, "forêt atténuée");
     assert!(dark.is(150, 50, DARK_BACKGROUND));
 }
 
@@ -1721,7 +1718,7 @@ fn images_lie_between_the_layers() {
     // Le fond et l'autre service ont chacun leur image pour la même tuile.
     gpu.add_from(BASE, id, [white; 4]);
     gpu.add_from(7, id, [green; 4]);
-    gpu.filter = TileFilter::Soft;
+    gpu.filter = TileFilter::Dark;
     let view = Viewport {
         width: LOGICAL[0],
         height: LOGICAL[1],

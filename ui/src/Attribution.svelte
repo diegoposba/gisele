@@ -27,7 +27,7 @@
     if (basemap === 'world') own.unshift(VERSATILES);
     return [...new Set(own)];
   });
-  const onOsm = $derived(basemap === 'osm' || basemap === 'osm-original');
+  const onOsm = $derived(basemap === 'osm-original' || basemap === 'osm-dark');
 </script>
 
 {#if onOsm || credits.length}

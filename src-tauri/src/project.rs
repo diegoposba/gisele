@@ -11,7 +11,7 @@ use gisele_core::layer::GeometryKind;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
 use gisele_io::{CsvSettings, Filter};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::bivariate::Bivariate;
 use crate::categories::Categories;
@@ -33,7 +33,7 @@ pub const EXTENSION: &str = "gisele";
 /// fichier. Une rubrique ajoutée doit rester facultative (`#[serde(default)]`), pour que les
 /// projets déjà enregistrés s'ouvrent toujours.
 const VERSION: u32 = 3;
-/// Suffit à un projet sans service en ligne.
+/// Suffit à un projet sans service en ligne, ni fond que les versions d'avant ignorent.
 const WITHOUT_SERVICE: u32 = 2;
 /// Suffit s'il n'a pas de tableau non plus.
 const WITHOUT_TABLE: u32 = 1;
@@ -51,10 +51,31 @@ pub struct Project {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct MapSettings {
     /// `None` : celui du thème.
+    #[serde(default, deserialize_with = "read_basemap")]
     basemap: Option<Basemap>,
     /// Code EPSG de la projection.
     crs: u16,
     view: Option<View>,
+}
+
+/// Les premiers projets peuvent porter « osm », un fond adouci qui suivait le thème. Il n'existe
+/// plus : le fond du thème le remplace.
+fn read_basemap<'de, D: Deserializer<'de>>(reader: D) -> Result<Option<Basemap>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    enum Former {
+        Osm,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Former(Former),
+        Known(Basemap),
+    }
+    Ok(match Option::deserialize(reader)? {
+        Some(Saved::Known(basemap)) => Some(basemap),
+        Some(Saved::Former(Former::Osm)) | None => None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -225,8 +246,11 @@ impl Project {
             open: group.open,
         });
         let mut known = list.layers.iter();
-        let online = known.clone().any(|layer| layer.images.is_some())
-            || matches!(list.basemap, Some(Basemap::World | Basemap::Service(_)));
+        let recent = matches!(
+            list.basemap,
+            Some(Basemap::OsmDark | Basemap::World | Basemap::Service(_))
+        );
+        let online = recent || known.clone().any(|layer| layer.images.is_some());
         let tables = known.any(|layer| layer.kind.is_none() || !layer.source.csv.is_empty());
         Self {
             version: match (online, tables) {
@@ -544,7 +568,7 @@ mod tests {
             (layer.style.color, layer.style.line_width),
             ([1, 2, 3], 3.0)
         );
-        assert_eq!(list.basemap, Some(Basemap::Osm));
+        assert_eq!(list.basemap, None, "le fond adouci n'existe plus");
         assert_eq!(list.groups[0].name, "Cadastre");
         assert_eq!(layer.state, LayerState::Missing);
         assert!(layer.sieve.is_empty());
@@ -680,10 +704,12 @@ mod tests {
         assert_eq!(layer.images.as_ref().unwrap().service, service);
         assert!(!layer.is_lost());
         assert_eq!(after.basemap, before.basemap);
-        // Les photos du monde n'existaient pas non plus dans les versions d'avant.
-        let mut world = list(&[]);
-        world.basemap = Some(Basemap::World);
-        assert_eq!(Project::new(&world, None, None).version, VERSION);
+        // Ces fonds n'existaient pas non plus dans les versions d'avant.
+        for basemap in [Basemap::World, Basemap::OsmDark] {
+            let mut recent = list(&[]);
+            recent.basemap = Some(basemap);
+            assert_eq!(Project::new(&recent, None, None).version, VERSION);
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ import { m } from './paraglide/messages.js';
 import type { Named } from './services.svelte';
 
 /** Même liste que `Basemap`, dans src-tauri/src/map_view.rs. */
-export type BasemapId = 'osm' | 'osm-original' | 'world' | 'none';
+export type BasemapId = 'osm-original' | 'osm-dark' | 'world' | 'none';
 /** Fond de la carte : un de ceux qui sont proposés, ou un service choisi par l'utilisateur. */
 export type Basemap = BasemapId | { service: Named };
 
@@ -18,33 +18,31 @@ export type Choice = {
   image: string | null;
   /** L'image est un extrait de carte, à cadrer. Sinon, elle tient en entier. */
   cropped?: boolean;
-  /** Teintes adoucies, et assombries en thème sombre. */
-  soft: boolean;
+  /** Teintes assombries par le moteur, quel que soit le thème. */
+  dark?: boolean;
 };
 
 export const basemaps: Choice[] = [
-  {
-    id: 'osm',
-    name: () => 'OpenStreetMap',
-    detail: m.basemap_osm_detail,
-    image: osm,
-    cropped: true,
-    soft: true,
-  },
   {
     id: 'osm-original',
     name: () => 'OpenStreetMap',
     detail: m.basemap_original_detail,
     image: osm,
     cropped: true,
-    soft: false,
+  },
+  {
+    id: 'osm-dark',
+    name: () => 'OpenStreetMap',
+    detail: m.basemap_dark_detail,
+    image: osm,
+    cropped: true,
+    dark: true,
   },
   {
     id: 'world',
     name: m.basemap_world,
     detail: m.basemap_world_detail,
     image: photos,
-    soft: false,
   },
-  { id: 'none', name: m.basemap_none, detail: m.basemap_none_detail, image: null, soft: true },
+  { id: 'none', name: m.basemap_none, detail: m.basemap_none_detail, image: null },
 ];

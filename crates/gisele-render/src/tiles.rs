@@ -24,21 +24,18 @@ pub enum TileFilter {
     /// Couleurs d'origine.
     #[default]
     None,
-    /// Couleurs atténuées, pour laisser la place aux données.
-    Soft,
-    /// Couleurs atténuées et clarté inversée, pour le thème sombre.
-    SoftDark,
+    /// Clarté inversée et couleurs atténuées.
+    Dark,
 }
 
 impl TileFilter {
-    /// Saturation, facteur et décalage, appliqués aux couleurs sRGB. Ce sont les filtres de
-    /// la planche (`design/source/planche.css`) réunis en un seul calcul. Une saturation
+    /// Saturation, facteur et décalage, appliqués aux couleurs sRGB. Ce sont les filtres sombres
+    /// de la planche (`design/source/planche.css`) réunis en un seul calcul. Une saturation
     /// négative fait tourner les teintes d'un demi-tour : elle compense l'inversion.
     fn values(self) -> [f32; 4] {
         match self {
             Self::None => [1.0, 1.0, 0.0, 0.0],
-            Self::Soft => [0.38, 0.975, 0.04, 0.0],
-            Self::SoftDark => [-0.3, -0.648, 0.789, 0.0],
+            Self::Dark => [-0.3, -0.648, 0.789, 0.0],
         }
     }
 }
