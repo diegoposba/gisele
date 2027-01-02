@@ -15,11 +15,14 @@ use serde::{Deserialize, Serialize};
 use crate::block::{Block, LocalBlock};
 use crate::layer::WorldBounds;
 use crate::projection::{Projection, mercator_to_lon_lat};
-use crate::tile::{TILE_SIZE, TileId, TileShapes};
+use crate::tile::{TILE_SIZE, TileId, TileShapes, Tiling};
 
 pub const MAX_ZOOM: f64 = 20.0;
-/// Niveau le plus détaillé servi par OpenStreetMap.
-pub const MAX_TILE_ZOOM: f64 = 19.0;
+/// Zoom le plus fort pour cadrer la carte sur des données.
+const MAX_FIT: f64 = 19.0;
+/// Écart entre le zoom de la carte et le plus petit que sert un service, au-delà duquel il faudrait
+/// trop d'images.
+const TOO_FAR: f64 = 2.0;
 /// Inclinaison de la vue 3D, en radians (60°). C'est aussi le maximum : l'horizon reste hors de l'écran.
 pub const MAX_PITCH: f64 = PI / 3.0;
 /// Distance de l'observateur en 3D, en hauteurs d'écran.
@@ -519,7 +522,7 @@ impl Camera {
         let most = if size == [0.0; 2] {
             MAX_FIT_ZOOM
         } else {
-            MAX_TILE_ZOOM
+            MAX_FIT
         };
         // Pixels par unité ; infini pour un point seul, d'où la limite de zoom.
         let scale = ((right - left).max(1.0) / width).min((bottom - top).max(1.0) / height);
@@ -569,11 +572,16 @@ impl Camera {
 
     /// Tuiles qui couvrent l'écran, les plus proches du centre en premier.
     /// En vue inclinée, elles sont moins détaillées au loin.
-    pub fn visible_tiles(&self, view: Viewport, shapes: &mut TileShapes) -> Vec<VisibleTile> {
+    pub fn visible_tiles(
+        &self,
+        view: Viewport,
+        tiling: &Tiling,
+        shapes: &mut TileShapes,
+    ) -> Vec<VisibleTile> {
         let size = self.world_size();
         let seen = self.ground_view(view);
-        // Sur un écran à forte densité, on prend des tuiles plus détaillées.
-        let detail = self.zoom + view.scale.log2();
+        let detail = self.zoom + tiling.shift(view.scale);
+        let [least, most] = tiling.zooms.map(f64::from);
         // Loin de la France, le Lambert 93 agrandit les tuiles : il en faut de plus détaillées.
         // On compte en niveaux entiers, pour ne pas en mélanger deux autour du centre de la vue.
         let stretch = self.projection.stretch(self.center).log2();
@@ -599,7 +607,10 @@ impl Camera {
             let distance = seen.distance(min, max);
             let wanted =
                 (detail - distance.log2()).round() + (shape.stretch.log2() - stretch).round();
-            let wanted = wanted.clamp(0.0, MAX_TILE_ZOOM);
+            if wanted < least - TOO_FAR {
+                continue;
+            }
+            let wanted = wanted.max(least).min(most);
             if f64::from(id.z) < wanted {
                 stack.extend(id.children().map(|child| (copy, child)));
             } else {
@@ -844,7 +855,33 @@ mod tests {
     }
 
     fn tiles(camera: &Camera, view: Viewport) -> Vec<VisibleTile> {
-        camera.visible_tiles(view, &mut TileShapes::default())
+        camera.visible_tiles(view, &Tiling::default(), &mut TileShapes::default())
+    }
+
+    #[test]
+    fn a_service_is_asked_only_for_what_it_has() {
+        let mut camera = Camera {
+            zoom: 10.0,
+            ..Camera::default()
+        };
+        let mut zooms = |zoom: f64, tiling: Tiling| {
+            camera.zoom = zoom;
+            let tiles = camera.visible_tiles(VIEW, &tiling, &mut TileShapes::default());
+            let mut zooms: Vec<u8> = tiles.iter().map(|tile| tile.id.z).collect();
+            zooms.dedup();
+            zooms
+        };
+        let own = Tiling {
+            zooms: [6, 12],
+            ..Tiling::default()
+        };
+        assert_eq!(zooms(10.0, own), [10]);
+        assert_eq!(zooms(18.0, own), [12]);
+        // Un peu trop loin, il reste ses images les plus grossières ; beaucoup trop, plus rien.
+        assert_eq!(zooms(4.0, own), [6]);
+        assert!(zooms(3.0, own).is_empty());
+        // Des images deux fois plus grandes : un niveau de moins.
+        assert_eq!(zooms(10.0, Tiling { side: 512, ..own }), [9]);
     }
 
     /// Nombre de tuiles sous un point de l'écran.
@@ -1186,7 +1223,7 @@ mod tests {
             max: point.min.map(|x| x + 2e-7),
         };
         camera.fit(VIEW, small, area);
-        assert_eq!(camera.zoom, MAX_TILE_ZOOM);
+        assert_eq!(camera.zoom, MAX_FIT);
     }
 
     const PROJECTIONS: [Projection; 3] = [

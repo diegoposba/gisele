@@ -41,6 +41,36 @@ impl TileId {
     }
 }
 
+/// Découpage des images d'un service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tiling {
+    /// Zooms servis, bornes comprises.
+    pub zooms: [u8; 2],
+    /// Côté des images, en pixels.
+    pub side: u32,
+    /// Images faites pour les écrans à forte densité : agrandies, leurs textes seraient trop gros.
+    pub dense: bool,
+}
+
+impl Default for Tiling {
+    fn default() -> Self {
+        Self {
+            zooms: [0, 19],
+            side: TILE_SIZE as u32,
+            dense: false,
+        }
+    }
+}
+
+impl Tiling {
+    /// Niveaux à ajouter au zoom de la carte pour qu'un pixel d'image vaille un pixel de l'écran.
+    /// `scale` : pixels de l'écran par pixel logique.
+    pub fn shift(&self, scale: f64) -> f64 {
+        let shift = scale.log2() - (f64::from(self.side.max(1)) / TILE_SIZE).log2();
+        if self.dense { shift.max(0.0) } else { shift }
+    }
+}
+
 /// Forme d'une tuile sur la carte. Les tuiles sont faites pour le Web Mercator : dans une autre
 /// projection, elles sont découpées en facettes, chacune replacée au bon endroit.
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +164,19 @@ mod tests {
         let tile = TileId::new(5, 16, 11);
         assert!(tile.children().iter().all(|c| c.parent() == Some(tile)));
         assert_eq!(TileId::new(0, 0, 0).parent(), None);
+    }
+
+    #[test]
+    fn larger_images_are_taken_less_detailed() {
+        let plain = Tiling::default();
+        assert_eq!((plain.shift(1.0), plain.shift(2.0)), (0.0, 1.0));
+        let large = Tiling { side: 512, ..plain };
+        assert_eq!((large.shift(1.0), large.shift(2.0)), (-1.0, 0.0));
+        let dense = Tiling {
+            dense: true,
+            ..large
+        };
+        assert_eq!((dense.shift(1.0), dense.shift(2.0)), (0.0, 0.0));
     }
 
     #[test]

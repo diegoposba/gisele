@@ -15,13 +15,15 @@ use gisele_core::labels::{Anchors, Choice, Face, LabelStyle, Side};
 use gisele_core::layer::VectorData;
 use gisele_core::projection::{Projection, lon_lat_to_mercator, mercator_to_lon_lat};
 use gisele_core::style::{LayerStyle, srgb_to_linear};
-use gisele_core::tile::{TileId, TileImage, TileShapes};
+use gisele_core::tile::{TileId, TileImage, TileShapes, Tiling};
 use gisele_render::{
-    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnLayer, FAMILY, Heat, LayerLabels, LayerMesh,
-    MARKED, Namer, Renderer, Request, Scene, Shapes, Sizes, Span, Symbols, TileFilter, Tint,
-    Wording, render_to_image,
+    BACKGROUND, Chosen, Classes, DARK_BACKGROUND, DrawnImages, DrawnLayer, FAMILY, Heat,
+    LayerLabels, LayerMesh, MARKED, Namer, Renderer, Request, Scene, Shapes, Sizes, Span, Symbols,
+    TileFilter, Tiles, Tint, Wording, render_to_image,
 };
 
+/// Numéro du fond de carte.
+const BASE: u32 = 0;
 const NW: [u8; 3] = [200, 40, 40];
 const NE: [u8; 3] = [40, 160, 60];
 const SW: [u8; 3] = [50, 70, 190];
@@ -47,7 +49,7 @@ impl Gpu {
         };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-        let renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
         Some(Self {
             device,
             queue,
@@ -60,7 +62,11 @@ impl Gpu {
     }
 
     /// Ajoute une tuile dont chaque quart a sa couleur.
-    fn add(&mut self, id: TileId, [nw, ne, sw, se]: [[u8; 3]; 4]) {
+    fn add(&mut self, id: TileId, colors: [[u8; 3]; 4]) {
+        self.add_from(BASE, id, colors);
+    }
+
+    fn add_from(&mut self, source: u32, id: TileId, [nw, ne, sw, se]: [[u8; 3]; 4]) {
         let mut rgba = Vec::new();
         for y in 0..16 {
             for x in 0..16 {
@@ -79,7 +85,7 @@ impl Gpu {
             rgba,
         };
         self.renderer
-            .add_tile(&self.device, &self.queue, id, &image);
+            .add_tile(&self.device, &self.queue, source, id, &image);
     }
 
     fn add_layer(&mut self, data: &VectorData, color: [u8; 3]) {
@@ -124,6 +130,17 @@ impl Gpu {
         tiles: &[VisibleTile],
         blocks: &[LocalBlock],
     ) -> Image {
+        self.draw_with(camera, pixels, [width, height], (tiles, blocks), &[])
+    }
+
+    fn draw_with(
+        &mut self,
+        camera: &Camera,
+        pixels: (u32, u32),
+        [width, height]: [f64; 2],
+        (tiles, blocks): (&[VisibleTile], &[LocalBlock]),
+        images: &[DrawnImages],
+    ) -> Image {
         let view = Viewport {
             width,
             height,
@@ -133,9 +150,13 @@ impl Gpu {
             matrix: camera.matrix(view),
             background: self.background,
             filter: self.filter,
-            tiles,
+            base: Tiles {
+                source: BASE,
+                visible: tiles,
+            },
             ground: &camera.ground_view(view),
             layers: &self.layers,
+            images,
             chosen: self.chosen,
             blocks,
         };
@@ -273,7 +294,7 @@ fn tilted_ground_has_no_gap_between_detail_levels() {
             pitch,
             ..Camera::default()
         };
-        let tiles = camera.visible_tiles(view, &mut TileShapes::default());
+        let tiles = camera.visible_tiles(view, &Tiling::default(), &mut TileShapes::default());
         for id in unique_ids(&tiles) {
             gpu.add(id, [NW; 4]);
         }
@@ -1285,7 +1306,7 @@ fn check_tile_and_layer(gpu: &mut Gpu, id: TileId, projection: Projection) {
         height: 64,
         rgba: rgba.collect(),
     };
-    gpu.renderer.add_tile(&gpu.device, &gpu.queue, id, &image);
+    (gpu.renderer).add_tile(&gpu.device, &gpu.queue, BASE, id, &image);
 
     // Un endroit de la tuile, donné entre 0 et 1 depuis son coin nord-ouest.
     let n = f64::from(id.z).exp2();
@@ -1312,7 +1333,7 @@ fn check_tile_and_layer(gpu: &mut Gpu, id: TileId, projection: Projection) {
         ..Camera::default()
     };
     camera.switch(view, projection);
-    let tiles = camera.visible_tiles(view, &mut TileShapes::default());
+    let tiles = camera.visible_tiles(view, &Tiling::default(), &mut TileShapes::default());
     assert!(tiles.iter().any(|t| t.id == id), "{projection:?} : tuile");
     let screen = gpu.draw_from(&camera, SIZE, LOGICAL, &tiles, &[]);
     let at = |u: f64, v: f64| {
@@ -1677,4 +1698,65 @@ fn a_name_lies_along_its_line() {
         length.abs_diff(down) <= 1 && tall.abs_diff(across) <= 1,
         "{turned:?}"
     );
+}
+
+/// Une image en ligne a sa place parmi les couches, et son opacité.
+#[test]
+fn images_lie_between_the_layers() {
+    let Some(mut gpu) = Gpu::new() else { return };
+    const BLUE: [u8; 3] = [30, 60, 200];
+    let (green, white) = ([40, 160, 90], [255; 3]);
+    // Une large couche rouge, puis une petite couche bleue au milieu.
+    let square = |half: f64| VectorData {
+        polygons: vec![vec![ring(-half, -half, half, half)]],
+        ..VectorData::default()
+    };
+    gpu.add_layer(&square(60.0), RED);
+    gpu.add_layer(&square(10.0), BLUE);
+    for layer in &mut gpu.layers {
+        (layer.style.fill_opacity, layer.style.outline_width) = (100, 0.0);
+    }
+    let camera = above(0.0, 0.0, 1.0);
+    let id = TileId::new(0, 0, 0);
+    // Le fond et l'autre service ont chacun leur image pour la même tuile.
+    gpu.add_from(BASE, id, [white; 4]);
+    gpu.add_from(7, id, [green; 4]);
+    gpu.filter = TileFilter::Soft;
+    let view = Viewport {
+        width: LOGICAL[0],
+        height: LOGICAL[1],
+        scale: 1.0,
+    };
+    let tiling = Tiling {
+        zooms: [0, 0],
+        ..Tiling::default()
+    };
+    let tiles = camera.visible_tiles(view, &tiling, &mut TileShapes::default());
+    let mut colors = |above: usize, opacity: u8| {
+        let images = DrawnImages {
+            tiles: Tiles {
+                source: 7,
+                visible: &tiles,
+            },
+            above,
+            opacity,
+        };
+        let image = gpu.draw_with(&camera, SIZE, LOGICAL, (&tiles, &[]), &[images]);
+        // Au milieu, sur la couche bleue ; à côté, sur la rouge.
+        [image.at(240, 160), image.at(290, 160)]
+    };
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+    for (above, expected) in [(0, [BLUE, RED]), (1, [BLUE, green]), (2, [green, green])] {
+        let found = colors(above, 100);
+        let same = found.iter().zip(expected).all(|(a, b)| near(*a, b));
+        assert!(same, "au-dessus de {above} : {found:?}");
+    }
+    // À moitié transparente, elle laisse voir la couche rouge, et pas la bleue, qui est dessus.
+    let [blue, mixed] = colors(1, 50);
+    assert!(near(blue, BLUE), "{blue:?}");
+    assert!(mixed[0] > 120 && mixed[1] > 80, "{mixed:?}");
+    // Invisible, elle ne change rien.
+    assert!(near(colors(1, 0)[1], RED));
+    gpu.renderer.forget_tiles(7);
+    assert!(!gpu.renderer.has_tile(7, id) && gpu.renderer.has_tile(BASE, id));
 }

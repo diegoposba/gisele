@@ -8,8 +8,8 @@ use gisele_core::tile::{TileId, TileImage};
 
 use crate::{DEPTH_FORMAT, instance_buffer, view_group};
 
-/// Tuiles gardées en mémoire graphique : environ 100 Mo.
-const MAX_TILES: usize = 400;
+/// Place des images gardées en mémoire graphique, en octets.
+const MAX_BYTES: u64 = 128 * 1024 * 1024;
 /// Quatre coins au sol puis rectangle dans la texture, douze nombres de 4 octets.
 const INSTANCE_SIZE: u64 = 48;
 /// Débord des tuiles, en pixels, quand plusieurs niveaux de détail se côtoient. Là où une grande
@@ -43,9 +43,27 @@ impl TileFilter {
     }
 }
 
+/// Images d'un service à dessiner.
+#[derive(Debug, Clone, Copy)]
+pub struct Tiles<'a> {
+    /// Numéro du service. Deux services ont des images différentes pour une même tuile.
+    pub source: u32,
+    pub visible: &'a [VisibleTile],
+}
+
+/// Service, et tuile.
+type Key = (u32, TileId);
+
 struct TileTexture {
     bind_group: wgpu::BindGroup,
+    bytes: u64,
     last_used: u64,
+}
+
+/// Images d'un service, prêtes à dessiner.
+struct Sheet {
+    /// Image à appliquer, et facettes à dessiner avec elle.
+    draws: Vec<(Key, Range<u32>)>,
 }
 
 /// Morceau de tuile à dessiner, avec la partie de l'image qui le remplit.
@@ -62,18 +80,19 @@ pub struct TileLayer {
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     view_group: wgpu::BindGroup,
+    /// Teintes du fond de carte, puis couleurs d'origine.
     filter: wgpu::Buffer,
-    filter_group: wgpu::BindGroup,
+    filters: [wgpu::BindGroup; 2],
     instances: wgpu::Buffer,
-    textures: HashMap<TileId, TileTexture>,
-    /// Image à appliquer, et facettes à dessiner avec elle.
-    draws: Vec<(TileId, Range<u32>)>,
+    textures: HashMap<Key, TileTexture>,
+    sheets: Vec<Sheet>,
     frame: u64,
 }
 
 impl TileLayer {
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
         view: &wgpu::Buffer,
     ) -> Self {
@@ -129,44 +148,48 @@ impl TileLayer {
             anisotropy_clamp: 16,
             ..Default::default()
         });
-        let filter = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("teintes"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let [filter, plain] = [0, 1].map(|_| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("teintes"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         });
-        let filter_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("teintes"),
-            layout: &pipeline.get_bind_group_layout(2),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: filter.as_entire_binding(),
-            }],
+        queue.write_buffer(&plain, 0, &bytes(TileFilter::None.values()));
+        let filters = [&filter, &plain].map(|buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("teintes"),
+                layout: &pipeline.get_bind_group_layout(2),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            })
         });
         Self {
             view_group: view_group(device, &pipeline, view),
             filter,
-            filter_group,
+            filters,
             pipeline,
             sampler,
             instances: instance_buffer(device, 128 * INSTANCE_SIZE),
             textures: HashMap::new(),
-            draws: Vec::new(),
+            sheets: Vec::new(),
             frame: 0,
         }
     }
 
-    pub fn contains(&self, id: TileId) -> bool {
-        self.textures.contains_key(&id)
+    pub fn contains(&self, source: u32, id: TileId) -> bool {
+        self.textures.contains_key(&(source, id))
     }
 
-    pub fn add(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        id: TileId,
-        image: &TileImage,
-    ) {
+    /// Oublie les images d'un service.
+    pub fn forget(&mut self, source: u32) {
+        self.textures.retain(|(own, _), _| *own != source);
+    }
+
+    pub fn add(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, key: Key, image: &TileImage) {
         let size = wgpu::Extent3d {
             width: image.width,
             height: image.height,
@@ -210,37 +233,44 @@ impl TileLayer {
             ],
         });
         self.textures.insert(
-            id,
+            key,
             TileTexture {
                 bind_group,
+                bytes: image.rgba.len() as u64,
                 last_used: self.frame,
             },
         );
     }
 
-    /// Choisit ce qui sera dessiné et l'envoie à la carte graphique.
-    pub fn prepare(
+    /// Choisit ce qui sera dessiné et l'envoie à la carte graphique. Le premier service est le fond
+    /// de carte : lui seul prend les teintes de `filter`.
+    pub fn prepare<'a>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        visible: &[VisibleTile],
+        services: impl Iterator<Item = Tiles<'a>>,
         filter: TileFilter,
     ) {
         queue.write_buffer(&self.filter, 0, &bytes(filter.values()));
         self.frame += 1;
-        let pieces = choose_pieces(visible, |id| self.textures.contains_key(&id));
-        let mixed = visible.iter().any(|t| t.id.z != visible[0].id.z);
-        let overlap = if mixed { OVERLAP } else { 0.0 };
         let mut data: Vec<u8> = Vec::new();
-        self.draws.clear();
-        for piece in &pieces {
-            let first = data.len() as u64 / INSTANCE_SIZE;
-            add_facets(&mut data, &visible[piece.tile], piece, overlap);
-            let end = data.len() as u64 / INSTANCE_SIZE;
-            self.draws.push((piece.texture, first as u32..end as u32));
-            if let Some(texture) = self.textures.get_mut(&piece.texture) {
-                texture.last_used = self.frame;
+        self.sheets.clear();
+        for Tiles { source, visible } in services {
+            let pieces = choose_pieces(visible, |id| self.textures.contains_key(&(source, id)));
+            let mixed = visible.iter().any(|t| t.id.z != visible[0].id.z);
+            let overlap = if mixed { OVERLAP } else { 0.0 };
+            let mut draws = Vec::with_capacity(pieces.len());
+            for piece in &pieces {
+                let first = data.len() as u64 / INSTANCE_SIZE;
+                add_facets(&mut data, &visible[piece.tile], piece, overlap);
+                let end = data.len() as u64 / INSTANCE_SIZE;
+                let key = (source, piece.texture);
+                draws.push((key, first as u32..end as u32));
+                if let Some(texture) = self.textures.get_mut(&key) {
+                    texture.last_used = self.frame;
+                }
             }
+            self.sheets.push(Sheet { draws });
         }
         self.evict();
 
@@ -251,35 +281,43 @@ impl TileLayer {
         queue.write_buffer(&self.instances, 0, &data);
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass) {
-        if self.draws.is_empty() {
+    /// Dessine un des services préparés, d'après son rang.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass, rank: usize) {
+        let Some(sheet) = self
+            .sheets
+            .get(rank)
+            .filter(|sheet| !sheet.draws.is_empty())
+        else {
             return;
-        }
+        };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.view_group, &[]);
-        pass.set_bind_group(2, &self.filter_group, &[]);
+        pass.set_bind_group(2, &self.filters[rank.min(1)], &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        for (texture, facets) in &self.draws {
+        for (texture, facets) in &sheet.draws {
             pass.set_bind_group(1, &self.textures[texture].bind_group, &[]);
             pass.draw(0..4, facets.clone());
         }
     }
 
-    /// Libère les tuiles inutilisées depuis le plus longtemps, jamais celles de l'image en cours.
+    /// Libère les images inutilisées depuis le plus longtemps, jamais celles de l'image en cours.
     fn evict(&mut self) {
-        let excess = self.textures.len().saturating_sub(MAX_TILES);
-        if excess == 0 {
+        let mut total: u64 = self.textures.values().map(|texture| texture.bytes).sum();
+        if total <= MAX_BYTES {
             return;
         }
-        let mut unused: Vec<(u64, TileId)> = self
-            .textures
-            .iter()
-            .filter(|(_, t)| t.last_used < self.frame)
-            .map(|(id, t)| (t.last_used, *id))
-            .collect();
+        let unused = self.textures.iter();
+        let unused = unused.filter(|(_, texture)| texture.last_used < self.frame);
+        let mut unused: Vec<(u64, Key)> = unused.map(|(key, t)| (t.last_used, *key)).collect();
         unused.sort_unstable();
-        for (_, id) in unused.into_iter().take(excess) {
-            self.textures.remove(&id);
+        for (_, key) in unused {
+            if total <= MAX_BYTES {
+                break;
+            }
+            total -= self
+                .textures
+                .remove(&key)
+                .map_or(0, |texture| texture.bytes);
         }
     }
 }
