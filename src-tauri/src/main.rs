@@ -10,6 +10,7 @@ mod groups;
 mod h3;
 mod heat;
 mod history;
+mod imagery;
 mod joins;
 mod labels;
 mod layers;
@@ -19,6 +20,7 @@ mod measure;
 mod points;
 mod project;
 mod selection;
+mod services;
 mod session;
 mod size;
 mod table;
@@ -35,26 +37,27 @@ use gisele_core::crs::Crs;
 use gisele_core::hexagons::Statistic;
 use gisele_core::projection::Projection;
 use gisele_core::style::LayerStyle;
-use gisele_io::{Column, ColumnSummary, CsvSettings, Field, Points, Rule};
+use gisele_io::{Column, ColumnSummary, CsvSettings, Field, HttpFetcher, Points, Rule};
 use h3::{Cell, Grid};
 use heat::{Spreading, Weight};
 use joins::{Fields, Junction, Trial};
 use labels::{Font, Labels, Words};
 use layers::{CrsHints, CrsInfo, LayerList, Layers};
 use legend::{Entry, Look};
-use map_view::{Basemap, Gesture, MapView, Message, RenderStats};
+use map_view::{Basemap, Gesture, MapView, Message, RenderStats, USER_AGENT};
 use measure::{Memory, Recorder, Summary};
 use selection::Picked;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use services::{Connection, Draft, Known, Named, Services, Spot, SystemVault};
 use session::{ProjectInfo, SavePrompt, Session};
 use size::{Ground, Scale};
 use table::{Rows, Seen, Sort, Survey};
+use tauri::ipc::Response;
 use tauri::menu::{Menu, MenuItemBuilder, MenuItemKind};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, Theme, WebviewWindow, WindowEvent, Wry};
 
 /// « Quitter » du menu macOS.
 const QUIT: &str = "quit";
-const OSM_COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 
 #[tauri::command]
 fn app_info() -> AppInfo {
@@ -87,6 +90,123 @@ fn reset_view(view: tauri::State<'_, MapView>) {
 #[tauri::command]
 fn show_basemap(basemap: Basemap, app: AppHandle, layers: tauri::State<'_, Layers>) {
     layers.show_basemap(&app, basemap);
+}
+
+/// Service dont l'interface parle.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Which {
+    /// Photos aériennes du monde.
+    World,
+    Connection(u32),
+    /// Celui d'une couche d'images.
+    Layer(u32),
+}
+
+impl Which {
+    fn find(&self, app: &AppHandle) -> Result<Named, &'static str> {
+        let found = match self {
+            Self::World => Some(services::world()),
+            Self::Connection(id) => app.state::<Services>().get(*id),
+            Self::Layer(id) => app.state::<Layers>().layer(*id).and_then(|layer| {
+                Some(Named {
+                    name: layer.name,
+                    service: layer.images?.service,
+                })
+            }),
+        };
+        found.ok_or("service_gone")
+    }
+}
+
+/// Centre de la carte, où demander les aperçus.
+fn spot(app: &AppHandle) -> Spot {
+    let camera = app.state::<MapView>().camera().map(|(camera, _)| camera);
+    let camera = camera.unwrap_or_default();
+    Spot {
+        place: camera.projection.lon_lat(camera.center).unwrap_or_default(),
+        zoom: camera.zoom,
+    }
+}
+
+#[tauri::command]
+fn connections(services: tauri::State<'_, Services>) -> Vec<Connection> {
+    services.list()
+}
+
+/// Retire les clés d'une adresse que l'utilisateur écrit, pour que la page ne les montre plus.
+#[tauri::command]
+fn hide_keys(address: &str) -> (String, Vec<Option<String>>) {
+    gisele_io::address::split(address)
+}
+
+/// Enregistre une connexion. `test` : seulement si elle répond. Le réseau et le coffre du système
+/// peuvent faire attendre.
+#[tauri::command(async)]
+fn save_connection(draft: Draft, test: bool, app: AppHandle) -> Result<Connection, &'static str> {
+    let at = test.then(|| spot(&app));
+    let saved = app.state::<Services>().save(&draft, at)?;
+    app.state::<Layers>().reopen(&app);
+    Ok(saved)
+}
+
+#[tauri::command(async)]
+fn remove_connection(id: u32, app: AppHandle) {
+    app.state::<Services>().remove(id);
+    app.state::<Layers>().reopen(&app);
+}
+
+/// Ajoute les connexions d'un fichier de QGIS, que l'utilisateur choisit. Renvoie leur nombre, ou
+/// `None` s'il renonce.
+#[tauri::command(async)]
+fn import_connections(
+    title: String,
+    filter: String,
+    window: WebviewWindow,
+) -> Result<Option<usize>, &'static str> {
+    let chosen = rfd::FileDialog::new()
+        .set_parent(&window)
+        .set_title(title)
+        .add_filter(filter, &["xml"])
+        .pick_file();
+    let Some(path) = chosen else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(path).map_err(|_| "service_file")?;
+    let app = window.app_handle();
+    let count = app.state::<Services>().import(&text)?;
+    app.state::<Layers>().reopen(app);
+    Ok(Some(count))
+}
+
+/// Une image d'un service, autour du centre de la carte.
+#[tauri::command(async)]
+fn service_preview(which: Which, app: AppHandle) -> Result<Response, &'static str> {
+    let services = app.state::<Services>();
+    let Known::Open(online) = services.learn(&which.find(&app)?.service) else {
+        return Err("service_key");
+    };
+    let image = services.preview(&online, spot(&app))?;
+    Ok(Response::new(image))
+}
+
+/// Ajoute les images d'un service à la carte.
+#[tauri::command]
+fn add_images(which: Which, app: AppHandle) -> Result<(), &'static str> {
+    let own = which.find(&app)?;
+    app.state::<Layers>().add_images(&app, own);
+    Ok(())
+}
+
+/// Fait d'un service le fond de carte.
+#[tauri::command]
+fn show_service(which: Which, app: AppHandle) -> Result<(), &'static str> {
+    let basemap = match which {
+        Which::World => Basemap::World,
+        _ => Basemap::Service(which.find(&app)?),
+    };
+    app.state::<Layers>().show_basemap(&app, basemap);
+    Ok(())
 }
 
 /// Accorde la carte au thème affiché par la page.
@@ -856,11 +976,23 @@ fn set_theme(theme: Theme, window: WebviewWindow) -> Result<(), &'static str> {
     window.set_theme(Some(theme)).map_err(|_| "set_theme")
 }
 
-/// Ouvre la page de licence d'OpenStreetMap dans le navigateur. L'adresse est fixée ici :
-/// la page web ne peut pas en faire ouvrir une autre.
+/// Source des images fournies d'office.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Credit {
+    Osm,
+    VersaTiles,
+}
+
+/// Ouvre la page de licence d'une source dans le navigateur. Les adresses sont fixées ici : la page
+/// web ne peut pas en faire ouvrir une autre.
 #[tauri::command]
-fn open_osm_copyright() -> Result<(), &'static str> {
-    tauri_plugin_opener::open_url(OSM_COPYRIGHT, None::<&str>).map_err(|_| "open_link")
+fn open_credit(source: Credit) -> Result<(), &'static str> {
+    let page = match source {
+        Credit::Osm => "https://www.openstreetmap.org/copyright",
+        Credit::VersaTiles => "https://versatiles.org/sources/",
+    };
+    tauri_plugin_opener::open_url(page, None::<&str>).map_err(|_| "open_link")
 }
 
 /// Menu habituel de Tauri, sauf « Quitter » : il arrêterait Gisèle sans parler du projet modifié.
@@ -896,9 +1028,13 @@ fn main() {
             let window = app
                 .get_webview_window("main")
                 .expect("fenêtre principale absente");
-            let cache = app.path().app_cache_dir()?.join("tuiles").join("osm");
+            let cache = app.path().app_cache_dir()?.join("tuiles");
+            let fetcher = HttpFetcher::new(USER_AGENT).ok();
+            let connections = app.path().app_data_dir()?.join("connexions.json");
+            let vault = Box::new(SystemVault::new());
+            app.manage(Services::new(connections, vault, fetcher.clone()));
             app.manage(Layers::default());
-            let view = map_view::start(app.handle().clone(), window, cache);
+            let view = map_view::start(app.handle().clone(), window, cache, fetcher);
             let recents = app.path().app_data_dir()?.join("projets-recents.json");
             app.manage(Session::new(recents));
             app.manage(view);
@@ -939,6 +1075,14 @@ fn main() {
             map_cursor,
             reset_view,
             show_basemap,
+            connections,
+            hide_keys,
+            save_connection,
+            remove_connection,
+            import_connections,
+            service_preview,
+            add_images,
+            show_service,
             undo,
             redo,
             refresh_layers,
@@ -1028,7 +1172,7 @@ fn main() {
             measure_start,
             measure_stop,
             set_theme,
-            open_osm_copyright
+            open_credit
         ])
         .run(tauri::generate_context!())
         .expect("échec du démarrage de Gisèle");

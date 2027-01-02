@@ -25,14 +25,17 @@ use crate::labels::Labels;
 use crate::layers::{LayerInfo, LayerList, LayerState, Source};
 use crate::legend::Look;
 use crate::map_view::Basemap;
+use crate::services::{Named, Service};
 use crate::size::Size;
 
 pub const EXTENSION: &str = "gisele";
 /// Version du format. Elle n'augmente que si un Gisèle plus ancien se tromperait en lisant le
 /// fichier. Une rubrique ajoutée doit rester facultative (`#[serde(default)]`), pour que les
 /// projets déjà enregistrés s'ouvrent toujours.
-const VERSION: u32 = 2;
-/// Suffit à un projet sans tableau.
+const VERSION: u32 = 3;
+/// Suffit à un projet sans service en ligne.
+const WITHOUT_SERVICE: u32 = 2;
+/// Suffit s'il n'a pas de tableau non plus.
 const WITHOUT_TABLE: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,7 +68,11 @@ struct SavedGroup {
 #[serde(rename_all = "camelCase")]
 struct SavedLayer {
     name: String,
+    /// Vide pour les images d'un service.
+    #[serde(default, skip_serializing_if = "SavedPath::is_empty")]
     file: SavedPath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    images: Option<Service>,
     /// Nom de la couche dans son fichier. Voir [`Source::table`].
     table: Option<String>,
     crs: u16,
@@ -115,7 +122,7 @@ struct SavedJoin {
 
 /// Emplacement d'un fichier. Le premier suit un projet déplacé avec ses données, le second un
 /// projet déplacé seul.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct SavedPath {
     /// Depuis le dossier du projet, avec des barres `/`. `None` : il est sur un autre disque.
     relative: Option<String>,
@@ -123,6 +130,10 @@ struct SavedPath {
 }
 
 impl SavedPath {
+    fn is_empty(&self) -> bool {
+        self.absolute.is_empty()
+    }
+
     fn new(path: &Path, folder: Option<&Path>) -> Self {
         Self {
             relative: folder.and_then(|folder| relative(folder, path)),
@@ -179,6 +190,7 @@ impl Project {
         let layers = list.layers.iter().map(|layer| SavedLayer {
             name: layer.name.clone(),
             file: SavedPath::new(&layer.source.path, folder),
+            images: layer.images.as_ref().map(|own| own.service.clone()),
             table: layer.source.table.clone(),
             crs: layer.crs,
             kind: layer.kind,
@@ -212,16 +224,18 @@ impl Project {
             visible: group.visible,
             open: group.open,
         });
+        let mut known = list.layers.iter();
+        let online = known.clone().any(|layer| layer.images.is_some())
+            || matches!(list.basemap, Some(Basemap::World | Basemap::Service(_)));
+        let tables = known.any(|layer| layer.kind.is_none() || !layer.source.csv.is_empty());
         Self {
-            version: if (list.layers.iter())
-                .any(|layer| layer.kind.is_none() || !layer.source.csv.is_empty())
-            {
-                VERSION
-            } else {
-                WITHOUT_TABLE
+            version: match (online, tables) {
+                (true, _) => VERSION,
+                (false, true) => WITHOUT_SERVICE,
+                (false, false) => WITHOUT_TABLE,
             },
             map: MapSettings {
-                basemap: list.basemap,
+                basemap: list.basemap.clone(),
                 crs: list.wanted.code(),
                 view,
             },
@@ -276,6 +290,18 @@ impl Project {
                 group = None;
             }
             above = group;
+            if let Some(service) = layer.images {
+                let name = layer.name;
+                let own = LayerInfo::of_images(new_id(), Named { name, service });
+                list.layers.push(LayerInfo {
+                    visible: layer.visible,
+                    opacity: layer.opacity.min(100),
+                    group,
+                    open: !layer.folded,
+                    ..own
+                });
+                continue;
+            }
             let path = layer.file.find(folder);
             list.layers.push(LayerInfo {
                 id: new_id(),
@@ -292,6 +318,7 @@ impl Project {
                 },
                 style: layer.style.settled(),
                 kind: layer.kind,
+                images: None,
                 features: 0,
                 visible: layer.visible,
                 opacity: layer.opacity.min(100),
@@ -586,7 +613,7 @@ mod tests {
         before.layers[1].kind = None;
         before.layers[1].source.csv = settings.clone();
         let saved = Project::new(&before, None, None);
-        assert_eq!(saved.version, VERSION);
+        assert_eq!(saved.version, WITHOUT_SERVICE);
         let text = serde_json::to_string(&saved).unwrap();
         assert_eq!(
             text.matches(r#""csv":{"kinds":{"code":"text"}}"#).count(),
@@ -604,12 +631,59 @@ mod tests {
             y: "lat".into(),
         });
         let saved = Project::new(&before, None, None);
-        assert_eq!(saved.version, VERSION);
+        assert_eq!(saved.version, WITHOUT_SERVICE);
         let text = serde_json::to_string(&saved).unwrap();
         assert!(text.contains(r#""points":{"x":"lon","y":"lat"}"#));
         let after = open(Project::parse(&text).unwrap(), Path::new("."));
         assert_eq!(after.layers[1].source.csv, before.layers[1].source.csv);
         assert_eq!(after.layers[1].kind, Some(GeometryKind::Points));
+    }
+
+    #[test]
+    fn images_are_saved_without_their_key() {
+        let mut before = list(&["communes"]);
+        let service = Service {
+            address: "https://a.org/{z}/{x}/{y}?key={key}".into(),
+            zooms: [2, 18],
+            side: Some(512),
+            dense: false,
+            referer: None,
+            user: Some("moi".into()),
+            credit: None,
+        };
+        let own = Named {
+            name: "Rues".into(),
+            service: service.clone(),
+        };
+        let mut layer = LayerInfo::of_images(7, own.clone());
+        (layer.opacity, layer.visible) = (40, false);
+        before.add_images(layer);
+        before.basemap = Some(Basemap::Service(own.clone()));
+        let saved = Project::new(&before, None, None);
+        assert_eq!(saved.version, VERSION);
+        let text = serde_json::to_string(&saved).unwrap();
+        let expected = r#"{"address":"https://a.org/{z}/{x}/{y}?key={key}","zooms":[2,18],"side":512,"user":"moi"}"#;
+        assert!(text.contains(&format!(r#""images":{expected}"#)), "{text}");
+        assert!(text.contains(r#""basemap":{"service":{"name":"Rues","address""#));
+        assert_eq!(
+            text.matches(r#""file""#).count(),
+            1,
+            "elle n'a pas de fichier"
+        );
+
+        let after = open(Project::parse(&text).unwrap(), Path::new("."));
+        let layer = &after.layers[0];
+        assert_eq!(
+            (&*layer.name, layer.opacity, layer.visible),
+            ("Rues", 40, false)
+        );
+        assert_eq!(layer.images.as_ref().unwrap().service, service);
+        assert!(!layer.is_lost());
+        assert_eq!(after.basemap, before.basemap);
+        // Les photos du monde n'existaient pas non plus dans les versions d'avant.
+        let mut world = list(&[]);
+        world.basemap = Some(Basemap::World);
+        assert_eq!(Project::new(&world, None, None).version, VERSION);
     }
 
     #[test]

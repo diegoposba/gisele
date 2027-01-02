@@ -52,9 +52,23 @@ impl LayerList {
                 paint,
                 visible: layer.visible && !layer.group.is_some_and(hidden),
                 opacity: layer.opacity,
+                images: layer.images.as_ref().and_then(|own| own.online.clone()),
             }
         });
         placed.collect()
+    }
+
+    /// Ajoute une couche d'images sous les couches de données, et par-dessus les autres images : elle
+    /// ne cache rien.
+    pub fn add_images(&mut self, layer: LayerInfo) {
+        let mut layers = self.layers.iter();
+        let rank = layers.position(|layer| layer.images.is_none());
+        let rank = rank.unwrap_or(self.layers.len());
+        // Un groupe ne se coupe pas en deux.
+        let group = self.layers.get(rank).and_then(|layer| layer.group);
+        let inside = |layer: &LayerInfo| group.is_some() && layer.group == group;
+        let rank = self.layers.iter().position(inside).unwrap_or(rank);
+        self.layers.insert(rank, layer);
     }
 
     /// Renomme une couche ou un groupe. Un nom vide est ignoré : l'ancien reste.
@@ -222,6 +236,48 @@ impl LayerList {
 mod tests {
     use super::*;
     use crate::layers::tests::list;
+    use crate::services::Named;
+
+    #[test]
+    fn images_go_under_the_data() {
+        let mut list = grouped();
+        let mut add = |id: u32, name: &str| {
+            let mut own = crate::services::world();
+            own.name = name.into();
+            list.add_images(LayerInfo::of_images(id, own));
+            shape(&list)
+        };
+        assert_eq!(add(20, "x"), "xa(bc)d");
+        // Par-dessus les images déjà là.
+        assert_eq!(add(21, "y"), "xya(bc)d");
+        // Un groupe tout en bas n'est pas coupé.
+        list.remove(0);
+        list.remove(20);
+        list.remove(21);
+        let own = crate::services::world();
+        list.layers.insert(
+            0,
+            LayerInfo::of_images(
+                22,
+                Named {
+                    name: "z".into(),
+                    ..own.clone()
+                },
+            ),
+        );
+        list.join(22, 10);
+        let before = shape(&list);
+        list.add_images(LayerInfo::of_images(
+            23,
+            Named {
+                name: "w".into(),
+                ..own
+            },
+        ));
+        let after = shape(&list);
+        assert_eq!(after.replace('w', ""), before);
+        assert_eq!(after.matches('(').count(), 1, "{after}");
+    }
 
     /// Liste de bas en haut : `a (b c) d`, le groupe portant le numéro 10.
     fn grouped() -> LayerList {
