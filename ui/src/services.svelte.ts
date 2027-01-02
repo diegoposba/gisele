@@ -18,6 +18,9 @@ export type Service = {
   user?: string;
   /** Source à citer sur la carte. */
   credit?: string;
+  /** Style de ses images, et tous ceux du service. */
+  style?: string;
+  styles?: Style[];
   /** Adresse du service dont cette couche fait partie. */
   server?: string;
   /** Ce que couvrent ses images, si le service le dit. */
@@ -30,14 +33,19 @@ export type Connection = Named & { id: number; pinned: boolean; pins: Pin[] };
 /** Couche d'un service, et son nom pour lui. */
 export type Pin = Named & { layer: string };
 
+/** `legend` : adresse de l'image de sa légende, s'il en a une. */
+export type Style = { id: string; title: string | null; legend?: string };
+
 /** Couche proposée par un service. Mêmes champs que `Glimpse`, dans src-tauri/src/services.rs. */
 export type Offer = {
   id: string;
   title: string;
   about: string | null;
+  /** Groupes dont elle fait partie. */
+  group: string | null;
   keywords: string[];
   /** Le premier est celui du service. */
-  styles: { id: string; title: string | null }[];
+  styles: Style[];
   /** Code de ce qui empêche de la montrer. */
   trouble: string | null;
 };
@@ -180,10 +188,11 @@ export async function pinConnection(id: number, pinned: boolean) {
 /** Vrai si cette connexion mène à un service entier, avec ses couches, et non à des images. */
 export const isServer = ({ address }: Service) => !/\{[zq]\}/.test(address);
 
-/** Couches d'un service, par ordre alphabétique. Il peut mettre longtemps à répondre la première
+/** Couches d'un service, par ordre alphabétique s'il ne les a pas groupées. Il peut mettre longtemps à répondre la première
  *  fois ; ensuite, sa liste est gardée. `again` : la lui redemander. */
 export async function readLayers(id: number, again: boolean): Promise<Offer[]> {
   const offers = await invoke<Offer[]>('service_layers', { id, again });
+  if (offers.some(({ group }) => group)) return offers;
   const order = new Intl.Collator(undefined, { numeric: true });
   return offers.sort((a, b) => order.compare(a.title, b.title));
 }
@@ -200,7 +209,7 @@ function placesOf(offer: Offer): string[] {
   let own = places.get(offer);
   if (!own) {
     const title = fold(offer.title);
-    const named = `${title} ${fold(offer.id)} ${fold(offer.keywords.join(' '))}`;
+    const named = `${title} ${fold(offer.id)} ${fold([offer.group, ...offer.keywords].join(' '))}`;
     own = [title, named, `${named} ${fold(offer.about ?? '')}`];
     places.set(offer, own);
   }
@@ -240,21 +249,40 @@ export function showService(which: Which) {
 /** D'après leur adresse. */
 const previews: Record<string, Promise<ImageBitmap> | undefined> = {};
 
-/** Une image du service, autour du centre de la carte. Elle sert ensuite sans être redemandée. */
-export function preview(which: Which, address: string): Promise<ImageBitmap> {
-  let image = previews[address];
+/** Une image que donne Rust. Elle sert ensuite sans être redemandée. */
+function picture(command: string, which: Which, address: string): Promise<ImageBitmap> {
+  const key = `${command} ${address}`;
+  let image = previews[key];
   if (!image) {
-    image = invoke<ArrayBuffer>('service_preview', { which }).then((bytes) =>
+    image = invoke<ArrayBuffer>(command, { which }).then((bytes) =>
       createImageBitmap(new Blob([bytes])),
     );
-    previews[address] = image;
-    image.catch(() => (previews[address] = undefined));
+    previews[key] = image;
+    image.catch(() => (previews[key] = undefined));
   }
   return image;
 }
 
+/** Une image du service, autour du centre de la carte. */
+export const preview = (which: Which, address: string) =>
+  picture('service_preview', which, address);
+
+/** Image de la légende d'une couche. */
+export const legendImage = (which: Which, address: string) =>
+  picture('service_legend', which, address);
+
+/** Adresse de la légende d'une couche, dans son style. */
+export const legendOf = ({ styles, style }: Service) =>
+  styles?.find(({ id }) => id === style)?.legend;
+
+/** Montre une couche d'images dans un autre style de son service. */
+export function setImagesStyle(id: number, style: string) {
+  void invoke('set_images_style', { id, style });
+}
+
 /** Le même service, quel que soit le nom qu'on lui donne. */
-export const isSame = (a: Service, b: Service) => a.address === b.address && a.user === b.user;
+export const isSame = (a: Service, b: Service) =>
+  a.address === b.address && a.user === b.user && a.style === b.style;
 
 /** Nom du serveur, sans ce qui l'entoure. */
 export function hostOf({ address }: Service): string {

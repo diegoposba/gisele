@@ -9,6 +9,8 @@
   import OpacityField from './OpacityField.svelte';
   import { m } from './paraglide/messages.js';
   import ServiceImage from './ServiceImage.svelte';
+  import ServiceLegend from './ServiceLegend.svelte';
+  import { legendOf } from './services.svelte';
 
   type Props = {
     layer: Layer;
@@ -105,6 +107,9 @@
     <div class={['legend', { selected }]}>
       <Legend {layer} {legend} {onstyle} />
     </div>
+  {/if}
+  {#if layer.images && legendOf(layer.images)}
+    <div class={['legend', { selected }]}><ServiceLegend {layer} /></div>
   {/if}
   {@render children()}
 </li>

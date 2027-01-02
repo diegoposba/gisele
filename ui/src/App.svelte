@@ -13,6 +13,7 @@
   import { feature, followAnchor, pickAt, reread, unselect } from './feature.svelte';
   import FeatureCard from './FeatureCard.svelte';
   import { cellFields } from './hexagons';
+  import ImagesPanel from './ImagesPanel.svelte';
   import { shortcutKeys } from './keys';
   import {
     duplicateLayer,
@@ -356,6 +357,7 @@
         ? cellFields(featureLayer, feature.chosen.cell)
         : feature.chosen.fields}
       error={feature.chosen.error}
+      waiting={feature.chosen.waiting}
       rank={feature.chosen.rank}
       count={feature.chosen.hits.length}
       position={feature.position}
@@ -408,7 +410,7 @@
         {#if selected && isTable(selected)}
           <p>{m.style_table()}</p>
         {:else if selected?.images}
-          <p>{m.style_images()}</p>
+          <ImagesPanel layer={selected} />
         {:else if selected}
           {#key selected.id}<StylePanel layer={selected} scale={stats?.scale ?? 0} />{/key}
         {:else}

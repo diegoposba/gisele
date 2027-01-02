@@ -3,6 +3,7 @@
   // rangées visibles sont dans la page.
   import { SvelteMap } from 'svelte/reactivity';
   import Icon from './Icon.svelte';
+  import LegendImage from './LegendImage.svelte';
   import { counted } from './layers';
   import MenuField from './MenuField.svelte';
   import { m } from './paraglide/messages.js';
@@ -47,13 +48,24 @@
   let height = $state(0);
 
   const found = $derived(offers ? searchOffers(offers, query) : []);
+  /** Rangées de la liste : des couches, et le titre de chaque groupe quand on ne cherche rien. */
+  const rows = $derived.by((): (Offer | string)[] => {
+    if (query.trim()) return found;
+    return found.flatMap((offer, k) =>
+      offer.group && offer.group !== found[k - 1]?.group ? [offer.group, offer] : [offer],
+    );
+  });
   const first = $derived(Math.max(0, Math.floor(top / ROW) - SPARE));
-  const shown = $derived(found.slice(first, first + Math.ceil(height / ROW) + 2 * SPARE));
+  const shown = $derived(rows.slice(first, first + Math.ceil(height / ROW) + 2 * SPARE));
   const style = $derived(chosen ? (styles.get(chosen.id) ?? chosen.styles[0]?.id ?? null) : null);
+  const legend = $derived(chosen?.styles.find(({ id }) => id === style)?.legend);
 
   const offerOf = ({ id }: Offer): Which => ({
     offer: { connection: connection.id, layer: id, style: styles.get(id) ?? null },
   });
+  /** Un groupe peut se montrer en entier : son titre est déjà au-dessus. */
+  const nameOf = ({ title, group }: Offer) =>
+    !query.trim() && group?.split(' › ').at(-1) === title ? m.services_whole_group() : title;
   const isPinned = ({ id }: Offer) => connection.pins.some(({ layer }) => layer === id);
 
   async function load(again: boolean) {
@@ -98,7 +110,8 @@
     const now = chosen ? found.indexOf(chosen) : -1;
     const rank = Math.min(Math.max(now + step, 0), found.length - 1);
     chosen = found[rank];
-    const [from, to] = [rank * ROW, (rank + 1) * ROW];
+    const at = rows.indexOf(chosen);
+    const [from, to] = [at * ROW, (at + 1) * ROW];
     if (!list) return;
     if (from < list.scrollTop) list.scrollTop = from;
     else if (to > list.scrollTop + height) list.scrollTop = to - height;
@@ -148,32 +161,37 @@
       bind:clientHeight={height}
       onscroll={() => (top = list!.scrollTop)}
     >
-      <ul style:height="{found.length * ROW}px">
-        {#each shown as offer, k (offer.id)}
-          {const pinned = $derived(isPinned(offer))}
-          {const pin = $derived(pinned ? m.services_unpin() : m.services_pin())}
+      <ul style:height="{rows.length * ROW}px">
+        {#each shown as row, k (typeof row === 'string' ? first + k : row.id)}
           <li style:top="{(first + k) * ROW}px" style:height="{ROW}px">
-            <ServiceRow
-              name={offer.title}
-              detail={offer.id}
-              pressed={offer === chosen}
-              onclick={() => (chosen = offer)}
-              ondblclick={() => which && onadd()}
-            >
-              {#snippet tools()}
-                {#if !offer.trouble}
-                  <button
-                    class={{ pinned }}
-                    aria-label={pin}
-                    title={pin}
-                    onclick={() =>
-                      pinLayer(connection.id, offer.id, styles.get(offer.id) ?? null, !pinned)}
-                  >
-                    <Icon name="epingler" />
-                  </button>
-                {/if}
-              {/snippet}
-            </ServiceRow>
+            {#if typeof row === 'string'}
+              <h3 title={row}>{row}</h3>
+            {:else}
+              {const offer = $derived(row)}
+              {const pinned = $derived(isPinned(offer))}
+              {const pin = $derived(pinned ? m.services_unpin() : m.services_pin())}
+              <ServiceRow
+                name={nameOf(offer)}
+                detail={offer.id}
+                pressed={offer === chosen}
+                onclick={() => (chosen = offer)}
+                ondblclick={() => which && onadd()}
+              >
+                {#snippet tools()}
+                  {#if !offer.trouble}
+                    <button
+                      class={{ pinned }}
+                      aria-label={pin}
+                      title={pin}
+                      onclick={() =>
+                        pinLayer(connection.id, offer.id, styles.get(offer.id) ?? null, !pinned)}
+                    >
+                      <Icon name="epingler" />
+                    </button>
+                  {/if}
+                {/snippet}
+              </ServiceRow>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -215,6 +233,7 @@
       </MenuField>
     {/if}
     {#if chosen.about}<p class="text">{chosen.about}</p>{/if}
+    {#if legend && which}<LegendImage {which} address={legend} />{/if}
   </ServiceAbout>
 {/if}
 
@@ -291,6 +310,19 @@
     right: 0;
     left: 0;
     border-bottom: 1px solid var(--couleur-filet);
+  }
+
+  /* Titre d'un groupe, posé sur sa première couche. */
+  h3 {
+    display: grid;
+    align-content: end;
+    height: 100%;
+    padding: 0 22px 7px;
+    overflow: hidden;
+    color: var(--couleur-texte-2);
+    font: 600 var(--texte-legende) var(--police-texte);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .list > p {

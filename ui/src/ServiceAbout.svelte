@@ -24,8 +24,8 @@
 
 <style>
   .about {
-    display: grid;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
     gap: 6px;
     min-width: 0;
     padding: 16px 22px;
@@ -34,9 +34,18 @@
     scrollbar-width: thin;
   }
 
+  /* C'est la colonne qui défile, et non ce qu'elle contient. */
+  .about > :global(*) {
+    flex: none;
+  }
+
   .about > :global(.frame) {
     height: 220px;
     margin-bottom: 4px;
+  }
+
+  .about > :global(.paper) {
+    max-height: none;
   }
 
   strong {
