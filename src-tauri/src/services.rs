@@ -325,7 +325,15 @@ impl Service {
             Some(user) => Some((user.clone(), secret.password.clone()?)),
             None => None,
         };
-        let style = address::encode(self.style.as_deref().unwrap_or_default());
+        // Un service WMS montre de lui-même son premier style. Mieux vaut ne pas le nommer : GeoServer
+        // refuse celui qu'il annonce pour un groupe de couches.
+        let drawn = self.address.contains(catalog::BOX);
+        let usual = self.styles.first().map(|own| &own.id);
+        let style = self
+            .style
+            .as_ref()
+            .filter(|own| !drawn || Some(*own) != usual);
+        let style = address::encode(style.map_or("", |own| own));
         let address = self.address.replace(catalog::STYLE, &style);
         let info = self
             .info
@@ -1582,7 +1590,7 @@ pub mod tests {
                 url.contains(system) && url.contains("key=SECRET1&"),
                 "{url}"
             );
-            assert!(url.contains("STYLES=a&") && url.contains("WIDTH=512"));
+            assert!(url.contains("STYLES=&") && url.contains("WIDTH=1024"));
         }
         // Le clic et la légende partent avec la clé, et vers l'adresse qui a répondu.
         let camera = Camera {
@@ -1614,6 +1622,7 @@ pub mod tests {
             panic!("fermée")
         };
         assert_ne!(other.source.folder, online.source.folder);
+        assert!(other.source.url.contains("STYLES=b&"));
         assert_eq!(services.legend(&offered.service), Err("service_nothing"));
     }
 
@@ -1702,6 +1711,63 @@ pub mod tests {
             let image = services.preview(&online.on(projection), at).unwrap();
             assert!(image.len() > 1000, "{layer}");
         }
+    }
+
+    /// Vérification manuelle de vrais services WMS : `cargo test -p gisele -- --ignored`.
+    #[test]
+    #[ignore = "interroge l'IGN et le BRGM"]
+    fn real_drawn_services_answer() {
+        let at = Spot {
+            place: (4.805, 43.95),
+            zoom: 11.0,
+        };
+        thread::scope(|scope| {
+            for (address, layer, field) in [
+                (
+                    "https://data.geopf.fr/wms-v/ows",
+                    "ADMINEXPRESS-COG.2026",
+                    "nom_officiel",
+                ),
+                (
+                    "https://geoservices.brgm.fr/geologie",
+                    "SCAN_F_GEOL50_CATALOG",
+                    "nom",
+                ),
+            ] {
+                scope.spawn(move || {
+                    let folder = tempfile::tempdir().unwrap();
+                    let store = folder.path().join("connexions.json");
+                    let fetcher = HttpFetcher::new("Gisele/essai").ok();
+                    let drawer = Box::new(Arc::new(Drawer::default()));
+                    let services = Services::new(store, drawer, fetcher);
+                    let saved = services.save(&draft("", address), Some(at)).unwrap();
+                    assert!(saved.own.service.address.ends_with("?SERVICE=WMS"));
+                    let own = services.offered(saved.id, layer, None).unwrap().service;
+                    let Known::Open(online) = services.learn(&own) else {
+                        panic!("fermée")
+                    };
+                    let native = online.on(Projection::Lambert93);
+                    assert!(
+                        services.preview(&native, at).unwrap().len() > 1000,
+                        "{layer}"
+                    );
+                    assert!(services.legend(&own).unwrap().len() > 100, "{layer}");
+                    let camera = Camera {
+                        center: Projection::Lambert93.to_world(at.place.0, at.place.1),
+                        zoom: at.zoom,
+                        projection: Projection::Lambert93,
+                        ..Camera::default()
+                    };
+                    let place = camera.place_in(&native.tiling, camera.center).unwrap();
+                    let found = services.identify(&native, place).unwrap();
+                    let named = found.iter().flatten().any(|own| {
+                        let text = format!("{:?}", own.value).to_lowercase();
+                        own.name == field && text.contains("avignon")
+                    });
+                    assert!(named, "{layer}");
+                });
+            }
+        });
     }
 
     /// Vérification manuelle du vrai coffre : `cargo test -p gisele -- --ignored`.

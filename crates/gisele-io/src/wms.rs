@@ -9,9 +9,9 @@ use crate::address::{encode, endpoint, reachable, with_parameters};
 use crate::catalog::{BOX, Catalog, Offer, SET, STYLE, Style, System, Unfit, info_rank, rank};
 use crate::xml::Node;
 
-/// Côté des images demandées, en pixels. Plus grandes, elles couperaient moins de noms, mais se
-/// feraient attendre.
-pub(crate) const SIDE: u32 = 512;
+/// Côté des images demandées, en pixels. Le service place ses noms dans chacune sans connaître les
+/// voisines : plus elles sont grandes, moins il en coupe. Quatre petites ne viennent pas plus vite.
+pub(crate) const SIDE: u32 = 1024;
 /// Systèmes qui donnent le nord avant l'est, parmi ceux qui pourraient servir à défaut des nôtres.
 const NORTH_FIRST: [u16; 9] = [2180, 2393, 3034, 3035, 3844, 31466, 31467, 31468, 31469];
 
