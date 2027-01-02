@@ -248,9 +248,13 @@
 
 <style>
   .columns {
+    /* Hauteur d'une rangée, trait compris. */
+    --rangee: 53px;
+
     display: grid;
     grid-template-columns: minmax(0, 1fr) 286px;
-    height: 430px;
+    /* Huit rangées entières : sinon, un filet de vide reste sous la dernière. */
+    height: calc(8 * var(--rangee));
     min-height: 0;
     border-top: 1px solid var(--couleur-filet);
     font: 400 var(--texte-interface) var(--police-texte);
@@ -271,12 +275,14 @@
   ul {
     flex: 1;
     min-height: 0;
+    /* Le trait de la dernière rangée se confond avec celui du bandeau. */
+    margin-bottom: -1px;
     overflow: auto;
     scrollbar-width: thin;
   }
 
   li {
-    height: 53px;
+    height: var(--rangee);
     border-bottom: 1px solid var(--couleur-filet);
   }
 
