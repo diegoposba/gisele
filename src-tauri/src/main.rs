@@ -99,6 +99,17 @@ enum Which {
     /// Celui que l'utilisateur a choisi pour le fond de carte.
     Basemap,
     Connection(u32),
+    /// Couche d'un service.
+    Offer {
+        connection: u32,
+        layer: String,
+        style: Option<String>,
+    },
+    /// Une de celles que l'utilisateur a épinglées.
+    Pin {
+        connection: u32,
+        layer: String,
+    },
     /// Celui d'une couche d'images.
     Layer(u32),
 }
@@ -107,10 +118,18 @@ impl Which {
     fn find(&self, app: &AppHandle) -> Result<Named, &'static str> {
         let found = match self {
             Self::Basemap => match app.state::<Layers>().list().basemap {
-                Some(Basemap::Service(own)) => Some(own),
+                Some(Basemap::Service(own)) => Some(*own),
                 _ => None,
             },
             Self::Connection(id) => app.state::<Services>().get(*id),
+            Self::Offer {
+                connection,
+                layer,
+                style,
+            } => app
+                .state::<Services>()
+                .offered(*connection, layer, style.as_deref()),
+            Self::Pin { connection, layer } => app.state::<Services>().pinned(*connection, layer),
             Self::Layer(id) => app.state::<Layers>().layer(*id).and_then(|layer| {
                 Some(Named {
                     name: layer.name,
@@ -165,6 +184,20 @@ fn pin_connection(id: u32, pinned: bool, services: tauri::State<'_, Services>) {
     services.pin(id, pinned);
 }
 
+/// Couches d'un service entier. `again` : les lui redemander. La réponse peut se faire attendre.
+#[tauri::command(async)]
+fn service_layers(id: u32, again: bool, app: AppHandle) -> Result<Response, &'static str> {
+    let listed = app.state::<Services>().layers(id, again)?;
+    let text = serde_json::to_string(&listed.glimpses()).map_err(|_| "service_list")?;
+    Ok(Response::new(text))
+}
+
+/// Garde une couche d'un service parmi les fonds de carte, ou l'en retire.
+#[tauri::command(async)]
+fn pin_layer(id: u32, layer: &str, style: Option<&str>, pinned: bool, app: AppHandle) {
+    app.state::<Services>().pin_layer(id, layer, style, pinned);
+}
+
 #[tauri::command(async)]
 fn remove_connection(id: u32, app: AppHandle) {
     app.state::<Services>().remove(id);
@@ -198,11 +231,57 @@ fn import_connections(
 #[tauri::command(async)]
 fn service_preview(which: Which, app: AppHandle) -> Result<Response, &'static str> {
     let services = app.state::<Services>();
-    let Known::Open(online) = services.learn(&which.find(&app)?.service) else {
+    let service = which.find(&app)?.service;
+    let Known::Open(online) = services.learn(&service) else {
         return Err("service_key");
     };
-    let image = services.preview(&online, spot(&app))?;
+    let image = services.preview(&online, spot(&app).in_region(service.region))?;
     Ok(Response::new(image))
+}
+
+/// Image de la légende d'un service.
+#[tauri::command(async)]
+fn service_legend(which: Which, app: AppHandle) -> Result<Response, &'static str> {
+    let service = which.find(&app)?.service;
+    app.state::<Services>().legend(&service).map(Response::new)
+}
+
+/// Demande au service d'une couche d'images ce qu'il y a à un endroit du monde de la carte.
+#[tauri::command(async)]
+fn ask_images(
+    layer: u32,
+    place: [f64; 2],
+    app: AppHandle,
+) -> Result<Vec<Vec<Field>>, &'static str> {
+    let (camera, _) = app.state::<MapView>().camera().ok_or("content")?;
+    let images = app
+        .state::<Layers>()
+        .layer(layer)
+        .and_then(|layer| layer.images);
+    let online = images
+        .and_then(|images| images.online)
+        .ok_or("service_key")?;
+    let online = online.on(camera.projection);
+    match camera.place_in(&online.tiling, place) {
+        Some(at) => app.state::<Services>().identify(&online, at),
+        None => Ok(Vec::new()),
+    }
+}
+
+#[tauri::command]
+fn select_place(
+    layer: u32,
+    place: [f64; 2],
+    layers: tauri::State<'_, Layers>,
+    view: tauri::State<'_, MapView>,
+) {
+    layers.select_place(&view, layer, place);
+}
+
+/// Montre une couche d'images dans un autre style de son service.
+#[tauri::command]
+fn set_images_style(id: u32, style: &str, app: AppHandle, layers: tauri::State<'_, Layers>) {
+    layers.set_images_style(&app, id, style);
 }
 
 /// Ajoute les images d'un service à la carte.
@@ -216,7 +295,7 @@ fn add_images(which: Which, app: AppHandle) -> Result<(), &'static str> {
 /// Fait d'un service le fond de carte.
 #[tauri::command]
 fn show_service(which: Which, app: AppHandle) -> Result<(), &'static str> {
-    let basemap = Basemap::Service(which.find(&app)?);
+    let basemap = Basemap::Service(which.find(&app)?.into());
     app.state::<Layers>().show_basemap(&app, basemap);
     Ok(())
 }
@@ -1092,6 +1171,12 @@ fn main() {
             save_connection,
             reveal_connection,
             pin_connection,
+            service_layers,
+            pin_layer,
+            service_legend,
+            ask_images,
+            select_place,
+            set_images_style,
             remove_connection,
             import_connections,
             service_preview,

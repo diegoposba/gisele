@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { m } from './paraglide/messages.js';
+import { fold } from './query';
 
 /** Mêmes champs que `Service`, dans src-tauri/src/services.rs. */
 export type Service = {
@@ -17,13 +18,46 @@ export type Service = {
   user?: string;
   /** Source à citer sur la carte. */
   credit?: string;
+  /** Style de ses images, et tous ceux du service. */
+  style?: string;
+  styles?: Style[];
+  /** Adresse du service dont cette couche fait partie. */
+  server?: string;
+  /** Ce que couvrent ses images, si le service le dit. */
+  region?: [number, number, number, number];
 };
 export type Named = Service & { name: string };
-/** `pinned` : toujours proposée parmi les fonds de carte. */
-export type Connection = Named & { id: number; pinned: boolean };
+/** `pinned` : toujours proposée parmi les fonds de carte ; `pins` : celles de ses couches qui le
+ *  sont, si c'est un service entier. */
+export type Connection = Named & { id: number; pinned: boolean; pins: Pin[] };
+/** Couche d'un service, et son nom pour lui. */
+export type Pin = Named & { layer: string };
 
-/** Service dont on parle à Rust : fond de carte, connexion ou couche. */
-export type Which = 'basemap' | { connection: number } | { layer: number };
+/** `legend` : adresse de l'image de sa légende, s'il en a une. */
+export type Style = { id: string; title: string | null; legend?: string };
+
+/** Couche proposée par un service. Mêmes champs que `Glimpse`, dans src-tauri/src/services.rs. */
+export type Offer = {
+  id: string;
+  title: string;
+  about: string | null;
+  /** Groupes dont elle fait partie. */
+  group: string | null;
+  keywords: string[];
+  /** Le premier est celui du service. */
+  styles: Style[];
+  /** Code de ce qui empêche de la montrer. */
+  trouble: string | null;
+};
+
+/** Service dont on parle à Rust : fond de carte, connexion, couche d'un service, épinglée ou non, ou
+ *  couche de la carte. */
+export type Which =
+  | 'basemap'
+  | { connection: number }
+  | { offer: { connection: number; layer: string; style: string | null } }
+  | { pin: { connection: number; layer: string } }
+  | { layer: number };
 
 /** Clé d'une adresse en cours d'écriture : un texte nouveau, ou son rang dans le coffre. */
 export type Held = string | number;
@@ -151,6 +185,49 @@ export async function pinConnection(id: number, pinned: boolean) {
   await renew();
 }
 
+/** Vrai si cette connexion mène à un service entier, avec ses couches, et non à des images. */
+export const isServer = ({ address }: Service) => !/\{[zq]\}/.test(address);
+
+/** Couches d'un service, par ordre alphabétique s'il ne les a pas groupées. Il peut mettre longtemps à répondre la première
+ *  fois ; ensuite, sa liste est gardée. `again` : la lui redemander. */
+export async function readLayers(id: number, again: boolean): Promise<Offer[]> {
+  const offers = await invoke<Offer[]>('service_layers', { id, again });
+  if (offers.some(({ group }) => group)) return offers;
+  const order = new Intl.Collator(undefined, { numeric: true });
+  return offers.sort((a, b) => order.compare(a.title, b.title));
+}
+
+/** Garde une couche d'un service parmi les fonds de carte, ou l'en retire. */
+export async function pinLayer(id: number, layer: string, style: string | null, pinned: boolean) {
+  await invoke('pin_layer', { id, layer, style, pinned });
+  await renew();
+}
+
+/** Ce que l'on cherche dans une couche, du plus important au moins important. */
+const places = new WeakMap<Offer, string[]>();
+function placesOf(offer: Offer): string[] {
+  let own = places.get(offer);
+  if (!own) {
+    const title = fold(offer.title);
+    const named = `${title} ${fold(offer.id)} ${fold([offer.group, ...offer.keywords].join(' '))}`;
+    own = [title, named, `${named} ${fold(offer.about ?? '')}`];
+    places.set(offer, own);
+  }
+  return own;
+}
+
+/** Couches qui contiennent tous les mots cherchés : dans leur titre d'abord, puis ailleurs. */
+export function searchOffers(offers: Offer[], query: string): Offer[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return offers;
+  const rank = (offer: Offer) =>
+    placesOf(offer).findIndex((text) => words.every((word) => text.includes(word)));
+  const ranked = offers.map((offer) => ({ offer, rank: rank(offer) }));
+  return [0, 1, 2].flatMap((wanted) =>
+    ranked.filter(({ rank }) => rank === wanted).map(({ offer }) => offer),
+  );
+}
+
 /** Nombre de connexions reprises d'un fichier XML. `null` : l'utilisateur a renoncé. */
 export async function importConnections(): Promise<number | null> {
   const count = await invoke<number | null>('import_connections', {
@@ -172,21 +249,44 @@ export function showService(which: Which) {
 /** D'après leur adresse. */
 const previews: Record<string, Promise<ImageBitmap> | undefined> = {};
 
-/** Une image du service, autour du centre de la carte. Elle sert ensuite sans être redemandée. */
-export function preview(which: Which, address: string): Promise<ImageBitmap> {
-  let image = previews[address];
+/** Ce qui distingue les images d'une couche, dont son style. */
+export const imagesOf = ({ address, style, user }: Service) => [address, style, user].join(' ');
+
+/** Une image que donne Rust. Elle sert ensuite sans être redemandée : `which` et `address` doivent
+ *  toujours désigner la même. */
+function picture(command: string, which: Which, address: string): Promise<ImageBitmap> {
+  const key = `${command} ${address}`;
+  let image = previews[key];
   if (!image) {
-    image = invoke<ArrayBuffer>('service_preview', { which }).then((bytes) =>
+    image = invoke<ArrayBuffer>(command, { which }).then((bytes) =>
       createImageBitmap(new Blob([bytes])),
     );
-    previews[address] = image;
-    image.catch(() => (previews[address] = undefined));
+    previews[key] = image;
+    image.catch(() => (previews[key] = undefined));
   }
   return image;
 }
 
+/** Une image du service, autour du centre de la carte. */
+export const preview = (which: Which, address: string) =>
+  picture('service_preview', which, address);
+
+/** Image de la légende d'une couche. */
+export const legendImage = (which: Which, address: string) =>
+  picture('service_legend', which, address);
+
+/** Adresse de la légende d'une couche, dans son style. */
+export const legendOf = ({ styles, style }: Service) =>
+  styles?.find(({ id }) => id === style)?.legend;
+
+/** Montre une couche d'images dans un autre style de son service. */
+export function setImagesStyle(id: number, style: string) {
+  void invoke('set_images_style', { id, style });
+}
+
 /** Le même service, quel que soit le nom qu'on lui donne. */
-export const isSame = (a: Service, b: Service) => a.address === b.address && a.user === b.user;
+export const isSame = (a: Service, b: Service) =>
+  a.address === b.address && a.user === b.user && a.style === b.style;
 
 /** Nom du serveur, sans ce qui l'entoure. */
 export function hostOf({ address }: Service): string {
@@ -218,6 +318,9 @@ export function explainTrouble(code: unknown): string {
     service_not_image: m.service_error_not_image,
     service_nothing: m.service_error_nothing,
     service_file: m.service_error_file,
+    service_list: () => m.service_error_list({ z: '{z}', x: '{x}', y: '{y}' }),
+    service_format: m.service_error_format,
+    service_grid: m.service_error_grid,
   };
   return (reasons[String(code)] ?? m.service_error_network)();
 }

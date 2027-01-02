@@ -243,7 +243,8 @@ export type Proposal = {
 };
 
 /** Sans majuscules ni accents, pour chercher. */
-function fold(text: string): string {
+/** Sans majuscules ni accents. */
+export function fold(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 

@@ -581,19 +581,30 @@ impl Camera {
         let size = self.world_size();
         let seen = self.ground_view(view);
         let detail = self.zoom + tiling.shift(view.scale);
-        let [least, most] = tiling.zooms.map(f64::from);
+        let roots = tiling.roots(self.projection);
+        let first = roots.first().map_or(0, |id| id.z);
+        let [least, most] = tiling.zooms.map(|z| f64::from(z.max(first)));
         // Loin de la France, le Lambert 93 agrandit les tuiles : il en faut de plus détaillées.
         // On compte en niveaux entiers, pour ne pas en mélanger deux autour du centre de la vue.
-        let stretch = self.projection.stretch(self.center).log2();
-        let detail = detail + stretch.round();
+        // Le découpage d'un service a ses propres tailles, qui tombent entre deux zooms de la carte.
+        let stretch = tiling.stretch(self.projection, self.center).log2();
+        let detail = detail
+            + if tiling.grid.is_some() {
+                stretch
+            } else {
+                stretch.round()
+            };
 
         let mut tiles: Vec<(f64, VisibleTile)> = Vec::new();
         // On part du monde entier et on découpe en quatre tant que le détail est insuffisant.
         let mut stack: Vec<(i32, TileId)> = (seen.copies.clone())
-            .flat_map(|copy| self.projection.roots().iter().map(move |id| (copy, *id)))
+            .flat_map(|copy| roots.iter().map(move |id| (copy, *id)))
             .collect();
         while let Some((copy, id)) = stack.pop() {
-            let shape = shapes.get(self.projection, id);
+            if !tiling.reaches(id) {
+                continue;
+            }
+            let shape = shapes.get(self.projection, tiling.grid, id);
             let local = |[x, y]: [f64; 2]| {
                 [
                     (f64::from(copy) + x - self.center[0]) * size,
@@ -625,6 +636,21 @@ impl Camera {
         }
         tiles.sort_by(|a, b| a.0.total_cmp(&b.0));
         tiles.into_iter().map(|(_, tile)| tile).collect()
+    }
+
+    /// Place d'un endroit du monde dans le découpage d'un service, en tuiles du niveau 0, et largeur
+    /// d'un pixel de l'écran dans la même unité. `None` : il n'a pas d'images là.
+    pub fn place_in(&self, tiling: &Tiling, world: [f64; 2]) -> Option<([f64; 2], f64)> {
+        let (lon, lat) = self.projection.lon_lat(world)?;
+        let place = match &tiling.grid {
+            Some(grid) => grid.find(lon, lat)?,
+            None => crate::projection::lon_lat_to_mercator(lon, lat),
+        };
+        let inside = tiling.within.is_none_or(|[west, north, east, south]| {
+            (west..east).contains(&place[0]) && (north..south).contains(&place[1])
+        });
+        let pixel = 1.0 / (self.world_size() * tiling.stretch(self.projection, world));
+        inside.then_some((place, pixel))
     }
 
     /// Place des blocs autour du centre de la vue.
@@ -783,6 +809,8 @@ impl TurnAnimation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crs::Crs;
+    use crate::grid::Grid;
     use crate::projection::lon_lat_to_mercator as lon_lat_to_world;
 
     const VIEW: Viewport = Viewport {
@@ -882,6 +910,130 @@ mod tests {
         assert!(zooms(3.0, own).is_empty());
         // Des images deux fois plus grandes : un niveau de moins.
         assert_eq!(zooms(10.0, Tiling { side: 512, ..own }), [9]);
+    }
+
+    /// Découpages relevés sur de vrais services, avec ce qu'ils couvrent, en degrés.
+    fn own_tilings() -> [Tiling; 4] {
+        let tiling = |code, corner, pixel: f64, zooms, region| {
+            let crs = Crs::from_code(code).unwrap();
+            let grid = Grid {
+                crs,
+                corner,
+                span: [pixel * 256.0; 2],
+            };
+            Tiling {
+                zooms,
+                within: grid.cover(region),
+                grid: Some(grid),
+                ..Tiling::default()
+            }
+        };
+        let france = [-5.5, 41.0, 10.0, 51.5];
+        let world = [-180.0, -90.0, 180.0, 90.0];
+        [
+            tiling(2154, [0.0, 12e6], 209_715.2, [6, 20], france),
+            tiling(4326, [-180.0, 90.0], 0.703_125, [0, 19], world),
+            // Celui de la Suisse : incliné par rapport au nord, sur les deux autres cartes.
+            tiling(
+                2056,
+                [2_420_000.0, 1_350_000.0],
+                4000.0,
+                [0, 15],
+                [5.9, 45.8, 10.5, 47.9],
+            ),
+            tiling(3857, [-1e6, 7e6], 2000.0, [2, 14], france),
+        ]
+    }
+
+    #[test]
+    fn a_service_can_have_its_own_tiles() {
+        let projections = [
+            Projection::WebMercator,
+            Projection::Wgs84,
+            Projection::Lambert93,
+        ];
+        let places = [(6.6, 46.4), (7.5, 47.2)];
+        for tiling in own_tilings() {
+            let grid = tiling.grid.unwrap();
+            for (projection, (lon, lat)) in projections
+                .into_iter()
+                .flat_map(|projection| places.map(|place| (projection, place)))
+            {
+                for (zoom, pitch) in [(8.0, 0.0), (11.3, 0.0), (15.6, 0.0), (12.0, MAX_PITCH)] {
+                    let camera = Camera {
+                        center: projection.to_world(lon, lat),
+                        zoom,
+                        bearing: 0.3,
+                        pitch,
+                        projection,
+                    };
+                    let mut shapes = TileShapes::default();
+                    let tiles = camera.visible_tiles(VIEW, &tiling, &mut shapes);
+                    let case = format!("{} sur {projection:?}, zoom {zoom}", grid.crs.code());
+                    assert!(
+                        !tiles.is_empty() && tiles.len() < 150,
+                        "{case} : {}",
+                        tiles.len()
+                    );
+                    // Chaque point de l'écran a sa tuile, et elle est posée au bon endroit.
+                    for position in [[640.0, 400.0], [200.0, 300.0], [1100.0, 700.0]] {
+                        let ground = camera.screen_to_ground(VIEW, position);
+                        let world = camera.screen_to_world(VIEW, position);
+                        let (lon, lat) = projection.lon_lat(world).unwrap();
+                        let place = grid.find(lon, lat).unwrap();
+                        let [west, north, east, south] = tiling.within.unwrap();
+                        let [x, y] = place;
+                        if !((west..east).contains(&x) && (north..south).contains(&y)) {
+                            continue;
+                        }
+                        let over = tiles.iter().filter_map(|tile| {
+                            let n = f64::from(tile.id.z).exp2();
+                            let uv = [x * n - f64::from(tile.id.x), y * n - f64::from(tile.id.y)];
+                            uv.iter()
+                                .all(|v| (0.0..1.0).contains(v))
+                                .then_some((tile, uv))
+                        });
+                        let over: Vec<_> = over.collect();
+                        assert_eq!(over.len(), 1, "{case} : une tuile et une seule");
+                        let (tile, uv) = over[0];
+                        let [dx, dy] = [0, 1].map(|k| tile.at(uv)[k] - ground[k]);
+                        assert!(dx.hypot(dy) < 1.0, "{case} : décalée de {dx} et {dy}");
+                        // À plat, ses 256 pixels en couvrent à peu près autant à l'écran.
+                        let [a, b] = [[0.0, 0.5], [1.0, 0.5]].map(|uv| tile.at(uv));
+                        let width = (b[0] - a[0]).hypot(b[1] - a[1]);
+                        let limited = tiling.zooms.contains(&tile.id.z);
+                        let fits = (175.0..375.0).contains(&width);
+                        assert!(pitch > 0.0 || limited || fits, "{case} : {width} pixels");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_example_is_taken_where_the_service_has_images() {
+        let [lambert, ..] = own_tilings();
+        // Avignon est dans la région : la tuile de cet endroit, à peu près au zoom de la carte.
+        let here = lambert.sample((4.8, 43.95), 12.0);
+        let n = f64::from(here.z).exp2();
+        let [x, y] = lambert.grid.unwrap().find(4.8, 43.95).unwrap();
+        assert_eq!([here.x, here.y], [x, y].map(|v| (v * n) as u32));
+        assert_eq!(here.z, 12);
+        // New York n'y est pas : une tuile large, au milieu de la France.
+        let away = lambert.sample((-74.0, 40.7), 12.0);
+        assert_eq!(away.z, 6);
+        assert!(lambert.reaches(away));
+        // Le découpage du web ne change pas.
+        let web = Tiling::default();
+        assert_eq!(web.sample((4.8, 43.95), 12.2), TileId::new(12, 2102, 1490));
+        assert_eq!(web.sample((200.0, 89.0), 3.0), TileId::new(3, 7, 0));
+        // Il peut n'avoir d'images que dans une région.
+        let some = Tiling {
+            within: Some([0.5, 0.25, 0.75, 0.5]),
+            ..web
+        };
+        assert!(some.reaches(TileId::new(0, 0, 0)) && some.reaches(TileId::new(2, 2, 1)));
+        assert!(!some.reaches(TileId::new(2, 1, 1)) && !some.reaches(TileId::new(2, 2, 2)));
     }
 
     /// Nombre de tuiles sous un point de l'écran.

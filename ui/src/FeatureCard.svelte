@@ -21,6 +21,8 @@
     layer: Layer;
     fields: Field[];
     error: string | null;
+    /** Un service n'a pas encore répondu. */
+    waiting?: boolean;
     rank: number;
     count: number;
     position: [number, number] | null;
@@ -30,7 +32,18 @@
     /** Où commence ce qui couvre le bas de la carte. */
     bottom: number;
   };
-  let { layer, fields, error, rank, count, position, left, right, bottom }: Props = $props();
+  let {
+    layer,
+    fields,
+    error,
+    waiting = false,
+    rank,
+    count,
+    position,
+    left,
+    right,
+    bottom,
+  }: Props = $props();
 
   const WIDTH = 288;
   /** Entre le lieu du clic et la fiche, pointe comprise. */
@@ -78,7 +91,9 @@
     <div class="title">
       {#if name}<h2>{name}</h2>{/if}
       <p class={{ detail: name, alone: !name }} title={layer.name}>
-        <span class="color" style:background="rgb({layer.style.color.join(' ')})"></span>
+        {#if !layer.images}
+          <span class="color" style:background="rgb({layer.style.color.join(' ')})"></span>
+        {/if}
         <span class="layer">{layer.name}</span>
       </p>
     </div>
@@ -98,8 +113,13 @@
     </div>
   {/if}
   <div class="content">
-    {#if error}
+    {#if waiting}
+      <p>{m.feature_asking()}</p>
+    {:else if error}
       <p>{describeFailure(error)}</p>
+    {:else if fields.length === 1 && !fields[0].name}
+      <!-- Un service qui répond par un texte libre. -->
+      <p class="free">{fields[0].value}</p>
     {:else if !fields.length}
       <p>{m.feature_no_fields()}</p>
     {:else}
@@ -251,6 +271,12 @@
 
   .empty {
     color: var(--couleur-texte-2);
+  }
+
+  .free {
+    overflow-wrap: anywhere;
+    user-select: text;
+    white-space: pre-line;
   }
 
   /* Pointe vers le lieu du clic. */

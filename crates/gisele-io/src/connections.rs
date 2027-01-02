@@ -1,13 +1,16 @@
-//! Connexions XYZ que QGIS enregistre dans un fichier : clic droit sur « XYZ Tiles », puis
-//! « Enregistrer les connexions ».
+//! Connexions que QGIS enregistre dans un fichier : clic droit sur « XYZ Tiles » ou « WMS/WMTS »,
+//! puis « Enregistrer les connexions ».
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
 use crate::ReadError;
 
-/// Nom que QGIS donne à l'ensemble de ce fichier.
-const ROOT: &str = "qgsXYZTilesConnections";
+/// Nom que QGIS donne à l'ensemble de ce fichier, puis à chaque connexion.
+const KINDS: [(&str, &str); 2] = [
+    ("qgsXYZTilesConnections", "xyztiles"),
+    ("qgsWMSConnections", "wms"),
+];
 
 /// Connexion, telle que le fichier la décrit. Son adresse peut contenir une clé.
 #[derive(Clone, Default, PartialEq)]
@@ -20,19 +23,22 @@ pub struct Connection {
     pub login: Option<(String, String)>,
     /// Images faites pour les écrans à forte densité.
     pub dense: bool,
+    /// Service entier, WMS ou WMTS, et non des images.
+    pub whole: bool,
 }
 
 /// Connexions d'un fichier, dans son ordre.
 pub fn read_connections(text: &str) -> Result<Vec<Connection>, ReadError> {
     let mut reader = Reader::from_str(text);
-    let mut known = false;
+    let mut known = None;
     let mut found = Vec::new();
     loop {
         match reader.read_event() {
             Ok(Event::Start(element) | Event::Empty(element)) => {
-                if element.name().as_ref() == ROOT {
-                    known = true;
-                } else if known && element.name().as_ref() == "xyztiles" {
+                let name = element.name();
+                if let Some((_, own)) = KINDS.iter().find(|(root, _)| *root == name.as_ref()) {
+                    known = Some(*own);
+                } else if known == Some(name.as_ref()) {
                     found.extend(read(&element));
                 }
             }
@@ -41,7 +47,7 @@ pub fn read_connections(text: &str) -> Result<Vec<Connection>, ReadError> {
             Err(_) => return Err(ReadError::Content),
         }
     }
-    if known {
+    if known.is_some() {
         Ok(found)
     } else {
         Err(ReadError::Content)
@@ -65,9 +71,10 @@ fn read(element: &BytesStart) -> Option<Connection> {
         name: get("name").unwrap_or_default(),
         url: get("url")?,
         zooms: [zoom("zmin"), zoom("zmax")],
-        referer: get("referer"),
+        referer: get("referer").or_else(|| get("http-header:referer")),
         login: get("username").map(|name| (name, get("password").unwrap_or_default())),
         dense: get("tilePixelRatio").is_some_and(|ratio| ratio == "2"),
+        whole: element.name().as_ref() == "wms",
     })
 }
 
@@ -102,7 +109,7 @@ mod tests {
 
     #[test]
     fn another_file_is_refused() {
-        for text in ["", "<html><body/></html>", "{}", "<qgsWMSConnections/>"] {
+        for text in ["", "<html><body/></html>", "{}", "<qgsWFSConnections/>"] {
             assert!(read_connections(text).is_err(), "{text}");
         }
         assert!(read_connections("<qgsXYZTilesConnections/>").is_ok());

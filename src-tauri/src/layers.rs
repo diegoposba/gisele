@@ -563,10 +563,24 @@ impl Layers {
         self.show_backdrop(app);
     }
 
+    /// Montre les images d'un service dans un autre de ses styles.
+    pub fn set_images_style(&self, app: &AppHandle, id: u32, style: &str) {
+        self.act(app, None, |list| {
+            let rank = list.rank(id);
+            let images = rank.and_then(|rank| list.layers[rank].images.as_mut());
+            if let Some(images) = images {
+                images.service.style = Some(style.to_owned());
+                images.online = None;
+            }
+        });
+    }
+
     /// Ajoute les images d'un service, sous les couches de données.
     pub fn add_images(&self, app: &AppHandle, own: Named) {
         let id = self.new_id();
-        let layer = LayerInfo::of_images(id, own);
+        let mut layer = LayerInfo::of_images(id, own);
+        // Une légende de service peut être immense : elle attend qu'on la déplie.
+        layer.open = false;
         self.act(app, None, |list| list.add_images(layer));
         let (ids, zoom) = (vec![id], false);
         let _ = app.emit("layers-added", Added { ids, zoom });

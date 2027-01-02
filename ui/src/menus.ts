@@ -369,6 +369,7 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
                   },
                 ]
               : []),
+            ...(layer.images.region ? [{ text: m.layer_zoom(), run: () => showLayers([id]) }] : []),
             visibility(layer),
             { text: m.services_as_basemap(), run: () => void showService({ layer: id }) },
           ],

@@ -26,11 +26,11 @@ Un signe garde le même sens dans toute la bibliothèque.
 
 | Signe | Sens | Exemples |
 |---|---|---|
-| **Losange** | Le terrain, une couche, une donnée | `couches`, `oeil`, `zoom-avant`, `identifier`, `dupliquer` |
+| **Losange** | Le terrain, une couche, une donnée ; dans `reglages`, un bouton que l'on glisse | `couches`, `oeil`, `zoom-avant`, `identifier`, `dupliquer` |
 | **Point** | Ce qu'on regarde, un sommet, un pivot | `oeil`, `geometrie-polygone`, `dashboards` |
-| **Cils** | Ouvert, actif, tourné vers l'extérieur ; baissés, fermé | `oeil`, `oeil-barre`, `reglages` |
+| **Cils** | Ouvert, actif, tourné vers l'extérieur ; baissés, fermé | `oeil`, `oeil-barre` |
 | **Spirale** | Chercher, revenir en arrière ou en avant | `rechercher`, `annuler`, `aide` |
-| **Étoile à quatre branches** | L'orientation, le réglage | `nord`, `reglages` |
+| **Étoile à quatre branches** | L'orientation | `nord` |
 | **Rang de perles** | Une suite, des données qui continuent | `couches`, `table`, `fichier` |
 | **Cadre de perles** | Une sélection | `selection-rectangle`, `selection-vider` |
 | **Trait ou plein, puis perles** | Ce qui avance ou s'efface | toute la série `dessin-…`, `opacite`, `dashboards` |

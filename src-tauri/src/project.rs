@@ -667,13 +667,10 @@ mod tests {
     fn images_are_saved_without_their_key() {
         let mut before = list(&["communes"]);
         let service = Service {
-            address: "https://a.org/{z}/{x}/{y}?key={key}".into(),
             zooms: [2, 18],
             side: Some(512),
-            dense: false,
-            referer: None,
             user: Some("moi".into()),
-            credit: None,
+            ..Service::new("https://a.org/{z}/{x}/{y}?key={key}")
         };
         let own = Named {
             name: "Rues".into(),
@@ -682,7 +679,7 @@ mod tests {
         let mut layer = LayerInfo::of_images(7, own.clone());
         (layer.opacity, layer.visible) = (40, false);
         before.add_images(layer);
-        before.basemap = Some(Basemap::Service(own.clone()));
+        before.basemap = Some(Basemap::Service(own.clone().into()));
         let saved = Project::new(&before, None, None);
         assert_eq!(saved.version, VERSION);
         let text = serde_json::to_string(&saved).unwrap();
