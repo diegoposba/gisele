@@ -249,7 +249,11 @@ export function showService(which: Which) {
 /** D'après leur adresse. */
 const previews: Record<string, Promise<ImageBitmap> | undefined> = {};
 
-/** Une image que donne Rust. Elle sert ensuite sans être redemandée. */
+/** Ce qui distingue les images d'une couche, dont son style. */
+export const imagesOf = ({ address, style, user }: Service) => [address, style, user].join(' ');
+
+/** Une image que donne Rust. Elle sert ensuite sans être redemandée : `which` et `address` doivent
+ *  toujours désigner la même. */
 function picture(command: string, which: Which, address: string): Promise<ImageBitmap> {
   const key = `${command} ${address}`;
   let image = previews[key];

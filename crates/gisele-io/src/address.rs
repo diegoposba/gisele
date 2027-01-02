@@ -123,6 +123,9 @@ pub fn with_parameters<'a>(
     });
     let added = added.iter().map(|(name, value)| format!("{name}={value}"));
     let all: Vec<String> = kept.map(str::to_owned).chain(added).collect();
+    if all.is_empty() {
+        return path.to_owned();
+    }
     format!("{path}?{}", all.join("&"))
 }
 
@@ -301,6 +304,8 @@ mod tests {
             endpoint("https://a.fr/wms?", "https://a.fr/wms"),
             "https://a.fr/wms"
         );
+        let legend = "https://a.fr/legendes/eau.png";
+        assert_eq!(reachable(legend, "https://b.fr/wms?SERVICE=WMS"), legend);
         // Une demande entière, copiée du navigateur.
         let copied = "https://a.fr/wmts?request=GetCapabilities&key={key}&version=1.0.0";
         assert_eq!(

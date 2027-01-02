@@ -13,6 +13,8 @@
 
   let canvas = $state<HTMLCanvasElement>();
   let missing = $state(false);
+  /** Celle d'avant ne doit pas rester sous le nom de la nouvelle. */
+  let ready = $state(false);
   /** Un peu trop large : elle se resserre. Bien trop, elle deviendrait illisible, et défile. */
   let fits = $state(true);
   const MOST = 360;
@@ -21,11 +23,13 @@
     const target = canvas;
     let live = true;
     missing = false;
+    ready = false;
     legendImage(which, address).then(
       (image) => {
         if (!live || !target) return;
         [target.width, target.height] = [image.width, image.height];
         fits = image.width <= MOST;
+        ready = true;
         target.getContext('2d')?.drawImage(image, 0, 0);
       },
       () => live && (missing = true),
@@ -35,7 +39,7 @@
 </script>
 
 {#if missing}<p class="detail">{m.service_legend_missing()}</p>{/if}
-<div class="paper" hidden={missing}>
+<div class="paper" hidden={!ready}>
   <canvas bind:this={canvas} class={{ fits }} width="1" height="1" aria-label={m.service_legend()}
   ></canvas>
 </div>

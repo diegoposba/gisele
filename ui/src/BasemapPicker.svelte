@@ -6,6 +6,7 @@
   import ServiceImage from './ServiceImage.svelte';
   import {
     describeTrouble,
+    imagesOf,
     isSame,
     services,
     showService,
@@ -106,11 +107,11 @@
   </button>
 {/snippet}
 
-{#snippet photo({ address }: Named, which: Which, locked: boolean)}
+{#snippet photo(named: Named, which: Which, locked: boolean)}
   <span class="thumbnail other">
     <!-- Se voit à la place d'une image qui ne vient pas. -->
     <Icon name="flux" />
-    {#if !locked}<ServiceImage {which} {address} small />{/if}
+    {#if !locked}<ServiceImage {which} address={imagesOf(named)} small />{/if}
   </span>
 {/snippet}
 

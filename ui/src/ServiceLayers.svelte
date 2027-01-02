@@ -233,7 +233,8 @@
       </MenuField>
     {/if}
     {#if chosen.about}<p class="text">{chosen.about}</p>{/if}
-    {#if legend && which}<LegendImage {which} address={legend} />{/if}
+    <!-- Pas `which`, qui ne change qu'après coup : ce serait encore la couche d'avant. -->
+    {#if legend}<LegendImage which={offerOf(chosen)} address={legend} />{/if}
   </ServiceAbout>
 {/if}
 

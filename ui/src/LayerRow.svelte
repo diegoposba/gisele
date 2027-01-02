@@ -10,7 +10,7 @@
   import { m } from './paraglide/messages.js';
   import ServiceImage from './ServiceImage.svelte';
   import ServiceLegend from './ServiceLegend.svelte';
-  import { legendOf } from './services.svelte';
+  import { imagesOf, legendOf } from './services.svelte';
 
   type Props = {
     layer: Layer;
@@ -77,7 +77,7 @@
     onclick={(event) => (addsToSelection(event) ? onselect(true) : onstyle())}
   >
     {#if layer.images && layer.state === 'ready'}
-      <ServiceImage which={{ layer: layer.id }} address={layer.images.address} small />
+      <ServiceImage which={{ layer: layer.id }} address={imagesOf(layer.images)} small />
     {/if}
   </button>
   {#if renaming}
