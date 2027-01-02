@@ -6,6 +6,8 @@ use crate::TileSource;
 
 /// Durée de cache quand le serveur n'en indique pas : 7 jours, comme le demande OpenStreetMap.
 const DEFAULT_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Temps laissé à une image dessinée à la demande.
+const SLOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
@@ -63,14 +65,15 @@ impl HttpFetcher {
             client: self.client.clone(),
             referer: source.referer.clone(),
             login: source.login.clone(),
-            patience: self.patience,
+            // Un service entier dessine souvent ses images à la demande, et prend son temps.
+            patience: (source.pyramid.as_ref()).map_or(self.patience, |_| Some(SLOW)),
         }
     }
 
     /// Le même, qui attend plus longtemps : certains services mettent près d'une minute à donner la
     /// liste de leurs couches.
     pub fn patient(mut self) -> Self {
-        self.patience = Some(Duration::from_secs(120));
+        self.patience = Some(2 * SLOW);
         self
     }
 }

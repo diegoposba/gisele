@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gisele_core::tile::TileId;
 use gisele_io::{
-    Fetch, FetchError, HttpFetcher, Response, TileCache, TileEvent, TileLoader, TileSource,
-    Trouble, sample,
+    Fetch, FetchError, HttpFetcher, Pyramid, Response, TileCache, TileEvent, TileLoader,
+    TileSource, Trouble, sample,
 };
 
 const ID: TileId = TileId::new(5, 16, 11);
@@ -209,6 +209,31 @@ fn a_sample_is_found_further_away() {
         (2, &[5; 4][..])
     );
     let nothing = sample(&source, &Coarse, ID, 4).err();
+    // Un carré hors de la zone d'un service WMTS n'est pas une panne.
+    struct Outside;
+    impl Fetch for Outside {
+        fn fetch(&self, _: &str, _: Option<&str>) -> Result<Response, FetchError> {
+            Err(FetchError::Status(400))
+        }
+    }
+    let trouble = |source| sample(source, &Outside, ID, 4).err();
+    assert_eq!(trouble(&source), Some(Trouble::Network));
+    let pyramid = Pyramid {
+        set: "PM".into(),
+        crs: 3857,
+        corner: [0.0; 2],
+        span: [1.0; 2],
+        first: 0,
+        levels: Vec::new(),
+        shifts: Vec::new(),
+        side: 256,
+        within: [0.0, 0.0, 1.0, 1.0],
+    };
+    let whole = TileSource {
+        pyramid: Some(pyramid.into()),
+        ..source.clone()
+    };
+    assert_eq!(trouble(&whole), Some(Trouble::Nothing));
     assert_eq!(nothing, Some(Trouble::Nothing));
 }
 

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 
+use gisele_core::layer::WorldBounds;
 use gisele_core::projection::Projection;
 use gisele_core::tile::Tiling;
 use gisele_io::address::{self, KEY, digest};
@@ -35,6 +36,8 @@ pub struct Online {
     pub tiling: Tiling,
     /// Les mêmes images, faites pour une projection de la carte.
     native: Vec<(Projection, Arc<Online>)>,
+    /// Voir [`Service::region`].
+    region: Option<[f64; 4]>,
 }
 
 impl Online {
@@ -42,6 +45,18 @@ impl Online {
     pub fn on(self: &Arc<Self>, projection: Projection) -> Arc<Self> {
         let own = self.native.iter().find(|(own, _)| *own == projection);
         own.map_or(self, |(_, online)| online).clone()
+    }
+
+    /// Ce que couvrent ses images sur la carte. `None` : le service ne le dit pas.
+    pub fn bounds(&self, projection: Projection) -> Option<WorldBounds> {
+        let [west, south, east, north] = self.region?;
+        // Les bords d'une région sont courbes en Lambert 93 : quelques points le long de chacun.
+        let along = |a: f64, b: f64| (0..=8).map(move |k| a + (b - a) * f64::from(k) / 8.0);
+        let places =
+            along(west, east).flat_map(|lon| along(south, north).map(move |lat| [lon, lat]));
+        let places = places.filter(|[lon, lat]| projection.contains(*lon, *lat));
+        let bounds = places.map(|[lon, lat]| WorldBounds::point(projection.to_world(lon, lat)));
+        bounds.reduce(WorldBounds::union)
     }
 
     pub fn openstreetmap() -> Arc<Self> {
@@ -73,7 +88,7 @@ impl Online {
                     side: 512,
                     ..Tiling::default()
                 },
-                native: Vec::new(),
+                ..Online::default()
             })
         });
         PHOTOS.clone()
@@ -310,6 +325,7 @@ impl Service {
                 ..plain
             },
             native: Vec::new(),
+            region: self.region,
         })
     }
 
@@ -325,6 +341,7 @@ impl Service {
                 },
                 tiling: pyramid.tiling()?,
                 native: Vec::new(),
+                region: self.region,
             };
             Some((Projection::from_code(pyramid.crs), online))
         });
@@ -1183,7 +1200,9 @@ pub mod tests {
     const LIST: &str = r#"<Capabilities xmlns:ows="x">
         <ows:ServiceIdentification><ows:Title>Cartes</ows:Title></ows:ServiceIdentification>
         <ows:ServiceProvider><ows:ProviderName>Moi</ows:ProviderName></ows:ServiceProvider>
-        <Contents><Layer><ows:Title>Les bois</ows:Title><ows:Identifier>bois</ows:Identifier>
+        <Contents><Layer><ows:Title>Les bois</ows:Title><ows:WGS84BoundingBox>
+        <ows:LowerCorner>-5 41</ows:LowerCorner><ows:UpperCorner>10 51</ows:UpperCorner>
+        </ows:WGS84BoundingBox><ows:Identifier>bois</ows:Identifier>
         <Style><ows:Identifier>clair</ows:Identifier></Style>
         <Style><ows:Identifier>sombre</ows:Identifier></Style><Format>image/png</Format>
         <TileMatrixSetLink><TileMatrixSet>L93</TileMatrixSet></TileMatrixSetLink>
@@ -1351,6 +1370,12 @@ pub mod tests {
                  &STYLE=sombre&FORMAT=image%2Fpng&TILEMATRIXSET={set}&TILEMATRIX=0&TILECOL=0&TILEROW=0"
             )
         };
+        // « Zoomer sur la couche » : là où le service dit avoir des images.
+        let bounds = online.bounds(Projection::WebMercator).unwrap();
+        let [x, y] = Projection::WebMercator.to_world(4.8, 43.95);
+        assert!((bounds.min[0]..bounds.max[0]).contains(&x));
+        assert!((bounds.min[1]..bounds.max[1]).contains(&y));
+        assert!(online.bounds(Projection::Lambert93).is_some());
         assert_eq!(url(Projection::WebMercator), end("PM"));
         assert_eq!(url(Projection::Wgs84), end("PM"));
         assert_eq!(url(Projection::Lambert93), end("L93"));
@@ -1428,6 +1453,39 @@ pub mod tests {
         let here = at(12.0).in_region(Some([-5.0, 41.0, 10.0, 51.0]));
         assert_eq!((here.place, here.zoom), ((4.8, 43.95), 12.0));
         assert_eq!(at(12.0).in_region(None).place, here.place);
+    }
+
+    /// Vérification manuelle de la vraie Géoplateforme : `cargo test -p gisele -- --ignored`.
+    #[test]
+    #[ignore = "interroge la Géoplateforme de l'IGN"]
+    fn the_real_geoplateforme_answers() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = folder.path().join("connexions.json");
+        let fetcher = HttpFetcher::new("Gisele/essai").ok();
+        let services = Services::new(store, Box::new(Arc::new(Drawer::default())), fetcher);
+        let id = services.list()[0].id;
+        let listed = services.layers(id, false).unwrap();
+        let good = listed
+            .glimpses()
+            .iter()
+            .filter(|own| own.trouble.is_none())
+            .count();
+        assert!(good > 500, "{good}");
+        let at = Spot {
+            place: (4.8, 43.95),
+            zoom: 13.0,
+        };
+        for (layer, projection) in [
+            ("GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2", Projection::WebMercator),
+            ("ORTHOIMAGERY.ORTHOPHOTOS", Projection::Lambert93),
+        ] {
+            let own = services.offered(id, layer, None).unwrap();
+            let Known::Open(online) = services.learn(&own.service) else {
+                panic!("fermée")
+            };
+            let image = services.preview(&online.on(projection), at).unwrap();
+            assert!(image.len() > 1000, "{layer}");
+        }
     }
 
     /// Vérification manuelle du vrai coffre : `cargo test -p gisele -- --ignored`.

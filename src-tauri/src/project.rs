@@ -679,7 +679,7 @@ mod tests {
         let mut layer = LayerInfo::of_images(7, own.clone());
         (layer.opacity, layer.visible) = (40, false);
         before.add_images(layer);
-        before.basemap = Some(Basemap::Service(own.clone()));
+        before.basemap = Some(Basemap::Service(own.clone().into()));
         let saved = Project::new(&before, None, None);
         assert_eq!(saved.version, VERSION);
         let text = serde_json::to_string(&saved).unwrap();

@@ -118,7 +118,7 @@ impl Which {
     fn find(&self, app: &AppHandle) -> Result<Named, &'static str> {
         let found = match self {
             Self::Basemap => match app.state::<Layers>().list().basemap {
-                Some(Basemap::Service(own)) => Some(own),
+                Some(Basemap::Service(own)) => Some(*own),
                 _ => None,
             },
             Self::Connection(id) => app.state::<Services>().get(*id),
@@ -250,7 +250,7 @@ fn add_images(which: Which, app: AppHandle) -> Result<(), &'static str> {
 /// Fait d'un service le fond de carte.
 #[tauri::command]
 fn show_service(which: Which, app: AppHandle) -> Result<(), &'static str> {
-    let basemap = Basemap::Service(which.find(&app)?);
+    let basemap = Basemap::Service(which.find(&app)?.into());
     app.state::<Layers>().show_basemap(&app, basemap);
     Ok(())
 }

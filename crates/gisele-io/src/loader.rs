@@ -67,9 +67,14 @@ impl Trouble {
     }
 }
 
-/// Le service répond, mais n'a pas cette image.
-fn is_absence(error: &FetchError) -> bool {
-    matches!(error, FetchError::Status(204 | 404 | 410))
+/// Le service répond, mais n'a pas cette image. En WMTS, 400 dit qu'un carré est hors de la zone
+/// couverte.
+fn is_absence(source: &TileSource, error: &FetchError) -> bool {
+    match error {
+        FetchError::Status(204 | 404 | 410) => true,
+        FetchError::Status(400) => source.pyramid.is_some(),
+        _ => false,
+    }
 }
 
 /// Première image que donne un service, telle qu'il l'envoie.
@@ -95,7 +100,7 @@ pub fn sample(
                 let image = decode(&bytes).ok_or(Trouble::NotImage)?;
                 return Ok(Sample { id, bytes, image });
             }
-            Err(error) if is_absence(&error) => {}
+            Err(error) if is_absence(source, &error) => {}
             Err(error) => return Err(Trouble::of(error)),
         }
     }
@@ -299,7 +304,9 @@ impl Shared {
         let failed = |why| Some(TileEvent::Failed { id, why });
         let response = match self.fetcher.fetch(&url, etag.as_deref()) {
             Ok(response) => response,
-            Err(error) if is_absence(&error) => return Some(TileEvent::Absent { id }),
+            Err(error) if is_absence(&self.source, &error) => {
+                return Some(TileEvent::Absent { id });
+            }
             Err(error) => {
                 let why = Trouble::of(error);
                 return match why {

@@ -207,7 +207,7 @@ pub enum Basemap {
     World,
     None,
     /// Service choisi par l'utilisateur.
-    Service(Named),
+    Service(Box<Named>),
 }
 
 /// Fond de carte à montrer.
@@ -993,7 +993,10 @@ impl MapState {
                 let shown = self.layers.iter();
                 let bounds = shown
                     .filter(|layer| ids.contains(&layer.drawn.id))
-                    .filter_map(|layer| layer.bounds)
+                    .filter_map(|layer| {
+                        let images = || layer.images.as_ref()?.bounds(self.camera.projection);
+                        layer.bounds.or_else(images)
+                    })
                     .reduce(WorldBounds::union);
                 if let Some(bounds) = bounds {
                     self.focus(bounds, Focus { area, zoom: true });
@@ -2036,9 +2039,13 @@ mod tests {
         assert_eq!(source(&map).as_deref(), Some("monde"));
         assert_eq!(map.colors().1, TileFilter::None);
         // Sans sa clé, il n'y a rien à montrer.
-        choose(&mut map, Basemap::Service(own.clone()), None);
+        choose(&mut map, Basemap::Service(own.clone().into()), None);
         assert_eq!(source(&map), None);
-        choose(&mut map, Basemap::Service(own), Some(Online::world()));
+        choose(
+            &mut map,
+            Basemap::Service(own.into()),
+            Some(Online::world()),
+        );
         assert_eq!(source(&map).as_deref(), Some("monde"));
         choose(&mut map, Basemap::None, None);
         assert!(map.services().is_empty());
