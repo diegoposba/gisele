@@ -1,12 +1,13 @@
 <script lang="ts">
   import BasemapPicker from './BasemapPicker.svelte';
   import type { Basemap } from './basemaps';
+  import Downloads from './Downloads.svelte';
   import Icon from './Icon.svelte';
   import { chooseLayers, type Layer, type LayerList } from './layers';
   import LayerStack from './LayerStack.svelte';
   import { PANEL_TOP } from './map';
   import { m } from './paraglide/messages.js';
-  import type { Named } from './services.svelte';
+  import { services, type Named } from './services.svelte';
 
   type Props = {
     basemap: Basemap;
@@ -64,12 +65,13 @@
   <!-- Seule cette partie défile : le fond de carte reste toujours en bas du panneau. -->
   {#if list.layers.length}
     <LayerStack {list} {active} {chosen} bind:renaming {onselect} {onstyle} {onmenu} />
-  {:else if !list.loading}
+  {:else if !list.loading && !services.downloads.length}
     <div class="empty">
       <p class="empty-title">{m.layers_empty_title()}</p>
       <p>{m.layers_empty_text()}</p>
     </div>
   {/if}
+  <Downloads />
   <p class="loading detail" role="status">{list.loading ? m.layers_loading() : ''}</p>
   <BasemapPicker selected={basemap} {onservices} />
 </section>

@@ -32,6 +32,8 @@ geojson = { version = "1.0.0", default-features = false }
 keyring-core = "1.1.1"
 windows-native-keyring-store = "1.1.0"
 apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+# Réponses compressées des services en ligne.
+flate2 = "1.1.11"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 pollster = "1.0.3"
 # Seuls les moteurs graphiques des systèmes visés : DirectX 12 (Windows) et Metal (macOS).

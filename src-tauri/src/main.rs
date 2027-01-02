@@ -5,6 +5,7 @@ mod bivariate;
 mod categories;
 mod choropleth;
 mod csv;
+mod downloads;
 mod filters;
 mod groups;
 mod h3;
@@ -31,6 +32,7 @@ use bivariate::Manner;
 use categories::Page;
 use choropleth::{Measure, Plan};
 use csv::Preview;
+use downloads::Downloads;
 use filters::Refusal;
 use gisele_core::AppInfo;
 use gisele_core::crs::Crs;
@@ -48,7 +50,7 @@ use map_view::{Basemap, Gesture, MapView, Message, RenderStats, USER_AGENT};
 use measure::{Memory, Recorder, Summary};
 use selection::Picked;
 use serde::{Deserialize, Serialize};
-use services::{Connection, Draft, Known, Named, Services, Spot, SystemVault};
+use services::{Connection, Draft, Known, Named, Services, Side, Spot, SystemVault};
 use session::{ProjectInfo, SavePrompt, Session};
 use size::{Ground, Scale};
 use table::{Rows, Seen, Sort, Survey};
@@ -186,10 +188,90 @@ fn pin_connection(id: u32, pinned: bool, services: tauri::State<'_, Services>) {
 
 /// Couches d'un service entier. `again` : les lui redemander. La réponse peut se faire attendre.
 #[tauri::command(async)]
-fn service_layers(id: u32, again: bool, app: AppHandle) -> Result<Response, &'static str> {
-    let listed = app.state::<Services>().layers(id, again)?;
+fn service_layers(
+    id: u32,
+    side: Side,
+    again: bool,
+    app: AppHandle,
+) -> Result<Response, &'static str> {
+    let listed = app.state::<Services>().layers(id, side, again)?;
     let text = serde_json::to_string(&listed.glimpses()).map_err(|_| "service_list")?;
     Ok(Response::new(text))
+}
+
+/// Partie du monde que montre la carte, en degrés : ouest, sud, est, nord.
+fn zone_in_view(app: &AppHandle) -> Option<[f64; 4]> {
+    const STEPS: i32 = 12;
+    let (camera, view) = app.state::<MapView>().camera()?;
+    let along = |size: f64| (0..=STEPS).map(move |k| size * f64::from(k) / f64::from(STEPS));
+    // En biais, ou en Lambert 93, ses bords ne sont ni droits ni parallèles.
+    let spots = along(view.width).flat_map(|x| along(view.height).map(move |y| [x, y]));
+    let places = spots.filter_map(|spot| camera.lon_lat_at(view, spot));
+    places.fold(None, |all: Option<[f64; 4]>, (lon, lat)| {
+        let [west, south, east, north] = all.unwrap_or([lon, lat, lon, lat]);
+        Some([west.min(lon), south.min(lat), east.max(lon), north.max(lat)])
+    })
+}
+
+/// Ce qu'il faut demander à un service. Une zone que l'on ne connaît pas n'est pas toute la couche.
+fn asked_zone(app: &AppHandle, zone: bool) -> Result<Option<[f64; 4]>, &'static str> {
+    match zone_in_view(app) {
+        _ if !zone => Ok(None),
+        None => Err("service_empty"),
+        found => Ok(found),
+    }
+}
+
+/// Nombre d'entités d'une couche de service. `zone` : seulement dans la partie visible de la carte.
+/// `None` : le service ne sait pas le dire.
+#[tauri::command(async)]
+fn count_features(
+    connection: u32,
+    layer: &str,
+    zone: bool,
+    app: AppHandle,
+) -> Result<Option<usize>, &'static str> {
+    let services = app.state::<Services>();
+    let zone = asked_zone(&app, zone)?;
+    let (_, remote) = services
+        .features(connection, layer, zone)
+        .ok_or("service_gone")?;
+    services.count(&remote)
+}
+
+/// Télécharge une couche de service, puis l'ajoute à la carte.
+#[tauri::command(async)]
+fn add_features(
+    connection: u32,
+    layer: &str,
+    zone: bool,
+    app: AppHandle,
+) -> Result<(), &'static str> {
+    let zone = asked_zone(&app, zone)?;
+    let found = app.state::<Services>().features(connection, layer, zone);
+    let (name, remote) = found.ok_or("service_gone")?;
+    downloads::add(app, name, remote);
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_download(id: u32, downloads: tauri::State<'_, Downloads>) {
+    downloads.stop(id);
+}
+
+/// Redemande à son service les données d'une couche. `zone` : celles de la partie visible de la
+/// carte, au lieu des mêmes.
+#[tauri::command]
+fn renew_features(id: u32, zone: bool, app: AppHandle) {
+    match asked_zone(&app, zone) {
+        Ok(None) => downloads::renew(app, id, None),
+        Ok(zone) => downloads::renew(app, id, Some(zone)),
+        Err(code) => {
+            if let Some(layer) = app.state::<Layers>().layer(id) {
+                layers::report(&app, layer.name, code);
+            }
+        }
+    }
 }
 
 /// Garde une couche d'un service parmi les fonds de carte, ou l'en retire.
@@ -1123,6 +1205,7 @@ fn main() {
             let fetcher = HttpFetcher::new(USER_AGENT).ok();
             let connections = app.path().app_data_dir()?.join("connexions.json");
             let vault = Box::new(SystemVault::new());
+            app.manage(Downloads::new(connections.with_file_name("copies")));
             app.manage(Services::new(connections, vault, fetcher.clone()));
             app.manage(Layers::default());
             let view = map_view::start(app.handle().clone(), window, cache, fetcher);
@@ -1172,6 +1255,10 @@ fn main() {
             reveal_connection,
             pin_connection,
             service_layers,
+            count_features,
+            add_features,
+            stop_download,
+            renew_features,
             pin_layer,
             service_legend,
             ask_images,

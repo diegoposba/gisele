@@ -176,6 +176,7 @@ fn offer(
         credit: None,
         pyramids,
         region,
+        parts: None,
         trouble,
     })
 }

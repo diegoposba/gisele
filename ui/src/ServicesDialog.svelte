@@ -9,6 +9,7 @@
   import ServiceLayers from './ServiceLayers.svelte';
   import ServiceRow from './ServiceRow.svelte';
   import {
+    addFeatures,
     addImages,
     explainTrouble,
     hostOf,
@@ -20,6 +21,7 @@
     services,
     showService,
     type Connection,
+    type Features,
     type Named,
     type Which,
   } from './services.svelte';
@@ -37,6 +39,8 @@
   let entered = $state<number | null>(null);
   /** Couche choisie dans ce service. */
   let offered = $state.raw<Which | null>(null);
+  /** Données choisies dans ce service. */
+  let wanted = $state.raw<Features | null>(null);
   /** Connexion que l'on écrit : une nouvelle si elle n'a pas de numéro. */
   // svelte-ignore state_referenced_locally (au départ seulement)
   let editing = $state.raw<Partial<Connection> | null>(locked && whole(locked));
@@ -71,6 +75,7 @@
   function enter(id: number) {
     choose(null);
     offered = null;
+    wanted = null;
     entered = id;
   }
 
@@ -105,14 +110,18 @@
     if (locked) onclose();
   }
 
-  async function use(act: (which: Which) => Promise<unknown>) {
-    if (!which) return;
+  async function use(act: () => Promise<unknown>) {
     try {
-      await act(which);
+      await act();
       onclose();
     } catch (code) {
       fail(code);
     }
+  }
+
+  function add() {
+    if (inside && wanted) void use(() => addFeatures(wanted!));
+    else if (which) void use(() => addImages(which));
   }
 </script>
 
@@ -155,9 +164,10 @@
         <ServiceLayers
           connection={inside}
           bind:which={offered}
+          bind:wanted
           onback={() => choose(null)}
           onedit={() => (editing = inside)}
-          onadd={() => use(addImages)}
+          onadd={add}
         />
       {:else}
         <div class="list">
@@ -236,10 +246,14 @@
           <button onclick={bring}>{m.services_import()}</button>
         </div>
       {/if}
-      <button class="button" disabled={!which} onclick={() => use(showService)}>
+      <button
+        class="button"
+        disabled={!which}
+        onclick={() => which && use(() => showService(which))}
+      >
         {m.services_as_basemap()}
       </button>
-      <button class="button main" disabled={!which} onclick={() => use(addImages)}>
+      <button class="button main" disabled={!which && !(inside && wanted)} onclick={add}>
         {m.services_add()}
       </button>
     {/snippet}

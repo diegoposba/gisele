@@ -34,7 +34,7 @@ import {
   project,
   saveProject,
 } from './project.svelte';
-import { showService, type Named } from './services.svelte';
+import { renewFeatures, showService, type Named } from './services.svelte';
 
 export type Item = {
   text: string;
@@ -357,6 +357,10 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
     text: layer.source.points ? m.points_menu() : m.points_place(),
     run: ready || state === 'unreadable' ? () => context.choosePoints(layer) : undefined,
   };
+  const renewal = [
+    { text: m.features_renew(), run: () => renewFeatures(id, false) },
+    { text: m.features_renew_zone(), run: () => renewFeatures(id, true) },
+  ];
   const about: Group[] = layer.images
     ? [
         {
@@ -376,7 +380,14 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
         },
       ]
     : isTable(layer)
-      ? [{ items: [...table, points, joining(layer, context), settings] }]
+      ? [
+          {
+            // Ces réglages sont ceux d'un fichier CSV.
+            items: source.remote
+              ? [...table, joining(layer, context)]
+              : [...table, points, joining(layer, context), settings],
+          },
+        ]
       : [
           {
             items: [
@@ -398,8 +409,9 @@ export function layerMenu(layer: Layer, context: Context): Group[] {
           ...(layer.source.points ? [{ items: [points, settings] }] : []),
         ];
   return [
-    ...(isLost(layer) ? [{ items: [locate] }] : []),
+    ...(isLost(layer) && !source.remote ? [{ items: [locate] }] : []),
     ...about,
+    ...(source.remote ? [{ items: renewal }] : []),
     {
       items: [
         { text: m.layer_rename(), run: () => rename(layer.id) },

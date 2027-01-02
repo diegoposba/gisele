@@ -1,6 +1,10 @@
 //! Accès au réseau, derrière un contrat remplaçable dans les tests.
 
+use std::io::Read;
 use std::time::Duration;
+
+use flate2::read::MultiGzDecoder;
+use reqwest::blocking::RequestBuilder;
 
 use crate::TileSource;
 
@@ -36,6 +40,9 @@ pub trait Fetch: Send + Sync {
 #[derive(Clone)]
 pub struct HttpFetcher {
     client: reqwest::blocking::Client,
+    /// Pour de longues réponses, lues au fil de leur arrivée : c'est chaque attente qui est limitée, et
+    /// non leur durée.
+    long: reqwest::blocking::Client,
     referer: Option<String>,
     login: Option<(String, String)>,
     /// Temps laissé à une réponse, si ce n'est pas celui d'une image.
@@ -45,14 +52,17 @@ pub struct HttpFetcher {
 impl HttpFetcher {
     /// `user_agent` doit identifier l'application : OpenStreetMap bloque les valeurs génériques.
     pub fn new(user_agent: &str) -> Result<Self, FetchError> {
-        let client = reqwest::blocking::Client::builder()
-            .user_agent(user_agent)
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| FetchError::Network)?;
+        let client = |patience| {
+            reqwest::blocking::Client::builder()
+                .user_agent(user_agent)
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(patience)
+                .build()
+                .map_err(|_| FetchError::Network)
+        };
         Ok(Self {
-            client,
+            client: client(Duration::from_secs(20))?,
+            long: client(2 * SLOW)?,
             referer: None,
             login: None,
             patience: None,
@@ -63,11 +73,50 @@ impl HttpFetcher {
     pub fn to(&self, source: &TileSource) -> Self {
         Self {
             client: self.client.clone(),
+            long: self.long.clone(),
             referer: source.referer.clone(),
             login: source.login.clone(),
             // Un service entier dessine souvent ses images à la demande, et prend son temps.
             patience: (source.pyramid.as_ref()).map_or(self.patience, |_| Some(SLOW)),
         }
+    }
+
+    /// Demande une longue réponse, à lire au fil de son arrivée. Compressée, elle est souvent dix fois
+    /// plus légère.
+    /// `patience` : pour la réponse entière.
+    pub fn stream(
+        &self,
+        url: &str,
+        patience: Option<Duration>,
+    ) -> Result<Box<dyn Read + Send>, FetchError> {
+        let mut request = self.long.get(url).header("Accept-Encoding", "gzip");
+        if let Some(patience) = patience {
+            request = request.timeout(patience);
+        }
+        let response = self.sign(request).send();
+        let response = response.map_err(|_| FetchError::Network)?;
+        match response.status().as_u16() {
+            200 => {}
+            status => return Err(FetchError::Status(status)),
+        }
+        let encoding = response.headers().get("content-encoding");
+        let packed = encoding.is_some_and(|own| own.as_bytes().eq_ignore_ascii_case(b"gzip"));
+        Ok(if packed {
+            Box::new(MultiGzDecoder::new(response))
+        } else {
+            Box::new(response)
+        })
+    }
+
+    /// Ajoute ce que le service demande à chaque fois.
+    fn sign(&self, mut request: RequestBuilder) -> RequestBuilder {
+        if let Some(referer) = &self.referer {
+            request = request.header("Referer", referer);
+        }
+        if let Some((name, password)) = &self.login {
+            request = request.basic_auth(name, Some(password));
+        }
+        request
     }
 
     /// Le même, qui attend plus longtemps : certains services mettent près d'une minute à donner la
@@ -84,12 +133,7 @@ impl Fetch for HttpFetcher {
         if let Some(etag) = etag {
             request = request.header("If-None-Match", etag);
         }
-        if let Some(referer) = &self.referer {
-            request = request.header("Referer", referer);
-        }
-        if let Some((name, password)) = &self.login {
-            request = request.basic_auth(name, Some(password));
-        }
+        request = self.sign(request);
         if let Some(patience) = self.patience {
             request = request.timeout(patience);
         }

@@ -2,39 +2,55 @@
   // Couches d'un service, à la place de la liste des flux. Il peut y en avoir un millier : seules les
   // rangées visibles sont dans la page.
   import { SvelteMap } from 'svelte/reactivity';
+  import FeaturesChoice from './FeaturesChoice.svelte';
   import Icon from './Icon.svelte';
   import LegendImage from './LegendImage.svelte';
   import { counted } from './layers';
   import MenuField from './MenuField.svelte';
   import { m } from './paraglide/messages.js';
+  import Segment from './Segment.svelte';
   import ServiceAbout from './ServiceAbout.svelte';
   import ServiceRow from './ServiceRow.svelte';
   import {
     explainTrouble,
+    keepSide,
     pinLayer,
     readLayers,
     searchOffers,
+    sideOf,
     type Connection,
+    type Features,
     type Offer,
+    type Side,
     type Which,
   } from './services.svelte';
 
   type Props = {
     connection: Connection;
-    /** Ce que l'on peut ajouter : la couche choisie. */
+    /** Ce que l'on peut ajouter : la couche choisie, ou ses données. */
     which: Which | null;
+    wanted: Features | null;
     onback: () => void;
     onedit: () => void;
     /** Ajoute la couche choisie. */
     onadd: () => void;
   };
-  let { connection, which = $bindable(), onback, onedit, onadd }: Props = $props();
+  let {
+    connection,
+    which = $bindable(),
+    wanted = $bindable(),
+    onback,
+    onedit,
+    onadd,
+  }: Props = $props();
 
   /** Hauteur d'une rangée, trait compris. */
   const ROW = 53;
   /** Rangées gardées au-dessus et au-dessous de celles que l'on voit. */
   const SPARE = 6;
 
+  // svelte-ignore state_referenced_locally (au départ seulement)
+  let side = $state(sideOf(connection));
   let offers = $state.raw<Offer[] | null>(null);
   let error = $state<unknown>(null);
   let waiting = $state(false);
@@ -69,25 +85,37 @@
   const isPinned = ({ id }: Offer) => connection.pins.some(({ layer }) => layer === id);
 
   async function load(again: boolean) {
+    const asked = side;
     waiting = true;
     error = null;
     try {
-      offers = await readLayers(connection.id, again);
+      const read = await readLayers(connection.id, asked, again);
+      if (asked === side) offers = read;
     } catch (code) {
-      error = code;
+      if (asked === side) error = code;
     } finally {
-      waiting = false;
+      if (asked === side) waiting = false;
     }
   }
 
-  // Au départ, et si l'adresse de ce service change.
+  function turn(to: Side) {
+    if (to === side) return;
+    keepSide(connection, to);
+    side = to;
+    offers = null;
+    chosen = null;
+  }
+
+  // Au départ, et si l'adresse de ce service change, ou ce que l'on en regarde.
   $effect(() => {
     void connection.address;
+    void side;
     void load(false);
   });
 
   $effect(() => {
-    which = chosen && !chosen.trouble ? offerOf(chosen) : null;
+    which = chosen && !chosen.trouble && side === 'images' ? offerOf(chosen) : null;
+    if (!chosen || chosen.trouble || side === 'images') wanted = null;
   });
 
   // Une autre recherche repart du haut de la liste.
@@ -125,6 +153,15 @@
       <Icon name="chevron-bas" />
     </button>
     <strong title={connection.name}>{connection.name}</strong>
+    <Segment
+      label={m.services_side()}
+      options={[
+        { value: 'images', text: m.services_images() },
+        { value: 'data', text: m.services_data() },
+      ]}
+      value={side}
+      onchoose={turn}
+    />
     <button
       aria-label={m.services_again()}
       title={m.services_again()}
@@ -175,10 +212,10 @@
                 detail={offer.id}
                 pressed={offer === chosen}
                 onclick={() => (chosen = offer)}
-                ondblclick={() => which && onadd()}
+                ondblclick={() => (which || wanted) && onadd()}
               >
                 {#snippet tools()}
-                  {#if !offer.trouble}
+                  {#if !offer.trouble && side === 'images'}
                     <button
                       class={{ pinned }}
                       aria-label={pin}
@@ -206,13 +243,14 @@
 
 {#if chosen}
   <ServiceAbout
-    which={offerOf(chosen)}
+    which={chosen.trouble || side === 'data' ? undefined : offerOf(chosen)}
     address="{connection.id} {chosen.id} {style}"
     name={chosen.title}
-    blank={chosen.trouble !== null}
   >
     {#if chosen.trouble}
       <p class="error">{explainTrouble(chosen.trouble)}</p>
+    {:else if side === 'data'}
+      <FeaturesChoice connection={connection.id} layer={chosen.id} bind:wanted />
     {/if}
     {#if chosen.styles.length > 1}
       {const own = $derived(chosen)}
@@ -254,24 +292,25 @@
 
   .head strong {
     flex: 1;
+    margin-right: 8px;
     overflow: hidden;
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .head button {
+  .head > button {
     display: grid;
     place-items: center;
     width: 32px;
     height: 32px;
   }
 
-  .head button:hover {
+  .head > button:hover {
     background: var(--couleur-retrait);
   }
 
-  .head button:disabled {
+  .head > button:disabled {
     opacity: 0.4;
   }
 

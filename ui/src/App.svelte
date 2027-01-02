@@ -173,7 +173,7 @@
   const csv = $derived(findLayer(csvId));
   const points = $derived(findLayer(pointsId));
   const join = $derived({ layer: findLayer(joinIds?.layer), table: findLayer(joinIds?.table) });
-  const lost = $derived(layerList.layers.filter(isLost));
+  const lost = $derived(layerList.layers.filter((own) => isLost(own) && !own.source.remote));
   /** Couche de l'entité choisie d'un clic. */
   const featureLayer = $derived(findLayer(feature.hit?.layer));
   /** Questions sur les fichiers ouverts : une à la fois, dans l'ordre où elles sont arrivées. */

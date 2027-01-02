@@ -1,6 +1,10 @@
-//! Lecture du WKB, l'écriture binaire des géométries : norme ISO, et variante de PostGIS.
+//! Le WKB, l'écriture binaire des géométries : norme ISO, et variante de PostGIS à la lecture.
+
+use std::fmt;
 
 use gisele_core::layer::{Position, VectorData};
+use serde::Deserialize;
+use serde::de::{Deserializer, SeqAccess, Visitor};
 
 use crate::vector::ReadError;
 
@@ -122,6 +126,166 @@ impl Reader<'_> {
         }
         (0..count).map(|_| finite(self.position(extra)?)).collect()
     }
+}
+
+/// Géométrie telle que l'écrit le GeoJSON.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(crate) struct Shape {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    coordinates: Places,
+    #[serde(default)]
+    geometries: Vec<Shape>,
+}
+
+/// Positions, aussi emboîtées que le veut la géométrie.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum Places {
+    #[default]
+    None,
+    One(Position),
+    Many(Vec<Places>),
+}
+
+impl<'de> Deserialize<'de> for Places {
+    fn deserialize<D: Deserializer<'de>>(reader: D) -> Result<Self, D::Error> {
+        /// Le contenu d'une liste dit ce qu'elle est : des nombres, c'est une position.
+        enum Item {
+            Number(f64),
+            Places(Places),
+        }
+        struct Items;
+        impl<'de> Visitor<'de> for Items {
+            type Value = Item;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("des coordonnées")
+            }
+            fn visit_f64<E>(self, value: f64) -> Result<Item, E> {
+                Ok(Item::Number(value))
+            }
+            fn visit_i64<E>(self, value: i64) -> Result<Item, E> {
+                Ok(Item::Number(value as f64))
+            }
+            fn visit_u64<E>(self, value: u64) -> Result<Item, E> {
+                Ok(Item::Number(value as f64))
+            }
+            fn visit_unit<E>(self) -> Result<Item, E> {
+                Ok(Item::Places(Places::None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Item, A::Error> {
+                let mut many = Vec::new();
+                let mut numbers = [f64::NAN; 2];
+                let mut count = 0;
+                while let Some(item) = list.next_element::<Item>()? {
+                    match item {
+                        Item::Number(value) => {
+                            // L'altitude et la mesure éventuelles sont ignorées.
+                            if let Some(place) = numbers.get_mut(count) {
+                                *place = value;
+                            }
+                            count += 1;
+                        }
+                        Item::Places(places) => many.push(places),
+                    }
+                }
+                Ok(Item::Places(if count > 0 {
+                    Places::One(numbers)
+                } else {
+                    Places::Many(many)
+                }))
+            }
+        }
+        impl<'de> Deserialize<'de> for Item {
+            fn deserialize<D: Deserializer<'de>>(reader: D) -> Result<Self, D::Error> {
+                reader.deserialize_any(Items)
+            }
+        }
+        Ok(match reader.deserialize_any(Items)? {
+            Item::Places(places) => places,
+            Item::Number(_) => Self::None,
+        })
+    }
+}
+
+impl Places {
+    fn list(&self) -> &[Self] {
+        match self {
+            Self::Many(list) => list,
+            _ => &[],
+        }
+    }
+}
+
+impl Shape {
+    /// Écrit une géométrie, et renvoie son type pour un GeoPackage. `extent` s'agrandit avec elle.
+    /// `None` : elle est vide, ou mal faite.
+    pub fn write(&self, out: &mut Vec<u8>, extent: &mut Option<[f64; 4]>) -> Option<&'static str> {
+        let (code, name) = match self.kind.as_str() {
+            "Point" => (1, "POINT"),
+            "LineString" => (2, "LINESTRING"),
+            "Polygon" => (3, "POLYGON"),
+            "MultiPoint" => (4, "MULTIPOINT"),
+            "MultiLineString" => (5, "MULTILINESTRING"),
+            "MultiPolygon" => (6, "MULTIPOLYGON"),
+            "GeometryCollection" => (7, "GEOMETRYCOLLECTION"),
+            _ => return None,
+        };
+        if code == 7 {
+            start(out, code);
+            count(out, self.geometries.len());
+            for shape in &self.geometries {
+                shape.write(out, extent)?;
+            }
+            return (!self.geometries.is_empty()).then_some(name);
+        }
+        write(&self.coordinates, code, out, extent).then_some(name)
+    }
+}
+
+fn start(out: &mut Vec<u8>, code: u32) {
+    out.push(1);
+    out.extend(code.to_le_bytes());
+}
+
+fn count(out: &mut Vec<u8>, count: usize) {
+    out.extend((count as u32).to_le_bytes());
+}
+
+/// Faux : les positions ne conviennent pas à ce type de géométrie.
+fn write(places: &Places, code: u32, out: &mut Vec<u8>, extent: &mut Option<[f64; 4]>) -> bool {
+    start(out, code);
+    match code {
+        1 => position(places, out, extent),
+        2 => positions(places, out, extent),
+        3 => {
+            count(out, places.list().len());
+            let mut rings = places.list().iter();
+            !places.list().is_empty() && rings.all(|ring| positions(ring, out, extent))
+        }
+        _ => {
+            count(out, places.list().len());
+            let mut parts = places.list().iter();
+            !places.list().is_empty() && parts.all(|part| write(part, code - 3, out, extent))
+        }
+    }
+}
+
+fn positions(places: &Places, out: &mut Vec<u8>, extent: &mut Option<[f64; 4]>) -> bool {
+    count(out, places.list().len());
+    let mut all = places.list().iter();
+    !places.list().is_empty() && all.all(|place| position(place, out, extent))
+}
+
+fn position(place: &Places, out: &mut Vec<u8>, extent: &mut Option<[f64; 4]>) -> bool {
+    let Places::One([x, y]) = *place else {
+        return false;
+    };
+    let [x0, y0, x1, y1] = extent.unwrap_or([x, y, x, y]);
+    *extent = Some([x0.min(x), y0.min(y), x1.max(x), y1.max(y)]);
+    out.extend(x.to_le_bytes());
+    out.extend(y.to_le_bytes());
+    x.is_finite() && y.is_finite()
 }
 
 fn finite(position: Position) -> Result<Position, ReadError> {

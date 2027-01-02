@@ -69,7 +69,7 @@ impl Value {
         }
     }
 
-    fn json(value: Json) -> Self {
+    pub(crate) fn json(value: Json) -> Self {
         match value {
             Json::Null => Self::Empty,
             Json::Bool(value) => Self::Boolean(value),

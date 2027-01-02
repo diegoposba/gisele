@@ -4,12 +4,13 @@
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
-use crate::ReadError;
+use crate::{ReadError, address};
 
 /// Nom que QGIS donne à l'ensemble de ce fichier, puis à chaque connexion.
-const KINDS: [(&str, &str); 2] = [
+const KINDS: [(&str, &str); 3] = [
     ("qgsXYZTilesConnections", "xyztiles"),
     ("qgsWMSConnections", "wms"),
+    ("qgsWFSConnections", "wfs"),
 ];
 
 /// Connexion, telle que le fichier la décrit. Son adresse peut contenir une clé.
@@ -67,14 +68,21 @@ fn read(element: &BytesStart) -> Option<Connection> {
         let zoom: i32 = get(name)?.parse().ok()?;
         u8::try_from(zoom).ok()
     };
+    let url = get("url")?;
+    // L'adresse d'un service ne dit pas toujours de quel type il est, mais le fichier si.
+    let data = element.name().as_ref() == "wfs";
     Some(Connection {
         name: get("name").unwrap_or_default(),
-        url: get("url")?,
+        url: if data {
+            address::of_service(&url, Some("WFS"))
+        } else {
+            url
+        },
         zooms: [zoom("zmin"), zoom("zmax")],
         referer: get("referer").or_else(|| get("http-header:referer")),
         login: get("username").map(|name| (name, get("password").unwrap_or_default())),
         dense: get("tilePixelRatio").is_some_and(|ratio| ratio == "2"),
-        whole: element.name().as_ref() == "wms",
+        whole: element.name().as_ref() != "xyztiles",
     })
 }
 
@@ -108,8 +116,24 @@ mod tests {
     }
 
     #[test]
+    fn data_services_from_qgis_say_what_they_are() {
+        let text = r#"<qgsWFSConnections version="1.1">
+            <wfs name="Nu" url="https://a.org/geoserver/ows" version="auto" username="moi" password="b"/>
+            <wfs name="Dit" url="https://b.org/wfs?map=c&amp;SERVICE=WFS&amp;VERSION=2.0.0"/>
+            </qgsWFSConnections>"#;
+        let found = read_connections(text).unwrap_or_default();
+        let services = found.iter().map(|own| (&*own.url, own.whole));
+        let expected = [
+            ("https://a.org/geoserver/ows?SERVICE=WFS", true),
+            ("https://b.org/wfs?map=c&SERVICE=WFS", true),
+        ];
+        assert_eq!(services.collect::<Vec<_>>(), expected);
+        assert!(found[0].login.is_some());
+    }
+
+    #[test]
     fn another_file_is_refused() {
-        for text in ["", "<html><body/></html>", "{}", "<qgsWFSConnections/>"] {
+        for text in ["", "<html><body/></html>", "{}", "<qgsPgConnections/>"] {
             assert!(read_connections(text).is_err(), "{text}");
         }
         assert!(read_connections("<qgsXYZTilesConnections/>").is_ok());

@@ -210,6 +210,7 @@ impl Server {
             systems,
             region: own.region,
             credit: own.credit.map(str::to_owned),
+            parts: None,
             trouble,
         }
     }
