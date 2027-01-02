@@ -605,7 +605,7 @@ Format : contexte, options, décision, conséquences. Statut `proposée` tant qu
   - Pas d'images par date : un service qui en propose montre sa date par défaut.
   - La légende n'est pas gardée : hors ligne, elle ne s'affiche pas.
 
-## D043. WFS : des données en ligne, gardées dans une copie (M3.11, à essayer par Diego, 2027-01-02)
+## D043. WFS : des données en ligne, gardées dans une copie (M3.11, validé, 2027-01-02)
 - **Contexte** : un WFS donne des entités, et non des images. Une couche peut en avoir cent, ou cinquante millions : les bâtiments de l'IGN.
 - **Images ou données** : un interrupteur dans chaque service, Géoplateforme comprise. Choix de Diego. L'adresse des données se déduit de celle des images ; chaque côté garde sa propre liste de couches, avec la même clé.
 - **Que télécharger** : la zone affichée ou toute la couche, au choix en l'ajoutant, avec le nombre d'entités de chacune. Choix de Diego. Toute la couche est proposée d'abord jusqu'à 20 000 entités, la zone au-delà ; un avertissement paraît après 500 000. La couche ne change plus ensuite quand la carte bouge.
